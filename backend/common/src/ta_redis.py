@@ -6,9 +6,16 @@ functionality:
 """
 
 import json
+from functools import cache
 
 import redis
 from common.src.env_settings import EnvironmentSettings
+
+
+@cache
+def _client(url: str) -> redis.Redis:
+    """one connection pool per process, safe for threads and forks"""
+    return redis.from_url(url=url, decode_responses=True)
 
 
 class RedisBase:
@@ -17,23 +24,11 @@ class RedisBase:
     NAME_SPACE: str = EnvironmentSettings.REDIS_NAME_SPACE
 
     def __init__(self):
-        self.conn = redis.from_url(
-            url=EnvironmentSettings.REDIS_CON, decode_responses=True
-        )
+        self.conn = _client(EnvironmentSettings.REDIS_CON)
 
 
 class RedisArchivist(RedisBase):
     """collection of methods to interact with redis"""
-
-    CHANNELS: list[str] = [
-        "download",
-        "add",
-        "rescan",
-        "subchannel",
-        "subplaylist",
-        "playlistscan",
-        "setting",
-    ]
 
     def set_message(
         self,
@@ -78,17 +73,6 @@ class RedisArchivist(RedisBase):
 
         return json.loads(reply)
 
-    def get_message(self, key: str) -> dict | None:
-        """
-        get message dict from redis
-        old json get message, only used for migration, to be removed later
-        """
-        reply = self.conn.execute_command("JSON.GET", self.NAME_SPACE + key)
-        if reply:
-            return json.loads(reply)
-
-        return {"status": False}
-
     def list_keys(self, query: str) -> list:
         """return all key matches"""
         reply = self.conn.execute_command(
@@ -105,7 +89,9 @@ class RedisArchivist(RedisBase):
         if not all_matches:
             return []
 
-        return [self.get_message_dict(i) for i in all_matches]
+        items = [self.get_message_dict(i) for i in all_matches]
+        # a key can expire after it was listed
+        return [i for i in items if i]
 
     def del_message(self, key: str, save: bool = False) -> bool:
         """delete key from redis"""

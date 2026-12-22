@@ -1,5 +1,4 @@
-import apiFailure from '../functions/apiFailure';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import iconRescan from '/img/icon-rescan.svg';
 import iconDownload from '/img/icon-download.svg';
@@ -7,13 +6,10 @@ import {
   createJob,
   foundAction,
   FoundActionName,
-  FoundList,
   FoundTab,
   FoundVideo,
   listFound,
-  notBuilt,
 } from '../api/ux/client';
-import updateTaskByName from '../api/actions/updateTaskByName';
 import Routes from '../configuration/routes/RouteList';
 import formatDate from '../functions/formatDates';
 import { ago } from '../functions/timeText';
@@ -34,10 +30,13 @@ import {
 import VerdictBadge from '../components/rules/VerdictBadge';
 import ConfirmDialog from '../components/ux/ConfirmDialog';
 import AddDialog from '../components/AddDialog';
-import VideoThumbnail from '../components/VideoThumbail';
+import VideoThumbnail from '../components/VideoThumbnail';
 import ScrollToTopOnNavigate from '../components/ScrollToTop';
 import LoadingIndicator from '../components/LoadingIndicator';
-import Download from './Download';
+import LoadError from '../components/LoadError';
+import attempt from '../functions/attempt';
+import useLoad from '../functions/useLoad';
+import usePolling from '../functions/usePolling';
 import { Filters, NO_FILTERS, toApiFilter } from '../functions/foundFilter';
 
 const PAGE_SIZE = 100;
@@ -141,11 +140,8 @@ const FoundVideos = () => {
   const [showMore, setShowMore] = useState(false);
   const [sort, setSort] = useState<SortState>({ key: 'found', order: 'desc' });
   const [page, setPage] = useState(1);
-  const [response, setResponse] = useState<FoundList>();
-  const [legacy, setLegacy] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [allMatching, setAllMatching] = useState(false);
-  const [nonce, setNonce] = useState(0);
   const [message, setMessage] = useState('');
   const [pasted, setPasted] = useState('');
   const [showAdd, setShowAdd] = useState(false);
@@ -155,31 +151,33 @@ const FoundVideos = () => {
   const viewStyle: ViewStylesType = userConfig.view_style_downloads === 'grid' ? 'grid' : 'table';
   const apiFilter = useMemo(() => toApiFilter(tab, filters), [tab, filters]);
 
-  const reload = useCallback(() => setNonce(current => current + 1), []);
-
-  useEffect(() => {
-    (async () => {
-      const result = await listFound({
+  const {
+    data: found,
+    error,
+    reload,
+    poll,
+  } = useLoad(
+    useCallback(async () => {
+      const { data } = await listFound({
         ...apiFilter,
         sort: `${sort.order === 'desc' ? '-' : ''}${sort.key}`,
         page,
         page_size: PAGE_SIZE,
       });
-      if (notBuilt(result)) {
-        setLegacy(true);
-        return;
-      }
-      if (result.data) setResponse(result.data);
-    })();
-  }, [apiFilter, sort, page, nonce]);
+      return { tab: apiFilter.tab, list: data };
+    }, [apiFilter, sort, page]),
+  );
+  // the counts of the last answer stay on the tabs; its rows belong to their own tab only
+  const response = found?.tab === tab ? found.list : undefined;
 
   // keep queued and downloading rows moving while they're on screen
   const busy = response?.data.some(item => item.state === 'queued' || item.state === 'downloading');
-  useEffect(() => {
-    if (!busy) return;
-    const timer = setInterval(reload, 5000);
-    return () => clearInterval(timer);
-  }, [busy, reload]);
+  usePolling(poll, busy ? 5000 : null);
+
+  const total = response?.paginate?.total_hits ?? response?.data.length ?? 0;
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  // the last rows of the last page are gone: show the page before it
+  if (response && page > pages) setPage(pages);
 
   const changeFilters = (changes: Partial<Filters>) => {
     setFilters(current => ({ ...current, ...changes }));
@@ -206,22 +204,16 @@ const FoundVideos = () => {
     setSelected(new Set());
     setAllMatching(false);
     reload();
-    return result;
   };
 
   const downloadAll = async () => {
-    const result = await foundAction({ action: 'download', filter: { tab: 'waiting' } });
-    const answer = notBuilt(result) ? await updateTaskByName('download_pending') : result;
-    if (apiFailure(answer) !== null) return answer;
-    setMessage(result.data ? `${result.data.changed} downloads queued.` : 'Downloads started.');
+    const { data } = await foundAction({ action: 'download', filter: { tab: 'waiting' } });
+    setMessage(`${data?.changed ?? 0} downloads queued.`);
     reload();
   };
 
-  if (legacy) return <Download />;
-
   const rows = response?.data ?? [];
-  const counts = response?.counts;
-  const total = response?.paginate?.total_hits ?? rows.length;
+  const counts = found?.list?.counts;
   const selectedCount = allMatching ? total : selected.size;
   const pageAllSelected = rows.length > 0 && rows.every(row => selected.has(row.youtube_id));
 
@@ -323,7 +315,7 @@ const FoundVideos = () => {
               className="ux-row-button"
               title={help}
               aria-label={`${label}: ${video.title}`}
-              onClick={() => run(action, [video.youtube_id])}
+              onClick={() => attempt(() => run(action, [video.youtube_id]))}
             >
               {label}
             </button>
@@ -333,8 +325,7 @@ const FoundVideos = () => {
     });
   }
 
-  const facets = response?.facets;
-  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const facets = found?.list?.facets;
 
   return (
     <>
@@ -358,13 +349,14 @@ const FoundVideos = () => {
                 busy={checking}
                 onClick={async () => {
                   setChecking(true);
-                  const result = await createJob({ type: 'check_subscriptions' });
-                  if (notBuilt(result)) await updateTaskByName('update_subscribed');
-                  setMessage(
-                    result.data?.merged
-                      ? 'A check was already waiting; it moved up the queue.'
-                      : 'Channel check queued. Follow it on the Queue page.',
-                  );
+                  await attempt(async () => {
+                    const { data } = await createJob({ type: 'check_subscriptions' });
+                    setMessage(
+                      data?.merged
+                        ? 'A check was already waiting; it moved up the queue.'
+                        : 'Channel check queued. Follow it on the Queue page.',
+                    );
+                  });
                   setChecking(false);
                 }}
               />
@@ -488,14 +480,10 @@ const FoundVideos = () => {
           <ViewToggle
             views={['table', 'grid']}
             value={viewStyle}
-            onChange={async view => {
+            onChange={view => {
               const config: Partial<UserConfigType> = { view_style_downloads: view };
               setUserConfig({ ...userConfig, ...config });
-              try {
-                await updateUserConfig(config);
-              } catch {
-                // older server: the choice lasts for this visit
-              }
+              attempt(() => updateUserConfig(config));
             }}
           />
         </div>
@@ -565,7 +553,7 @@ const FoundVideos = () => {
         )}
 
         <p className="ux-count" aria-live="polite">
-          {response === undefined ? 'Loading…' : `${total.toLocaleString()} videos`}
+          {response === undefined ? !error && 'Loading…' : `${total.toLocaleString()} videos`}
         </p>
 
         {isAdmin && BULK_ACTIONS[tab].length > 0 && (
@@ -585,7 +573,7 @@ const FoundVideos = () => {
                   const ids = allMatching ? undefined : Array.from(selected);
                   const effect = CONFIRMED[action];
                   if (!effect) {
-                    run(action, ids);
+                    attempt(() => run(action, ids));
                     return;
                   }
                   setConfirm({
@@ -608,7 +596,8 @@ const FoundVideos = () => {
           </BulkBar>
         )}
 
-        {response === undefined && <LoadingIndicator />}
+        <LoadError error={error} retry={reload} />
+        {response === undefined && !error && <LoadingIndicator />}
         {response !== undefined && viewStyle === 'table' && (
           <DataTable
             caption="Found videos"
@@ -658,7 +647,7 @@ const FoundVideos = () => {
                           className="ux-row-button"
                           title={help}
                           aria-label={`${label}: ${video.title}`}
-                          onClick={() => run(action, [video.youtube_id])}
+                          onClick={() => attempt(() => run(action, [video.youtube_id]))}
                         >
                           {label}
                         </button>

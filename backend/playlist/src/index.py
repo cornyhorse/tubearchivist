@@ -33,13 +33,7 @@ class YoutubePlaylist(YouTubeItem):
     def build_json(self, scrape=False):
         """collection to create json_data"""
         self.get_from_db()
-        if self.json_data:
-            subscribed = self.json_data.get("playlist_subscribed")
-            playlist_sort_order = self.json_data.get("playlist_sort_order")
-        else:
-            subscribed = False
-            playlist_sort_order = "top"
-
+        _, playlist_sort_order = self._user_settings()
         sort_order = 1 if playlist_sort_order == "top" else -1
         playlist_items = f"::{sort_order}"
 
@@ -55,6 +49,12 @@ class YoutubePlaylist(YouTubeItem):
             self._ensure_channel()
             ids_found = self.get_local_vids()
             self.get_entries(ids_found)
+
+            # the fetch takes a while: keep what is stored now
+            fresh = self.json_data
+            self.get_from_db()
+            subscribed, playlist_sort_order = self._user_settings()
+            self.json_data = fresh
             self.json_data.update(
                 {
                     "playlist_entries": self.all_members,
@@ -62,6 +62,14 @@ class YoutubePlaylist(YouTubeItem):
                     "playlist_sort_order": playlist_sort_order,
                 }
             )
+
+    def _user_settings(self) -> tuple[bool, str]:
+        """subscribed and sort order as in json_data, or the defaults"""
+        stored = self.json_data or {}
+        return (
+            stored.get("playlist_subscribed", False),
+            stored.get("playlist_sort_order", "top"),
+        )
 
     def process_youtube_meta(self):
         """extract relevant fields from youtube"""

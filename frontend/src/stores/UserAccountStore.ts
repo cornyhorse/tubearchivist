@@ -4,9 +4,14 @@ import { UserAccountType } from '../api/loader/loadUserAccount';
 interface AccountState {
   userAccount: UserAccountType | null;
   setUserAccount: (userAccount: UserAccountType) => void;
+  /** the server couldn't say who is signed in */
+  accountFailed: boolean;
+  setAccountFailed: (accountFailed: boolean) => void;
 }
 
 export const useUserAccountStore = create<AccountState>(set => ({
   userAccount: null,
-  setUserAccount: userAccount => set({ userAccount }),
+  setUserAccount: userAccount => set({ userAccount, accountFailed: false }),
+  accountFailed: false,
+  setAccountFailed: accountFailed => set({ accountFailed }),
 }));

@@ -217,11 +217,11 @@ def test_video_numbers(admin_client, series):
     assert data[0]["manual"] is False
     assert admin_client.get("/api/numbering/video/nope/").status_code == 404
 
-    # vid2 is in PL2's entries list only as another id
+    # one that is gone from YouTube keeps its places
     Playlist.save_doc(playlist_doc("PL3", ["vid2"]))
     Video.objects.filter(pk="vid2").update(active=False)
     only = admin_client.get("/api/numbering/video/vid2/").json()["data"]
-    assert only == []
+    assert [d["series_id"] for d in only] == [CHANNEL_ID, "PL3"]
 
 
 def test_manual_number(admin_client, series):

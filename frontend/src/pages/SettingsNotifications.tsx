@@ -1,19 +1,18 @@
-import apiFailure from '../functions/apiFailure';
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
+import LoadError from '../components/LoadError';
 import Notifications from '../components/Notifications';
 import ConfirmDialog from '../components/ux/ConfirmDialog';
 import SettingsNavigation from '../components/SettingsNavigation';
 import SettingsSection from '../components/settings/SettingsSection';
 import MembershipAppsettings from '../components/MembershipAppsettings';
-import loadAppriseNotification, {
-  AppriseNotificationType,
-} from '../api/loader/loadAppriseNotification';
+import loadAppriseNotification from '../api/loader/loadAppriseNotification';
 import createAppriseNotificationUrl, {
   AppriseTaskNameType,
 } from '../api/actions/createAppriseNotificationUrl';
 import deleteAppriseNotificationUrl from '../api/actions/deleteAppriseNotificationUrl';
 import testAppriseNotificationUrl from '../api/actions/testAppriseNotificationUrl';
-import { ApiError } from '../functions/APIClient';
+import errorText from '../functions/errorText';
+import useLoad from '../functions/useLoad';
 
 const EVENTS: { value: AppriseTaskNameType; label: string }[] = [
   { value: 'update_subscribed', label: 'A channel check finished' },
@@ -22,22 +21,14 @@ const EVENTS: { value: AppriseTaskNameType; label: string }[] = [
   { value: 'check_reindex', label: 'Old videos were refreshed' },
 ];
 
+const loadStored = async () => (await loadAppriseNotification()).data ?? {};
+
 const SettingsNotifications = () => {
-  const [stored, setStored] = useState<AppriseNotificationType>();
+  const { data: stored, error, reload } = useLoad(loadStored);
   const [event, setEvent] = useState<AppriseTaskNameType>('download_pending');
   const [remove, setRemove] = useState<{ event: AppriseTaskNameType; url: string } | null>(null);
   const [url, setUrl] = useState('');
   const [message, setMessage] = useState<{ text: string; ok: boolean } | null>(null);
-
-  const reload = useCallback(async () => {
-    const { data } = await loadAppriseNotification();
-    setStored(data ?? {});
-  }, []);
-
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    reload();
-  }, [reload]);
 
   const entries = Object.entries(stored ?? {}) as [
     AppriseTaskNameType,
@@ -62,7 +53,10 @@ const SettingsNotifications = () => {
         </div>
 
         <SettingsSection id="current" title="Sending now">
-          {entries.length === 0 && <p className="ux-muted">No notifications are set up.</p>}
+          <LoadError error={error} retry={reload} />
+          {stored && entries.length === 0 && (
+            <p className="ux-muted">No notifications are set up.</p>
+          )}
           {entries.map(([key, { urls }]) => (
             <div key={key} className="ux-notify-group">
               <h3>{EVENTS.find(item => item.value === key)?.label ?? key}</h3>
@@ -91,10 +85,14 @@ const SettingsNotifications = () => {
             onSubmit={async formEvent => {
               formEvent.preventDefault();
               if (!url.trim()) return;
-              await createAppriseNotificationUrl(event, url.trim());
-              setUrl('');
-              setMessage({ text: 'Added.', ok: true });
-              reload();
+              try {
+                await createAppriseNotificationUrl(event, url.trim());
+                setUrl('');
+                setMessage({ text: 'Added.', ok: true });
+                reload();
+              } catch (failure) {
+                setMessage({ text: `Not added: ${errorText(failure)}`, ok: false });
+              }
             }}
           >
             <label htmlFor="notify-event">When</label>
@@ -133,11 +131,8 @@ const SettingsNotifications = () => {
                       text: data?.message ?? 'Test sent.',
                       ok: Boolean(data?.success),
                     });
-                  } catch (error) {
-                    setMessage({
-                      text: (error as ApiError).message ?? 'The test failed.',
-                      ok: false,
-                    });
+                  } catch (failure) {
+                    setMessage({ text: errorText(failure), ok: false });
                   }
                 }}
               >
@@ -165,9 +160,8 @@ const SettingsNotifications = () => {
               label: 'Remove notification',
               danger: true,
               run: async () => {
-                const result = await deleteAppriseNotificationUrl(remove.event, remove.url);
-                if (apiFailure(result) === null) reload();
-                return result;
+                await deleteAppriseNotificationUrl(remove.event, remove.url);
+                reload();
               },
             },
           ]}

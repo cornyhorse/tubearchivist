@@ -20,12 +20,12 @@ describe('EmbyTagsSelect', () => {
         id="c1"
         name="Trains"
         value={undefined}
-        knownTags={['David']}
+        knownTags={['Kids']}
         onSaved={() => {}}
       />,
     );
     expect(screen.queryByRole('switch')).toBeNull();
-    expect(screen.getByText('Hidden').getAttribute('title')).toContain('like David');
+    expect(screen.getByText('Hidden').getAttribute('title')).toContain('limited to tagged shows');
   });
 
   it('shows the tags as text for viewers', () => {
@@ -34,12 +34,12 @@ describe('EmbyTagsSelect', () => {
         kind="channel"
         id="c1"
         name="Trains"
-        value={['David']}
-        knownTags={['David']}
+        value={['Kids']}
+        knownTags={['Kids']}
         onSaved={() => {}}
       />,
     );
-    expect(screen.getByText('David')).toBeTruthy();
+    expect(screen.getByText('Kids')).toBeTruthy();
   });
 
   it('offers one labelled switch per known tag and adds the tag, keeping others', async () => {
@@ -51,22 +51,22 @@ describe('EmbyTagsSelect', () => {
         id="PL1"
         name="Coasters"
         value={['Other']}
-        knownTags={['David', 'Ann']}
+        knownTags={['Kids', 'Ann']}
         canEdit
         onSaved={onSaved}
       />,
     );
     expect(screen.getAllByRole('switch')).toHaveLength(2);
-    expect(screen.getByText('David')).toBeTruthy();
+    expect(screen.getByText('Kids')).toBeTruthy();
     expect(screen.getByText('Other')).toBeTruthy();
-    const toggle = screen.getByRole('switch', { name: 'Visible to David: Coasters' });
+    const toggle = screen.getByRole('switch', { name: 'Visible to Kids: Coasters' });
     expect((toggle as HTMLInputElement).checked).toBe(false);
     expect(toggle.getAttribute('aria-describedby')).toBeTruthy();
 
     fireEvent.click(toggle);
 
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
-    expect(save).toHaveBeenCalledWith('playlist', 'PL1', ['Other', 'David']);
+    expect(save).toHaveBeenCalledWith('playlist', 'PL1', ['Other', 'Kids']);
   });
 
   it('treats a tag spelled in another case as the same tag', async () => {
@@ -76,13 +76,13 @@ describe('EmbyTagsSelect', () => {
         kind="channel"
         id="UC1"
         name="Trains"
-        value={['david']}
-        knownTags={['David']}
+        value={['kids']}
+        knownTags={['Kids']}
         canEdit
         onSaved={vi.fn()}
       />,
     );
-    const toggle = screen.getByRole('switch', { name: 'Visible to David: Trains' });
+    const toggle = screen.getByRole('switch', { name: 'Visible to Kids: Trains' });
     expect((toggle as HTMLInputElement).checked).toBe(true);
 
     fireEvent.click(toggle);
@@ -97,8 +97,8 @@ describe('EmbyTagsSelect', () => {
         kind="channel"
         id="c1"
         name="Trains"
-        value={['David', 'Other']}
-        knownTags={['David']}
+        value={['Kids', 'Other']}
+        knownTags={['Kids']}
         canEdit
         onSaved={() => {}}
       />,
@@ -120,7 +120,7 @@ describe('EmbyTagsSelect', () => {
         id="c1"
         name="Trains"
         value={[]}
-        knownTags={['David']}
+        knownTags={['Kids']}
         canEdit
         onSaved={onSaved}
       />,

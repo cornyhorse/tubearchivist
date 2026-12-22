@@ -31,7 +31,7 @@ pytestmark = pytest.mark.django_db
 SERVER_ROOT = "/mnt/emby"
 USERS = [
     {"id": "u1", "name": "Matt", "admin": True},
-    {"id": "u2", "name": "David", "admin": False},
+    {"id": "u2", "name": "Alex", "admin": False},
 ]
 
 
@@ -147,16 +147,16 @@ def test_media_paths(emby):
 
 
 def test_owner_names():
-    playlist = Playlist(emby_tags=["david", "Kids"])
-    assert owner_names(playlist, ["Matt", "David"]) == [
+    playlist = Playlist(emby_tags=["alex", "Kids"])
+    assert owner_names(playlist, ["Matt", "Alex"]) == [
         "Matt",
-        "David",
+        "Alex",
         "Kids",
     ]
 
 
 def test_create_per_owner_in_playlist_order(emby):
-    Playlist.objects.update(emby_tags=["david"])
+    Playlist.objects.update(emby_tags=["alex"])
 
     result = run(emby)
 
@@ -333,8 +333,8 @@ def test_errors_are_collected_and_the_rest_continues(emby):
 
 
 def test_reader_is_an_admin_else_the_owner(emby):
-    emby.users_list = [{"id": "u2", "name": "David", "admin": False}]
-    settings.update({"playlist_default_users": ["David"]})
+    emby.users_list = [{"id": "u2", "name": "Alex", "admin": False}]
+    settings.update({"playlist_default_users": ["Alex"]})
     seen = []
     real = emby.playlist_items
     emby.playlist_items = lambda pid, user: seen.append(user) or real(

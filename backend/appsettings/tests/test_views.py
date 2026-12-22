@@ -321,13 +321,17 @@ def test_snapshot_views(admin, snapshots):
 
 
 @pytest.mark.parametrize(
-    "url_name, task_name",
+    "url_name, task_name, extra",
     [
-        ("api-rescan-filesystem", "rescan_filesystem"),
-        ("api-manual-import", "manual_import"),
+        (
+            "api-rescan-filesystem",
+            "rescan_filesystem",
+            {"allow_large_removal": False},
+        ),
+        ("api-manual-import", "manual_import", {}),
     ],
 )
-def test_task_views(admin, started, url_name, task_name):
+def test_task_views(admin, started, url_name, task_name, extra):
     body = {"ignore_error": True, "prefer_local": False}
 
     response = admin.post(reverse(url_name), body, format="json")
@@ -336,7 +340,7 @@ def test_task_views(admin, started, url_name, task_name):
         "task_id": "t-1",
         "status": "PENDING",
     }
-    assert started == [(task_name, body)]
+    assert started == [(task_name, {**body, **extra})]
     assert admin.post(reverse(url_name), {}, format="json").status_code == 400
 
 

@@ -1,6 +1,6 @@
 import { useNavigate, useParams } from 'react-router-dom';
-import loadVideoById, { VideoResponseType } from '../api/loader/loadVideoById';
-import { Fragment, useEffect, useState } from 'react';
+import loadVideoById from '../api/loader/loadVideoById';
+import { Fragment, useCallback, useEffect, useState } from 'react';
 import VideoPlayer from '../components/VideoPlayer';
 import Routes from '../configuration/routes/RouteList';
 import Linkify from '../components/Linkify';
@@ -13,21 +13,22 @@ import capitalizeFirstLetter from '../functions/capitalizeFirstLetter';
 import formatDate from '../functions/formatDates';
 import formatNumbers from '../functions/formatNumbers';
 import GoogleCast from '../components/GoogleCast';
-import loadPlaylistList, { PlaylistsResponseType } from '../api/loader/loadPlaylistList';
-import loadCommentsbyVideoId, { CommentsResponseType } from '../api/loader/loadCommentsbyVideoId';
+import loadCustomPlaylists from '../api/loader/loadCustomPlaylists';
+import loadCommentsbyVideoId from '../api/loader/loadCommentsbyVideoId';
 import ExpandableText from '../components/ux/ExpandableText';
+import LoadError from '../components/LoadError';
 import LoadingIndicator from '../components/LoadingIndicator';
 import PlaylistNav from '../components/PlaylistNav';
 import VideoActions from '../components/VideoActions';
 import CommentBox from '../components/CommentBox';
 import VideoChoices from '../components/rules/VideoChoices';
-import loadVideoNav, { VideoNavResponseType } from '../api/loader/loadVideoNav';
+import loadVideoNav from '../api/loader/loadVideoNav';
 import useIsAdmin from '../functions/useIsAdmin';
 import { useAppSettingsStore } from '../stores/AppSettingsStore';
 import { FileSizeUnits } from '../api/actions/updateUserConfig';
 import { useUserConfigStore } from '../stores/UserConfigStore';
 import NotFound from './NotFound';
-import { ApiResponseType } from '../functions/APIClient';
+import useLoad from '../functions/useLoad';
 import bitsToBytes from '../functions/bitsToBytes';
 
 type VideoParams = {
@@ -66,52 +67,37 @@ const Video = () => {
   const [playlistIdForAutoplay, setPlaylistIDForAutoplay] = useState<string | undefined>(
     localStorage.getItem('playlistIdForAutoplay') ?? '',
   );
-  const [refreshVideoList, setRefreshVideoList] = useState(false);
+  const [round, setRound] = useState(0);
+  const refresh = () => setRound(count => count + 1);
 
-  const [videoResponse, setVideoResponse] = useState<ApiResponseType<VideoResponseType>>();
-  const [similarVideos, setSimilarVideos] = useState<ApiResponseType<VideoResponseType[]>>();
-  const [videoPlaylistNav, setVideoPlaylistNav] =
-    useState<ApiResponseType<VideoNavResponseType[]>>();
-  const [customPlaylistsResponse, setCustomPlaylistsResponse] =
-    useState<ApiResponseType<PlaylistsResponseType>>();
-  const [commentsResponse, setCommentsResponse] = useState<ApiResponseType<CommentsResponseType>>();
-
-  const { data: videoResponseData, error: videoResponseError } = videoResponse ?? {};
-  const { data: similarVideosResponseData } = similarVideos ?? {};
-  const { data: videoPlaylistNavResponseData } = videoPlaylistNav ?? {};
-  const { data: customPlaylistsResponseData } = customPlaylistsResponse ?? {};
-  const { data: commentsResponseData } = commentsResponse ?? {};
+  // no key: the player stays on the page, with its theater mode, until the next video is here
+  const { data: video, error } = useLoad(
+    useCallback(async () => (await loadVideoById(videoId)).data, [videoId]),
+    { again: round },
+  );
+  // the page works without any of these
+  const aside = { key: videoId, again: round };
+  const { data: similarVideos } = useLoad(
+    useCallback(async () => (await loadSimilarVideosById(videoId)).data, [videoId]),
+    aside,
+  );
+  const { data: playlistNav } = useLoad(
+    useCallback(async () => (await loadVideoNav(videoId)).data, [videoId]),
+    aside,
+  );
+  const {
+    data: comments,
+    error: commentsError,
+    reload: reloadComments,
+  } = useLoad(
+    useCallback(async () => (await loadCommentsbyVideoId(videoId)).data, [videoId]),
+    aside,
+  );
+  const { data: customPlaylists } = useLoad(loadCustomPlaylists, { again: round });
 
   const handleTimestampClick = (seconds: number) => {
     setSeekToTimestamp(seconds);
   };
-
-  useEffect(() => {
-    (async () => {
-      if (refreshVideoList || videoId !== videoResponseData?.youtube_id) {
-        const videoByIdResponse = await loadVideoById(videoId);
-        setVideoResponse(videoByIdResponse);
-
-        const similarVideosResponse = await loadSimilarVideosById(videoId);
-        const customPlaylistsResponse = await loadPlaylistList({ type: 'custom' });
-        const videoNavResponse = await loadVideoNav(videoId);
-
-        try {
-          const commentsResponse = await loadCommentsbyVideoId(videoId);
-          setCommentsResponse(commentsResponse);
-        } catch (e) {
-          console.error('could not load the comments', e);
-        }
-
-        setSimilarVideos(similarVideosResponse);
-        setVideoPlaylistNav(videoNavResponse);
-        setCustomPlaylistsResponse(customPlaylistsResponse);
-
-        setRefreshVideoList(false);
-      }
-    })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [videoId, refreshVideoList]);
 
   useEffect(() => {
     localStorage.setItem('playlistAutoplay', playlistAutoplay.toString());
@@ -125,26 +111,20 @@ const Video = () => {
     localStorage.setItem('playlistIdForAutoplay', playlistIdForAutoplay || '');
   }, [playlistAutoplay, playlistIdForAutoplay]);
 
-  const errorMessage = videoResponseError?.error;
-
-  if (errorMessage) {
+  if (error?.status === 404) {
     return <NotFound failType="video" />;
   }
 
-  if (videoResponseData === undefined) {
+  if (!video || (error && video.youtube_id !== videoId)) {
     return (
       <div className="boxed-content">
-        <LoadingIndicator />
+        {error ? <LoadError error={error} retry={refresh} /> : <LoadingIndicator />}
       </div>
     );
   }
 
-  const video = videoResponseData;
   const archived = video.source === 'archive';
-  const playlistNav = videoPlaylistNavResponseData;
   const sponsorBlock = video.sponsorblock;
-  const customPlaylists = customPlaylistsResponseData?.data;
-  const comments = commentsResponseData;
   const commentCount = video.comment_count ?? 0;
   const useSiUnits = userConfig.file_size_unit === FileSizeUnits.Metric;
 
@@ -161,15 +141,13 @@ const Video = () => {
         autoplay={playlistAutoplay}
         seekToTimestamp={seekToTimestamp}
         setSeekToTimestamp={setSeekToTimestamp}
-        onWatchStateChanged={() => {
-          setRefreshVideoList(true);
-        }}
+        onWatchStateChanged={refresh}
         onVideoEnd={() => {
           if (!playlistAutoplay) {
             return;
           }
 
-          const playlist = videoPlaylistNavResponseData?.find(playlist => {
+          const playlist = playlistNav?.find(playlist => {
             return playlist.playlist_meta.playlist_id === playlistIdForAutoplay;
           });
           const nextYoutubeId = playlist?.playlist_next?.youtube_id;
@@ -180,6 +158,9 @@ const Video = () => {
         }}
       />
 
+      <div className="boxed-content">
+        <LoadError error={error} retry={refresh} />
+      </div>
       <div className="boxed-content video-page">
         <div className="video-page-main">
           <div className="title-bar">
@@ -209,24 +190,16 @@ const Video = () => {
               channelSubscribed={video.channel.channel_subscribed}
               channelThumbUrl={video.channel.channel_thumb_url}
               archived={archived}
-              setRefresh={setRefreshVideoList}
+              setRefresh={refresh}
             />
             {cast && (
-              <GoogleCast
-                video={video}
-                setRefresh={() => {
-                  setRefreshVideoList(true);
-                }}
-                onWatchStateChanged={() => {
-                  setRefreshVideoList(true);
-                }}
-              />
+              <GoogleCast video={video} setRefresh={refresh} onWatchStateChanged={refresh} />
             )}
             <VideoActions
               key={videoId}
               video={video}
               customPlaylists={customPlaylists}
-              onChanged={() => setRefreshVideoList(true)}
+              onChanged={refresh}
             />
           </div>
 
@@ -287,6 +260,7 @@ const Video = () => {
               {commentCount > 0 ? `${formatNumbers(commentCount)} comments` : 'Comments'}
             </h2>
             {commentCount === 0 && <p className="ux-muted">No comments were saved.</p>}
+            {commentCount > 0 && <LoadError error={commentsError} retry={reloadComments} />}
             {commentCount > 0 &&
               comments?.map(comment => (
                 <CommentBox
@@ -316,9 +290,9 @@ const Video = () => {
           <section className="side-section" aria-labelledby="similar-title">
             <h2 id="similar-title">Similar videos</h2>
             <VideoList
-              videoList={similarVideosResponseData}
+              videoList={similarVideos}
               viewStyle="list"
-              refreshVideoList={setRefreshVideoList}
+              refreshVideoList={refresh}
               allowInlinePlay={false}
             />
           </section>

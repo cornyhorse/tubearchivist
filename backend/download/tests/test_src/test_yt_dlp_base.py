@@ -7,7 +7,7 @@ import pytest
 import yt_dlp
 from appsettings.src.config import AppConfig
 from common.src.ta_redis import RedisArchivist
-from download.src.yt_dlp_base import CookieHandler, YtWrap
+from download.src.yt_dlp_base import CookieHandler, YtWrap, is_gone
 from yt_dlp.networking.exceptions import RequestError
 
 COOKIE = "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tA\tB\n"
@@ -266,6 +266,11 @@ def test_cookie_set_and_revoke(app_config, redis_ns):
     assert handler.config["downloads"]["cookie_import"] is True
     assert AppConfig().config["downloads"]["cookie_import"] is True
 
+    # the result for the old cookie says nothing about a new one
+    RedisArchivist().set_message("cookie:valid", {"status": False})
+    handler.set_cookie(COOKIE)
+    assert RedisArchivist().get_message_str("cookie:valid") is None
+
     RedisArchivist().set_message("cookie:valid", {"status": True})
     CookieHandler.revoke()
     assert RedisArchivist().get_message_str("cookie") is None
@@ -277,6 +282,10 @@ def test_cookie_validate_cached(redis_ns, ydl):
     """cached validation, no request"""
     CookieHandler.store_validation(True)
     assert CookieHandler(config(True)).validate() is True
+
+    # a failed one stays failed
+    CookieHandler.store_validation(False)
+    assert CookieHandler(config(True)).validate() is False
     assert not ydl.instances
 
 
@@ -300,4 +309,68 @@ def test_cookie_validate_failure(redis_ns, ydl):
     assert RedisArchivist().get_message_dict("cookie:valid")["status"] is False
     message = RedisArchivist().get_message_dict("message:download")
     assert message["title"] == "Cookie validation failed, exiting..."
+    assert message["messages"] == ["login required"]
+    assert message["id"] and message["group"] and message["level"] == "error"
     assert RedisArchivist().get_message_str("cookie") is None
+
+
+@pytest.mark.parametrize("key", ["cookie", "cookie_temp"])
+def test_replaced_cookie_is_kept(ydl, redis_ns, key):
+    """a cookie set while a job runs isn't overwritten by the old one"""
+    RedisArchivist().set_message(key, COOKIE)
+    ydl.response = {"id": "abc"}
+    ydl.write_cookie = COOKIE + "refreshed\n"
+    wrap = YtWrap({}, config(key == "cookie"))
+    RedisArchivist().set_message(key, "new cookie")
+
+    wrap.extract("abc")
+
+    assert RedisArchivist().get_message_str(key) == "new cookie"
+
+
+def test_revoked_cookie_stays_revoked(ydl, redis_ns):
+    """a running job doesn't bring it back"""
+    RedisArchivist().set_message("cookie", COOKIE)
+    ydl.response = {"id": "abc"}
+    ydl.write_cookie = COOKIE + "refreshed\n"
+    wrap = YtWrap({}, config(True))
+    RedisArchivist().del_message("cookie")
+
+    wrap.extract("abc")
+
+    assert RedisArchivist().get_message_str("cookie") is None
+
+
+def test_download_cancelled_propagates(ydl):
+    """a stopped job is not a failed download"""
+    ydl.error = yt_dlp.utils.DownloadCancelled("stopped")
+    with pytest.raises(yt_dlp.utils.DownloadCancelled):
+        YtWrap({}).download("abc")
+
+
+@pytest.mark.parametrize(
+    "error, expected",
+    [
+        ("[youtube] x: Video unavailable", True),
+        ("Private video. Sign in if you've been granted access", True),
+        ("This video has been removed by the uploader", True),
+        ("the account associated with this video has been terminated", True),
+        ("YouTube said: The playlist does not exist.", True),
+        ("Unable to download webpage: HTTP Error 404: Not Found", True),
+        ("Unable to download webpage: HTTP Error 429", False),
+        ("unable to download video data: HTTP Error 403: Forbidden", False),
+        (
+            "Video unavailable. This content isn't available, try again later",
+            0,
+        ),
+        ("Video unavailable. Blocked it in your country", False),
+        ("Video unavailable. This video is not available", False),
+        ("The read operation timed out", False),
+        ("Join this channel to get access to members-only content", False),
+        ("", False),
+        (None, False),
+    ],
+)
+def test_is_gone(error, expected):
+    """only a definite answer, never a temporary failure"""
+    assert is_gone(error) == expected

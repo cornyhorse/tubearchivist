@@ -1,16 +1,16 @@
 import { useState } from 'react';
-import { DownloadRuleType } from '../../api/actions/updateDownloadRule';
 import { EmbyNumberingType } from '../../api/actions/updateEmbyNumbering';
 import { NUMBERING_SHORT, summarizeRule } from '../../functions/describeRule';
-import DownloadRuleForm from '../DownloadRuleForm';
+import { RuleBody } from '../../api/ux/client';
 import NumberingEditor from '../rules/NumberingEditor';
+import RuleEditor from '../rules/RuleEditor';
 import Modal from './Modal';
 
 type RuleBadgeProps = {
   channelId: string;
   channelName: string;
-  rule: DownloadRuleType | null | undefined;
-  defaultRule?: DownloadRuleType | null;
+  rule: RuleBody | null | undefined;
+  defaultRule?: RuleBody | null;
   /** without edit rights the badge is plain text */
   canEdit?: boolean;
   onSaved: () => void;
@@ -48,15 +48,16 @@ export const RuleBadge = ({
         {summary.label}
       </button>
       {open && (
-        <Modal title={`Download rule: ${channelName}`} onClose={() => setOpen(false)}>
+        <Modal wide title={`Download rule: ${channelName}`} onClose={() => setOpen(false)}>
           <p className="ux-help">
             Which videos of this channel get downloaded when it's checked. Empty fields match
             everything. Without a rule here, the default rule from Settings applies. Videos you add
             by link are always downloaded.
           </p>
-          <DownloadRuleForm
+          <RuleEditor
             key={JSON.stringify(rule ?? null)}
-            channelId={channelId}
+            scope="channel"
+            targetId={channelId}
             rule={rule ?? null}
             onSaved={() => {
               setOpen(false);

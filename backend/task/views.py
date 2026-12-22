@@ -108,7 +108,6 @@ class TaskIDView(ApiBaseView):
     POST: send command to task by id
     """
 
-    valid_commands = ["stop", "kill"]
     permission_classes = [AdminOnly]
 
     @extend_schema(
@@ -153,7 +152,7 @@ class TaskIDView(ApiBaseView):
 
         if task_id.startswith("job-"):
             # progress messages of work queue jobs carry job-<id>
-            return self._stop_job(int(task_id.removeprefix("job-")))
+            return self._stop_job(task_id.removeprefix("job-"))
 
         task_result = TaskManager().get_task(task_id)
         if not task_result:
@@ -181,16 +180,16 @@ class TaskIDView(ApiBaseView):
         return Response(status=204)
 
     @staticmethod
-    def _stop_job(job_id: int) -> Response:
+    def _stop_job(job_id: str) -> Response:
         """stop and kill both stop the job"""
         try:
-            apply_action(job_id, "stop")
-        except Job.DoesNotExist:
-            error = ErrorResponseSerializer({"error": "task ID not found"})
-            return Response(error.data, status=404)
+            apply_action(int(job_id), "stop")
         except ActionNotAllowed as err:
             error = ErrorResponseSerializer({"error": str(err)})
             return Response(error.data, status=400)
+        except (ValueError, Job.DoesNotExist):
+            error = ErrorResponseSerializer({"error": "task ID not found"})
+            return Response(error.data, status=404)
         return Response(status=204)
 
 

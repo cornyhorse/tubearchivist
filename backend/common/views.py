@@ -16,7 +16,7 @@ from common.serializers import (
 )
 from common.src.searching import SearchForm
 from common.src.ta_redis import RedisArchivist
-from common.src.watched import WatchState
+from common.src.watched import ItemNotFound, WatchState
 from common.views_base import AdminOnly, ApiBaseView
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework.response import Response
@@ -130,6 +130,9 @@ class WatchedView(ApiBaseView):
             400: OpenApiResponse(
                 ErrorResponseSerializer(), description="Bad request"
             ),
+            404: OpenApiResponse(
+                ErrorResponseSerializer(), description="Item not found"
+            ),
         },
     )
     def post(self, request):
@@ -141,7 +144,12 @@ class WatchedView(ApiBaseView):
         youtube_id = validated_data["id"]
         is_watched = validated_data["is_watched"]
 
-        WatchState(youtube_id, is_watched, request.user.id).change()
+        try:
+            WatchState(youtube_id, is_watched, request.user.id).change()
+        except ItemNotFound as err:
+            error = ErrorResponseSerializer({"error": str(err)})
+            return Response(error.data, status=404)
+
         return Response(data_serializer.data)
 
 

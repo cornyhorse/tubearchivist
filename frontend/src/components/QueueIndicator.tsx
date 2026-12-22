@@ -1,32 +1,17 @@
-import { useEffect, useState } from 'react';
+import { useCallback } from 'react';
 import { Link } from 'react-router-dom';
-import { getQueueSummary, notBuilt, QueueSummary } from '../api/ux/client';
+import { getQueueSummary } from '../api/ux/client';
 import Routes from '../configuration/routes/RouteList';
+import useLoad from '../functions/useLoad';
+import usePolling from '../functions/usePolling';
 
 /** "⟳ 2 running · 14 queued" in the header; opens the Queue page */
 const QueueIndicator = ({ interval = 10000 }: { interval?: number }) => {
-  const [summary, setSummary] = useState<QueueSummary | null>(null);
-
-  useEffect(() => {
-    let stopped = false;
-    const load = async () => {
-      try {
-        const response = await getQueueSummary();
-        if (notBuilt(response)) {
-          stopped = true;
-          return;
-        }
-        setSummary(response.data ?? null);
-      } catch {
-        // keep the last known numbers
-      }
-    };
-    load();
-    const timer = setInterval(() => {
-      if (!stopped && document.visibilityState !== 'hidden') load();
-    }, interval);
-    return () => clearInterval(timer);
-  }, [interval]);
+  // on an error the last known numbers stay
+  const { data: summary, poll } = useLoad(
+    useCallback(async () => (await getQueueSummary()).data, []),
+  );
+  usePolling(poll, interval);
 
   if (!summary) return null;
   const busy = summary.running > 0;

@@ -8,6 +8,7 @@ import {
   SettingPath,
   SettingValue,
 } from '../../configuration/settingsFields';
+import errorText from '../../functions/errorText';
 
 type SettingRowProps = {
   label: string;
@@ -88,8 +89,7 @@ const SettingField = ({ def, config, onSave }: SettingFieldProps) => {
       setStatus('Saved');
       setTimeout(() => setStatus(''), 2500);
     } catch (error) {
-      const message = (error as { message?: string })?.message;
-      setStatus(`Not saved: ${message ?? 'something went wrong'}`);
+      setStatus(`Not saved: ${errorText(error)}`);
     }
   };
 

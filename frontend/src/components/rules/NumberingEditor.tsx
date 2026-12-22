@@ -1,9 +1,9 @@
-import { useEffect, useId, useState } from 'react';
-import { notBuilt, previewScheme, SchemePreview, setScheme } from '../../api/ux/client';
-import updateEmbyNumbering, {
-  EMBY_NUMBERING_LABELS,
-  EmbyNumberingType,
-} from '../../api/actions/updateEmbyNumbering';
+import { useCallback, useId, useState } from 'react';
+import { previewScheme, setScheme } from '../../api/ux/client';
+import { EMBY_NUMBERING_LABELS, EmbyNumberingType } from '../../api/actions/updateEmbyNumbering';
+import errorText from '../../functions/errorText';
+import useLoad from '../../functions/useLoad';
+import LoadError from '../LoadError';
 
 type NumberingEditorProps = {
   kind: 'channel' | 'playlist';
@@ -17,30 +17,26 @@ type NumberingEditorProps = {
 const NumberingEditor = ({ kind, id, value, options, onSaved }: NumberingEditorProps) => {
   const fieldId = useId();
   const [scheme, setSchemeDraft] = useState<EmbyNumberingType>(value);
-  const [preview, setPreview] = useState<SchemePreview | null>();
   const [status, setStatus] = useState('');
 
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const response = await previewScheme(kind, id, scheme);
-        if (!cancelled) setPreview(notBuilt(response) ? null : (response.data ?? null));
-      } catch {
-        if (!cancelled) setPreview(null);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [kind, id, scheme]);
+  const {
+    data: preview,
+    error,
+    reload,
+  } = useLoad(
+    useCallback(async () => (await previewScheme(kind, id, scheme)).data, [kind, id, scheme]),
+    { key: scheme },
+  );
 
   const save = async () => {
     setStatus('Saving…');
-    const response = await setScheme(kind, id, scheme);
-    if (notBuilt(response)) await updateEmbyNumbering(kind, id, scheme);
-    setStatus('Saved');
-    onSaved();
+    try {
+      await setScheme(kind, id, scheme);
+      setStatus('Saved');
+      onSaved();
+    } catch (failure) {
+      setStatus(`Not saved: ${errorText(failure)}`);
+    }
   };
 
   const changed = scheme !== value;
@@ -61,6 +57,7 @@ const NumberingEditor = ({ kind, id, value, options, onSaved }: NumberingEditorP
         ))}
       </select>
 
+      <LoadError error={error} retry={reload} />
       {preview && (
         <div aria-live="polite">
           {changed && (

@@ -74,32 +74,6 @@ def test_update_config_keeps_defaults_untouched(app_config):
     assert stored()["application"]["enable_cast"] is True
 
 
-def test_post_process_updated_runs_snapshot_setup(app_config, monkeypatch):
-    calls = []
-    monkeypatch.setattr(
-        config_module.DbSnapshot, "setup", lambda self: calls.append(self)
-    )
-
-    app_config.post_process_updated(
-        [
-            ("application.enable_snapshot", False),
-            ("downloads.limit_speed", 4),
-            ("application.enable_snapshot", True),
-        ]
-    )
-
-    assert len(calls) == 1
-
-
-def test_fail_message(redis_clean):
-    # pylint: disable=unused-argument
-    AppConfig._fail_message("cookie broken")  # pylint: disable=W0212
-
-    message = RedisArchivist().get_message_dict("message:setting")
-    assert message["messages"] == ["cookie broken"]
-    assert message["level"] == "error"
-
-
 def test_add_new_defaults(app_config):
     app_config.config.pop("application")
     app_config.config["downloads"].pop("format")

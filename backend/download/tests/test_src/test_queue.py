@@ -8,6 +8,7 @@ from common.tests.docs import channel_doc, download_doc, video_doc
 from download.models import Download, DownloadRule
 from download.src import queue
 from download.src.queue import PendingList
+from download.src.yt_dlp_base import ExtractionFailed
 from download.tests.helpers import FakeTask
 from video.models import Video
 from video.src.constants import VideoTypeEnum
@@ -70,6 +71,7 @@ class FakePlaylist:
     def __init__(self, playlist_id):
         self.playlist_id = playlist_id
         self.json_data = {"playlist_name": f"Playlist {playlist_id}"}
+        self.error = "private"
 
     def update_playlist(self):
         """nothing to update"""
@@ -146,7 +148,6 @@ def test_add_video(yt):
     assert item.duration_seconds == 600
     assert item.duration == "10m"
     assert item.vid_type == "videos"
-    assert not item.auto_start
     assert FakeThumbs.downloaded == [
         ("vid1", "https://i.ytimg.com/vi/vid1/max.jpg")
     ]
@@ -154,26 +155,12 @@ def test_add_video(yt):
     assert "Added 1 videos." in task.lines
 
 
-def test_add_video_as_ignored_auto_start(yt):
-    """status and auto start are applied to the added items"""
+def test_add_video_as_ignored(yt):
+    """status is applied to the added items"""
     yt.videos["vid1"] = yt_meta("vid1")
 
-    PendingList([video_url("vid1")], auto_start=True).parse_url_list(
-        status="ignore"
-    )
-    item = queued("vid1")
-    assert (item.status, item.auto_start) == ("ignore", True)
-
-
-def test_auto_start_existing_pending_gets_priority(yt):
-    """already queued video is moved to the front"""
-    Download.upsert_doc(download_doc(youtube_id="vid1", message="err"))
-
-    added = PendingList([video_url("vid1")], auto_start=True).parse_url_list()
-
-    assert added == 0
-    item = queued("vid1")
-    assert (item.auto_start, item.message) == (True, None)
+    PendingList([video_url("vid1")]).parse_url_list(status="ignore")
+    assert queued("vid1").status == "ignore"
 
 
 def test_skip_indexed_and_queued(yt):
@@ -315,25 +302,6 @@ def test_add_to_pending_nothing_missing(yt):
     assert PendingList([]).add_to_pending() == 0
 
 
-def test_get_channels_maps_overwrites(yt):
-    """pending videos of channels with overwrites are mapped"""
-    Channel.save_doc(
-        channel_doc(channel_overwrites={"download_format": "worst"})
-    )
-    Channel.save_doc(channel_doc(channel_id="UCplain"))
-    Download.upsert_doc(download_doc(youtube_id="a"))
-    Download.upsert_doc(download_doc(youtube_id="b", channel_id="UCplain"))
-    Download.upsert_doc(download_doc(youtube_id="c", status="ignore"))
-
-    pending = PendingList([])
-    pending.get_download()
-    pending.get_channels()
-
-    assert sorted(pending.all_channels) == sorted([CHANNEL_ID, "UCplain"])
-    assert pending.video_overwrites == {"a": {"download_format": "worst"}}
-    assert [i["youtube_id"] for i in pending.all_ignored] == ["c"]
-
-
 def channel_url(vid_type="videos", limit=None) -> dict:
     """parsed channel url"""
     return {
@@ -416,8 +384,29 @@ def test_channel_nothing_to_add(yt):
 
     yt.channel_videos = [flat_entry("vid1")]
     FakeChannel.json_data = None
-    assert PendingList([channel_url()], flat=True).parse_url_list() == 0
+    with pytest.raises(ExtractionFailed, match="channel details failed"):
+        PendingList([channel_url()], flat=True).parse_url_list()
     assert queued("vid1") is None
+
+
+def test_failed_tab_fails_after_the_others(yt, monkeypatch):
+    """a tab that can't be read isn't taken for an empty one"""
+
+    def last_videos(channel_id, config, limit, query_filter):
+        # pylint: disable=unused-argument
+        if query_filter == VideoTypeEnum.VIDEOS:
+            raise ExtractionFailed("videos: HTTP Error 429")
+        return [flat_entry("vid1")]
+
+    monkeypatch.setattr(queue, "get_last_channel_videos", last_videos)
+    pending = PendingList(
+        [channel_url("videos"), channel_url("streams")], flat=True
+    )
+
+    with pytest.raises(ExtractionFailed, match="HTTP Error 429"):
+        pending.parse_url_list()
+
+    assert queued("vid1").status == "pending"
 
 
 def test_channel_stopped(yt):
@@ -507,7 +496,8 @@ def test_playlist_full_extract(yt):
 
 def test_playlist_failed_or_stopped(yt):
     """no metadata, or stopped during entries"""
-    assert PendingList([playlist_url()]).parse_url_list() == 0
+    with pytest.raises(ExtractionFailed, match="PL1: .* private"):
+        PendingList([playlist_url()]).parse_url_list()
 
     FakePlaylist.youtube_meta = {
         "channel": "Owner",
@@ -579,18 +569,6 @@ def test_extract_vid_type(
     monkeypatch.setattr(queue, "is_shorts", lambda youtube_id: shorts)
     video_data["id"] = "vid1"
     assert PendingList([])._extract_vid_type(video_data) == expected
-
-
-def test_get_download_unknown_status(app_config):
-    """item with an unknown status is skipped but not listed"""
-    Download.upsert_doc(download_doc(youtube_id="odd", status="archived"))
-
-    pending = PendingList([])
-    pending.get_download()
-
-    assert pending.to_skip == ["odd"]
-    assert not pending.all_pending
-    assert not pending.all_ignored
 
 
 def test_notify_fail_without_ids(app_config):
@@ -757,7 +735,8 @@ def test_channel_progress_steps(yt):
     yt.channel_videos = [flat_entry("vid1")]
     FakeChannel.json_data = None
     task = FakeTask()
-    PendingList([channel_url()], task=task, flat=True).parse_url_list()
+    with pytest.raises(ExtractionFailed):
+        PendingList([channel_url()], task=task, flat=True).parse_url_list()
     assert task.messages[-1]["lines"] == [
         "Videos: reading the channel details failed"
     ]
@@ -807,3 +786,17 @@ def test_streamed_adds_skip_bulk_messages(yt):
     ).parse_url_list()
     assert queued("vid1")
     assert not any("Bulk adding" in line for line in task.lines)
+
+
+def test_on_seen(yt):
+    """listed videos that already wait are reported, failed ones aren't"""
+    Download.upsert_doc(download_doc(youtube_id="waiting"))
+    Download.upsert_doc(download_doc(youtube_id="failed", message="err"))
+    yt.channel_videos = [flat_entry("waiting"), flat_entry("failed")]
+    seen = []
+
+    PendingList(
+        [channel_url()], flat=True, on_seen=seen.append
+    ).parse_url_list()
+
+    assert seen == [["waiting"]]

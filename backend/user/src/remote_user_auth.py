@@ -93,12 +93,14 @@ class TrustedRemoteUserMiddleware:
         if not username or not self.from_trusted_proxy(request):
             return
 
-        if request.user.is_authenticated:
-            if request.user.get_username() == username:
-                return
-            auth.logout(request)
+        if request.user.is_authenticated and (
+            request.user.get_username() == username
+        ):
+            return
 
+        # an unknown header user leaves the existing session alone
         user = auth.authenticate(request, remote_user=username)
         if user:
+            auth.logout(request)
             request.user = user
             auth.login(request, user)

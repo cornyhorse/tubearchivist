@@ -1,8 +1,8 @@
 import APIClient from '../../functions/APIClient';
-import { DownloadRuleType } from '../actions/updateDownloadRule';
+import { RuleBody } from '../ux/client';
 
 const loadDefaultDownloadRule = async () => {
-  return APIClient<DownloadRuleType | null>('/api/download/rule/');
+  return APIClient<RuleBody | null>('/api/download/rule/');
 };
 
 export default loadDefaultDownloadRule;

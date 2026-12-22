@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useState } from 'react';
+import LoadError from '../components/LoadError';
 import Notifications from '../components/Notifications';
 import SettingsNavigation from '../components/SettingsNavigation';
 import SettingsSection from '../components/settings/SettingsSection';
 import ScheduleField, { ScheduleExtra } from '../components/settings/ScheduleField';
-import loadSchedule, { ScheduleResponseType } from '../api/loader/loadSchedule';
-import loadScheduledJobs, { ScheduledJobType } from '../api/loader/loadScheduledJobs';
+import loadSchedule from '../api/loader/loadSchedule';
+import loadScheduledJobs from '../api/loader/loadScheduledJobs';
 import createTaskSchedule, { TaskScheduleNameType } from '../api/actions/createTaskSchedule';
 import deleteTaskSchedule from '../api/actions/deleteTaskSchedule';
 import useAppSettings from '../functions/useAppSettings';
+import useLoad from '../functions/useLoad';
 import { WHEN_FIELDS } from '../configuration/settingsFields';
 
 type ScheduleDef = {
@@ -55,27 +56,18 @@ const SCHEDULES: ScheduleDef[] = [
   },
 ];
 
+const loadSchedules = async () => {
+  const [schedules, jobs] = await Promise.all([
+    loadSchedule(),
+    // only for the next run times
+    loadScheduledJobs().catch(() => undefined),
+  ]);
+  return { schedules: schedules.data ?? [], jobs: Array.isArray(jobs?.data) ? jobs.data : [] };
+};
+
 const SettingsWhen = () => {
-  const { config, save } = useAppSettings();
-  const [schedules, setSchedules] = useState<ScheduleResponseType>();
-  const [serverJobs, setServerJobs] = useState<ScheduledJobType[]>([]);
-
-  const reload = useCallback(async () => {
-    const { data } = await loadSchedule();
-    setSchedules(data ?? []);
-    try {
-      const jobs = await loadScheduledJobs();
-      setServerJobs(Array.isArray(jobs.data) ? jobs.data : []);
-    } catch {
-      setServerJobs([]);
-    }
-  }, []);
-
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    reload();
-  }, [reload]);
-
+  const { config, save, error, reload } = useAppSettings();
+  const { data: planned, error: schedulesError, reload: reloadSchedules } = useLoad(loadSchedules);
   const saveSchedule =
     (name: TaskScheduleNameType) =>
     async (schedule: string | null, extra?: Record<string, number>) => {
@@ -84,7 +76,7 @@ const SettingsWhen = () => {
       } else {
         await createTaskSchedule(name, { schedule, ...(extra ? { config: extra } : {}) });
       }
-      await reload();
+      reloadSchedules();
     };
 
   return (
@@ -96,11 +88,13 @@ const SettingsWhen = () => {
         <div className="title-bar">
           <h1>When</h1>
           <p className="ux-help">
-            What TA does on its own, and when. Times are in your browser’s time zone. Frequent
-            checks risk being blocked by YouTube; once or twice a day is usually enough.
+            What TA does on its own, and when. The times you set are in the server’s time zone (its
+            TZ setting); the next run is shown in yours. Frequent checks risk being blocked by
+            YouTube; once or twice a day is usually enough.
           </p>
         </div>
 
+        <LoadError error={error} retry={reload} />
         <SettingsSection
           id="after-checks"
           title="After a check"
@@ -110,11 +104,12 @@ const SettingsWhen = () => {
         />
 
         <SettingsSection id="schedules" title="Schedules">
-          {schedules === undefined && <p>Loading…</p>}
-          {schedules !== undefined &&
+          <LoadError error={schedulesError} retry={reloadSchedules} />
+          {!planned && !schedulesError && <p>Loading…</p>}
+          {planned &&
             SCHEDULES.map(def => {
-              const current = schedules.find(item => item.name === def.name);
-              const server = serverJobs.find(item => item.name === def.name);
+              const current = planned.schedules.find(item => item.name === def.name);
+              const server = planned.jobs.find(item => item.name === def.name);
               return (
                 <ScheduleField
                   key={def.name}

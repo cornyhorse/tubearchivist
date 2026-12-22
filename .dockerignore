@@ -5,6 +5,9 @@
 # Docker
 .docker
 
+# Local tooling
+.claude
+
 # Backend development
 backend/static
 backend/staticfiles
@@ -13,11 +16,9 @@ backend/staticfiles
 frontend/node_modules
 
 # Python
-tubearchivist/__pycache__/
-tubearchivist/*/__pycache__/
-tubearchivist/*/*/__pycache__/
-tubearchivist/*/*/*/__pycache__/
-.env/
+**/__pycache__
+**/.env
+**/.env.*
 .venv/
 venv/
 

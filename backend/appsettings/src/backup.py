@@ -34,6 +34,7 @@ INDEXES = [
     "subtitle",
     # fork only, ignored by stock TA
     "download_rule",
+    "video_override",
     "emby_episode",
 ]
 RESTORE_INDEXES = frozenset(f"ta_{index}" for index in INDEXES)
@@ -45,10 +46,15 @@ def _document_sources() -> dict:
     # pylint: disable=import-outside-toplevel
     from appsettings.models import ConfigDocument
     from channel.models import Channel
-    from download.models import Download, DownloadRule
+    from download.models import Download, DownloadRule, VideoOverride
     from emby.models import EpisodeNumber
     from playlist.models import Playlist
-    from storage.importer import episode_to_doc, rule_to_doc
+    from storage.importer import (
+        download_to_doc,
+        episode_to_doc,
+        override_to_doc,
+        rule_to_doc,
+    )
     from user.models import UserConfig
     from video.models import CommentRefresh, SubtitleLine
     from video.src.comments import Comments
@@ -62,7 +68,7 @@ def _document_sources() -> dict:
     def downloads():
         queue = Download.objects.with_channel_indexed().order_by("pk")
         for item in queue.iterator(chunk_size=CHUNK_SIZE):
-            yield item.pk, item.to_doc()
+            yield item.pk, download_to_doc(item)
 
     def subtitles():
         lines = SubtitleLine.objects.select_related("video__channel")
@@ -87,6 +93,10 @@ def _document_sources() -> dict:
         "download_rule": lambda: (
             (str(r.pk), rule_to_doc(r))
             for r in DownloadRule.objects.order_by("pk")
+        ),
+        "video_override": lambda: (
+            (o.pk, override_to_doc(o))
+            for o in VideoOverride.objects.order_by("pk")
         ),
         "emby_episode": lambda: (
             (str(n.pk), episode_to_doc(n))
@@ -123,17 +133,22 @@ def iter_documents(index: str):
     yield from sources[index]()
 
 
-def wipe_data() -> None:
-    """delete all TA data rows, children first"""
+def wipe_data(keep_overrides: bool = False) -> None:
+    """
+    delete all TA data rows, children first
+    keep_overrides: the backup to restore was made before it had them
+    """
     # pylint: disable=import-outside-toplevel
     from appsettings.models import ConfigDocument
     from channel.models import Channel
-    from download.models import Download, DownloadRule
+    from download.models import Download, DownloadRule, VideoOverride
     from emby.models import EpisodeNumber
     from playlist.models import Playlist
     from user.models import UserConfig
     from video.models import Comment, CommentRefresh, SubtitleLine, Video
 
+    if not keep_overrides:
+        VideoOverride.objects.all().delete()
     for model in (
         DownloadRule,
         EpisodeNumber,
@@ -193,7 +208,8 @@ class DatabaseBackup:
                 counter += 1
                 chunk = []
 
-        if chunk:
+        # an empty file says that there were none, see has_overrides
+        if chunk or index_name == "video_override":
             self._write_chunk(index_name, counter, chunk)
 
     def _write_chunk(self, index_name: str, counter: int, lines: list[str]):
@@ -239,7 +255,11 @@ class DatabaseBackup:
 
         backup_dicts = []
         for filename in all_available_backups:
-            data = self.build_backup_file_data(filename)
+            try:
+                data = self.build_backup_file_data(filename)
+            except ValueError:
+                print(f"{filename}: not a backup file name, skipped")
+                continue
             backup_dicts.append(data)
 
         return backup_dicts
@@ -258,7 +278,7 @@ class DatabaseBackup:
             timestamp = file_split[1]
             reason = file_split[2].removesuffix(".zip")
         else:
-            raise ValueError
+            raise ValueError(f"not a backup file name: {filename}")
 
         data = {
             "filename": filename,
@@ -282,7 +302,7 @@ class DatabaseBackup:
             self.zip_to_export(file_path, export_dir)
             self._notify("Restore database from backup.", 0.5)
             with transaction.atomic():
-                wipe_data()
+                wipe_data(keep_overrides=not self.has_overrides(file_path))
                 report = EsImporter(export_dir).run()
                 if not report.ok:
                     raise ValueError(
@@ -292,8 +312,19 @@ class DatabaseBackup:
         finally:
             shutil.rmtree(export_dir, ignore_errors=True)
 
-        self._notify("Restore completed.", 1)
+        skipped = sum(len(i) for i in report.skipped.values())
+        note = f" {skipped} entries were skipped." if skipped else ""
+        self._notify(f"Restore completed.{note}", 1)
         return report
+
+    @staticmethod
+    def has_overrides(zip_path: str) -> bool:
+        """the backup knows the overrides of single videos, if any"""
+        with zipfile.ZipFile(zip_path, "r") as zip_f:
+            return any(
+                name.startswith("es_video_override-")
+                for name in zip_f.namelist()
+            )
 
     @staticmethod
     def zip_to_export(zip_path: str, export_dir: Path) -> dict[str, int]:

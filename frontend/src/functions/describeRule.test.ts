@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { DownloadRuleType } from '../api/actions/updateDownloadRule';
+import { RuleBody } from '../api/ux/client';
 import { describeRuleParts, formatDurationShort, summarizeRule } from './describeRule';
 
-const rule = (changes: Partial<DownloadRuleType> = {}): DownloadRuleType => ({
+const rule = (changes: Partial<RuleBody> = {}): RuleBody => ({
   enabled: true,
   min_duration: null,
   max_duration: null,

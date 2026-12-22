@@ -1,70 +1,68 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import {
   clearVideoNumbering,
   clearVideoOverride,
-  EffectiveRule,
   getEffectiveRule,
   getVideoNumbering,
-  notBuilt,
   setVideoNumbering,
   setVideoOverride,
   VideoNumber,
 } from '../../api/ux/client';
 import { ApiError } from '../../functions/APIClient';
+import attempt from '../../functions/attempt';
+import errorText from '../../functions/errorText';
+import useLoad from '../../functions/useLoad';
+import LoadError from '../LoadError';
 
 type EditState = { key: string; season: string; episode: string; error?: string };
 
 /** a video's download choice and its Emby episode numbers, editable by hand */
 const VideoChoices = ({ youtubeId }: { youtubeId: string }) => {
-  const [effective, setEffective] = useState<EffectiveRule | null>();
-  const [numbers, setNumbers] = useState<VideoNumber[]>([]);
   const [edit, setEdit] = useState<EditState | null>(null);
 
-  const reload = useCallback(async () => {
-    const rule = await getEffectiveRule({ video: youtubeId });
-    if (notBuilt(rule)) {
-      setEffective(null);
-      return;
-    }
-    setEffective(rule.data ?? null);
-    const numbering = await getVideoNumbering(youtubeId);
-    setNumbers(numbering.data?.data ?? []);
-  }, [youtubeId]);
+  const {
+    data: effective,
+    error,
+    reload,
+  } = useLoad(
+    useCallback(async () => (await getEffectiveRule({ video: youtubeId })).data, [youtubeId]),
+    { key: youtubeId },
+  );
+  const {
+    data: numbers = [],
+    error: numbersError,
+    reload: reloadNumbers,
+  } = useLoad(
+    useCallback(async () => (await getVideoNumbering(youtubeId)).data?.data ?? [], [youtubeId]),
+    { key: youtubeId },
+  );
 
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    reload();
-  }, [reload]);
-
-  if (!effective) return null;
+  if (!effective) return <LoadError error={error} retry={reload} />;
 
   const override = effective.override;
-  const choose = async (choice: 'download' | 'ignore' | null) => {
-    if (choice === null) {
-      await clearVideoOverride(youtubeId);
-    } else {
-      await setVideoOverride(youtubeId, choice);
-    }
-    reload();
-  };
+  const choose = (choice: 'download' | 'ignore' | null) =>
+    attempt(async () => {
+      await (choice === null ? clearVideoOverride(youtubeId) : setVideoOverride(youtubeId, choice));
+      reload();
+    });
 
   const saveNumber = async (row: VideoNumber) => {
     if (!edit) return;
     try {
-      const response = await setVideoNumbering(youtubeId, {
+      await setVideoNumbering(youtubeId, {
         series_kind: row.series_kind,
         series_id: row.series_id,
         season: Number(edit.season),
         episode: Number(edit.episode),
       });
-      if (response.status === 409) {
-        setEdit({ ...edit, error: 'Another episode already has that number.' });
-        return;
-      }
       setEdit(null);
-      reload();
-    } catch (error) {
-      setEdit({ ...edit, error: (error as ApiError).message });
+      reloadNumbers();
+    } catch (failure) {
+      const taken = (failure as ApiError).status === 409;
+      setEdit({
+        ...edit,
+        error: taken ? 'Another episode already has that number.' : errorText(failure),
+      });
     }
   };
 
@@ -105,6 +103,7 @@ const VideoChoices = ({ youtubeId }: { youtubeId: string }) => {
         )}
       </div>
 
+      <LoadError error={numbersError} retry={reloadNumbers} />
       {numbers.length > 0 && (
         <table className="ux-table ux-compact">
           <caption>Episode numbers in Emby</caption>
@@ -192,10 +191,16 @@ const VideoChoices = ({ youtubeId }: { youtubeId: string }) => {
                             type="button"
                             className="ux-row-button"
                             title="Go back to the number the scheme gives"
-                            onClick={async () => {
-                              await clearVideoNumbering(youtubeId, row.series_kind, row.series_id);
-                              reload();
-                            }}
+                            onClick={() =>
+                              attempt(async () => {
+                                await clearVideoNumbering(
+                                  youtubeId,
+                                  row.series_kind,
+                                  row.series_id,
+                                );
+                                reloadNumbers();
+                              })
+                            }
                           >
                             Automatic
                           </button>

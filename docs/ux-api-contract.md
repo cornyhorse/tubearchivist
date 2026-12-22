@@ -68,14 +68,18 @@ it.
 
 | action | from | effect |
 |---|---|---|
-| `stop` | running | asks the job to stop; it ends `cancelled` |
+| `stop` | running (some types, see below) | asks the job to stop; it ends `cancelled` |
 | `cancel` | queued, paused | ends `cancelled` without running |
-| `pause` | queued (running: stops it, then paused) | not picked until resumed |
+| `pause` | queued, running (some types: stops it, then paused) | not picked until resumed |
 | `resume` | paused | back to queued, same priority |
 | `retry` | failed, cancelled | a fresh queued run, `attempts` reset |
 | `move_to_top` | queued, paused | priority = highest queued in its lane + 1 |
 | `move_up`, `move_down` | queued, paused | trade places with the waiting job before/after it in its lane |
 | `move_to_bottom` | queued, paused | after every waiting job of its lane |
+
+Of the running jobs only channel and playlist checks, downloads and the
+archive import can stop halfway, so only those offer `stop` and `pause`.
+Show the actions a job lists, and no others.
 
 Endpoints:
 
@@ -108,8 +112,9 @@ check_reindex, thumbnail_check, run_backup, version_check,
 rescan_filesystem, resync_metadata, manual_import and emby_sync, where a
 schedule exists.
 
-`Job.progress` (running jobs only): `{fraction, message, speed, eta_seconds,
-current, total}`. Poll `GET /api/queue/jobs/?status=running` every 1–2 s
+`Job.progress`: `{fraction, message, speed, eta_seconds, current, total}`,
+on running jobs. A queued job can have one too, whose `message` says why it
+waits ("waiting for YouTube, retry in 60 minutes"). Poll `GET /api/queue/jobs/?status=running` every 1–2 s
 while the page is open; poll `/summary/` every 5–10 s elsewhere.
 
 `Job.result` is set when a job ends, e.g. `check_channel`:
@@ -275,12 +280,12 @@ are no longer shows; `emby_numbering` on a playlist has no effect on Emby.
   puts them in the show's `tvshow.nfo`; an empty list hides the show from Emby
   users limited to tagged items. Both list endpoints take `emby_tag=<name>`.
 - `GET /api/emby/tags/` -> `{tags}`: the names to offer, from the media server
-  setting `known_tags` (default `["David"]`, also in `GET/PUT /api/mediaserver/`)
+  setting `known_tags` (default empty, also in `GET/PUT /api/mediaserver/`)
   plus every tag in use.
 - Emby only re-reads a changed NFO tag on an item refresh, so the writer's
   follow-up job `media_refresh_items` refreshes the shows whose `tvshow.nfo`
   changed.
-- `manage.py ta_emby_import_tags [--tag David] [--map "Emby name=ID"] [--dry-run]`
+- `manage.py ta_emby_import_tags --tag NAME [--map "Emby name=ID"] [--dry-run]`
   reads the shows of a tag from Emby (read only) and adds the tag to the
   matching channel or playlist; the dry run lists the mapping.
 

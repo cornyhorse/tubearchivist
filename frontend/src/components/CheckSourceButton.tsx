@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import Routes from '../configuration/routes/RouteList';
 import { createJob } from '../api/ux/client';
+import errorText from '../functions/errorText';
 import Button from './Button';
 
 type CheckSourceButtonProps = {
@@ -16,14 +17,16 @@ type CheckSourceButtonProps = {
  */
 const CheckSourceButton = ({ kind, id, name }: CheckSourceButtonProps) => {
   const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState('');
 
   const check = async () => {
-    const { data, error } = await createJob({ type: `check_${kind}`, target_id: id });
-    if (error || !data) {
-      setMessage('Could not queue the check.');
-      return;
+    setError('');
+    try {
+      const { data } = await createJob({ type: `check_${kind}`, target_id: id });
+      setMessage(data?.merged ? 'A check was already waiting; moved it up.' : 'Check queued.');
+    } catch (failure) {
+      setError(`Could not queue the check: ${errorText(failure)}`);
     }
-    setMessage(data.merged ? 'A check was already waiting; moved it up.' : 'Check queued.');
   };
 
   if (message) {
@@ -35,12 +38,19 @@ const CheckSourceButton = ({ kind, id, name }: CheckSourceButtonProps) => {
   }
 
   return (
-    <Button
-      label="Check for new videos"
-      type="button"
-      title={`Look for new videos of ${name} on YouTube now (this ${kind} only)`}
-      onClick={check}
-    />
+    <>
+      <Button
+        label="Check for new videos"
+        type="button"
+        title={`Look for new videos of ${name} on YouTube now (this ${kind} only)`}
+        onClick={check}
+      />
+      {error && (
+        <p className="check-source-message ux-error-text" role="alert">
+          {error}
+        </p>
+      )}
+    </>
   );
 };
 

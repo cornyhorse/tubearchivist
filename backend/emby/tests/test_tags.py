@@ -29,8 +29,8 @@ CH = channel_doc()["channel_id"]
 
 
 def test_clean_tags():
-    assert clean_tags([" David  ", "david", "Kids", "", "  "]) == [
-        "David",
+    assert clean_tags([" Alex  ", "alex", "Kids", "", "  "]) == [
+        "Alex",
         "Kids",
     ]
     assert clean_tags(["b", "A"]) == ["A", "b"]
@@ -39,19 +39,20 @@ def test_clean_tags():
 
 
 def test_clean_tags_prefers_a_given_spelling():
-    assert clean_tags(["david", "KIDS"], ["David", "Kids"]) == [
-        "David",
+    assert clean_tags(["alex", "KIDS"], ["Alex", "Kids"]) == [
+        "Alex",
         "Kids",
     ]
-    assert clean_tags(["david", "David"], ["David"]) == ["David"]
-    assert clean_tags(["david", "David"]) == ["david"]
+    assert clean_tags(["alex", "Alex"], ["Alex"]) == ["Alex"]
+    assert clean_tags(["alex", "Alex"]) == ["alex"]
 
 
 def test_tags_follow_the_known_spelling():
     Channel.save_doc(channel_doc())
-    set_tags("channel", [CH], ["david"])
-    assert Channel.objects.get().emby_tags == ["David"]
-    assert canonical_tag("DAVID") == "David"
+    settings.update({"known_tags": ["Alex"]})
+    set_tags("channel", [CH], ["alex"])
+    assert Channel.objects.get().emby_tags == ["Alex"]
+    assert canonical_tag("ALEX") == "Alex"
     assert canonical_tag("  ") == ""
     assert canonical_tag("Other") == "Other"
 
@@ -59,13 +60,14 @@ def test_tags_follow_the_known_spelling():
 def test_set_tags_and_known_tags():
     Channel.save_doc(channel_doc())
     Playlist.save_doc(playlist_doc("PL1", []))
-    assert known_tags() == ["David"]
+    assert known_tags() == []
+    settings.update({"known_tags": ["Alex"]})
 
     assert set_tags("channel", [CH, "missing"], ["Kids", "kids"]) == [CH]
     set_tags("playlist", ["PL1"], ["Zed"])
 
     assert Channel.objects.get().emby_tags == ["Kids"]
-    assert known_tags() == ["David", "Kids", "Zed"]
+    assert known_tags() == ["Alex", "Kids", "Zed"]
     settings.update({"known_tags": ["Alice"]})
     assert known_tags() == ["Alice", "Kids", "Zed"]
 
@@ -80,7 +82,7 @@ def test_tvshow_nfo_tags():
 
 
 def test_sync_writes_tags(library):
-    Channel.objects.update(emby_tags=["David"])
+    Channel.objects.update(emby_tags=["Alex"])
 
     sync_all(library)
 
@@ -88,10 +90,10 @@ def test_sync_writes_tags(library):
     for path in library.output_root.rglob("tvshow.nfo"):
         root = ET.parse(path).getroot()
         tags[path.parent.name] = [t.text for t in root.findall("tag")]
-    assert list(tags.values()) == [["David"]]
+    assert list(tags.values()) == [["Alex"]]
 
     # a tag change is an update of the tvshow.nfo, nothing else
-    Channel.objects.update(emby_tags=["David", "Kids"])
+    Channel.objects.update(emby_tags=["Alex", "Kids"])
     report = sync_all(library)
     assert [p for p in report.updated if p.endswith("tvshow.nfo")]
     assert not report.created and not report.deleted
@@ -102,12 +104,13 @@ def test_tags_endpoint():
     client = APIClient(SERVER_NAME="localhost")
     client.force_authenticate(user)
     Channel.save_doc(channel_doc())
+    settings.update({"known_tags": ["Alex"]})
     set_tags("channel", [CH], ["Kids"])
 
     response = client.get("/api/emby/tags/")
 
     assert response.status_code == 200
-    assert response.json() == {"tags": ["David", "Kids"]}
+    assert response.json() == {"tags": ["Alex", "Kids"]}
 
 
 # import from Emby
@@ -123,7 +126,7 @@ class FakeClient:
         return [s for s in self.shows if tag in s["tags"]]
 
 
-def show(name, path="/x", tags=("David",), **ids):
+def show(name, path="/x", tags=("Alex",), **ids):
     return {
         "name": name,
         "path": path,
@@ -151,7 +154,7 @@ def test_plan_and_apply_import():
     ]
     manual = {"Manual": "PLb", "Bad manual": "nope"}
 
-    plan = plan_import(FakeClient(shows), ["David"], manual)
+    plan = plan_import(FakeClient(shows), ["Alex"], manual)
 
     by_name = {item.emby_name: item for item in plan}
     assert "Other tag" not in by_name
@@ -178,11 +181,11 @@ def test_plan_and_apply_import():
     changed = apply_import(plan)
 
     assert changed == {
-        f"channel/{CH}": ["David"],
-        "playlist/PLa": ["David"],
-        "playlist/PLb": ["David"],
+        f"channel/{CH}": ["Alex"],
+        "playlist/PLa": ["Alex"],
+        "playlist/PLb": ["Alex"],
     }
-    assert Channel.objects.get().emby_tags == ["David"]
+    assert Channel.objects.get().emby_tags == ["Alex"]
     assert apply_import(plan) == {}  # nothing left to change
 
 
@@ -204,7 +207,7 @@ def fixture_server(monkeypatch, tmp_path):
 
 def run_command(*args):
     out = StringIO()
-    call_command("ta_emby_import_tags", *args, stdout=out)
+    call_command("ta_emby_import_tags", "--tag", "Alex", *args, stdout=out)
     return out.getvalue()
 
 
@@ -219,15 +222,15 @@ def test_command(emby_server):
         run_command("--map", "broken")
 
     preview = run_command("--dry-run")
-    assert "Chan [David] -> channel" in preview
-    assert "Lost [David] -> NOT MAPPED" in preview
+    assert "Chan [Alex] -> channel" in preview
+    assert "Lost [Alex] -> NOT MAPPED" in preview
     assert "1 mapped, 1 not mapped" in preview
     assert Channel.objects.get().emby_tags == []
 
     done = run_command("--map", "Lost=nope")
-    assert f"channel/{CH}: David" in done
+    assert f"channel/{CH}: Alex" in done
     assert "1 channels/playlists updated" in done
-    assert Channel.objects.get().emby_tags == ["David"]
+    assert Channel.objects.get().emby_tags == ["Alex"]
     assert "0 channels/playlists updated" in run_command()
 
 

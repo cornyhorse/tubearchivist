@@ -216,7 +216,6 @@ class PlaylistApiView(ApiBaseView):
     """
 
     permission_classes = [AdminWriteOnly]
-    valid_custom_actions = ["create", "remove", "up", "down", "top", "bottom"]
 
     @extend_schema(
         responses={

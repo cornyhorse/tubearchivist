@@ -376,14 +376,14 @@ def test_emby_tags_read_update_filter(client):
     assert client.get(f"{LIST}{PL}/").data["emby_tags"] == []
 
     response = client.post(
-        f"{LIST}{PL}/", {"emby_tags": ["David"]}, format="json"
+        f"{LIST}{PL}/", {"emby_tags": ["Alex"]}, format="json"
     )
 
     assert response.status_code == 200
-    assert response.data["emby_tags"] == ["David"]
-    assert Playlist.objects.get(pk=PL).emby_tags == ["David"]
-    assert ids(client.get(LIST, {"emby_tag": "david"})) == [PL]
-    assert Playlist.objects.get(pk=PL).to_doc()["emby_tags"] == ["David"]
+    assert response.data["emby_tags"] == ["Alex"]
+    assert Playlist.objects.get(pk=PL).emby_tags == ["Alex"]
+    assert ids(client.get(LIST, {"emby_tag": "alex"})) == [PL]
+    assert Playlist.objects.get(pk=PL).to_doc()["emby_tags"] == ["Alex"]
 
 
 def test_emby_playlist_read_and_update(client):

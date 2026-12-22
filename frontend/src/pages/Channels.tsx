@@ -1,18 +1,13 @@
-import { DownloadRuleType } from '../api/actions/updateDownloadRule';
-import updateDownloadRule from '../api/actions/updateDownloadRule';
 import updateEmbyNumbering, {
   EMBY_NUMBERING_LABELS,
   EmbyNumberingType,
 } from '../api/actions/updateEmbyNumbering';
 import { useOutletContext } from 'react-router-dom';
-import loadChannelList, {
-  ChannelListFilter,
-  ChannelSortKey,
-  ChannelsListResponse,
-} from '../api/loader/loadChannelList';
+import loadChannelById from '../api/loader/loadChannelById';
+import loadChannelList, { ChannelListFilter, ChannelSortKey } from '../api/loader/loadChannelList';
 import loadDefaultDownloadRule from '../api/loader/loadDownloadRule';
 import iconAdd from '/img/icon-add.svg';
-import { Fragment, useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useState } from 'react';
 import Pagination from '../components/Pagination';
 import { OutletContextType } from './Base';
 import ChannelList from '../components/ChannelList';
@@ -28,7 +23,10 @@ import useEmbyTags from '../functions/useEmbyTags';
 import useIsAdmin from '../functions/useIsAdmin';
 import { useUserConfigStore } from '../stores/UserConfigStore';
 import updateUserConfig, { UserConfigType } from '../api/actions/updateUserConfig';
-import { ApiResponseType } from '../functions/APIClient';
+import attempt from '../functions/attempt';
+import forEachId from '../functions/forEachId';
+import useLoad from '../functions/useLoad';
+import LoadError from '../components/LoadError';
 import { ViewStylesEnum, ViewStylesType } from '../configuration/constants/ViewStyle';
 import {
   BulkBar,
@@ -40,9 +38,8 @@ import {
 } from '../components/ux/Controls';
 import { SortState } from '../components/ux/DataTable';
 import Modal from '../components/ux/Modal';
-import DownloadRuleForm from '../components/DownloadRuleForm';
-import { createJob } from '../api/ux/client';
-import useQueueAvailable from '../functions/useQueueAvailable';
+import RuleEditor from '../components/rules/RuleEditor';
+import { createJob, RuleBody, saveRule } from '../api/ux/client';
 
 type ChannelOverwritesType = {
   download_format: string | null;
@@ -54,7 +51,7 @@ type ChannelOverwritesType = {
   subscriptions_shorts_channel_size: number | null;
 };
 
-export type ChannelCountsType = {
+type ChannelCountsType = {
   downloaded: number;
   queued: number;
   ignored: number;
@@ -79,7 +76,7 @@ export type ChannelType = {
   emby_numbering?: EmbyNumberingType;
   /** own Emby show: auto = only while subscribed */
   emby_show?: 'auto' | 'always' | 'never';
-  download_rule?: DownloadRuleType | null;
+  download_rule?: RuleBody | null;
   /** opted in: checks download new videos the rule allows; off by default */
   auto_download?: boolean;
   /** Emby tags on the show; none hides it from tag-restricted Emby users */
@@ -113,13 +110,13 @@ const filterFromConfig = (showSubscribed: boolean | null): QuickFilter => {
   return showSubscribed ? 'subscribed' : 'unsubscribed';
 };
 
-/** run an update for every id and report the worst status */
-const forEachChannel = async (
-  ids: string[],
-  update: (id: string) => Promise<{ status: number }>,
-): Promise<{ status: number }> => {
-  const results = await Promise.all(ids.map(update));
-  return { status: Math.max(0, ...results.map(result => result.status)) };
+/** put a tag on a channel or take it off, whatever its other tags are right now */
+const setEmbyTag = async (id: string, tag: string, show: boolean) => {
+  const { data } = await loadChannelById(id);
+  // writing replaces the whole list, so never without knowing it
+  if (!data?.emby_tags) throw { message: 'its tags couldn’t be read' };
+  const rest = data.emby_tags.filter(item => item.toLowerCase() !== tag.toLowerCase());
+  return updateEmbyTags('channel', id, show ? [...rest, tag] : rest);
 };
 
 const Channels = () => {
@@ -127,20 +124,15 @@ const Channels = () => {
   const { currentPage, setCurrentPage } = useOutletContext() as OutletContextType;
   const isAdmin = useIsAdmin();
   const embyTags = useEmbyTags();
-  const queueAvailable = useQueueAvailable();
   const [checkMessage, setCheckMessage] = useState('');
 
-  const [channelListResponse, setChannelListResponse] =
-    useState<ApiResponseType<ChannelsListResponse>>();
-  const [defaultRule, setDefaultRule] = useState<DownloadRuleType | null>(null);
   const [showAddForm, setShowAddForm] = useState(false);
-  const [refresh, setRefresh] = useState(true);
   const [showNotification, setShowNotification] = useState(false);
   const [channelsToSubscribeTo, setChannelsToSubscribeTo] = useState('');
 
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<QuickFilter>(filterFromConfig(userConfig.show_subed_only));
-  const [embyTag, setEmbyTag] = useState('');
+  const [embyTag, setEmbyTagFilter] = useState('');
   const [sort, setSort] = useState<SortState>({ key: 'name', order: 'asc' });
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkDialog, setBulkDialog] = useState<'rule' | 'numbering' | null>(null);
@@ -149,48 +141,41 @@ const Channels = () => {
   const viewStyle = userConfig.view_style_channel;
   const isTable = viewStyle === ViewStylesEnum.Table;
 
-  const { data: channelListResponseData } = channelListResponse ?? {};
-  const channels = channelListResponseData?.data;
-  const pagination = channelListResponseData?.paginate;
+  const {
+    data: channelList,
+    error,
+    reload,
+  } = useLoad(
+    useCallback(
+      async () =>
+        (
+          await loadChannelList({
+            page: currentPage,
+            filter: filter === 'all' ? null : filter,
+            q: query,
+            embyTag: embyTag || null,
+            sort: sort.key as ChannelSortKey,
+            order: sort.order,
+            pageSize: isTable ? TABLE_PAGE_SIZE : undefined,
+          })
+        ).data,
+      [currentPage, filter, query, embyTag, sort, isTable],
+    ),
+  );
+  const { data: defaultRule = null } = useLoad(
+    useCallback(async () => (isAdmin ? (await loadDefaultDownloadRule()).data : null), [isAdmin]),
+  );
+  const channels = channelList?.data;
+  const pagination = channelList?.paginate;
 
   const handleUserConfigUpdate = async (config: Partial<UserConfigType>) => {
     // switch at once; the server copy follows
     setUserConfig({ ...userConfig, ...config });
-    try {
+    await attempt(async () => {
       const { data } = await updateUserConfig(config);
       if (data) setUserConfig(data);
-    } catch (error) {
-      console.error('could not save the view choice', error);
-    }
+    });
   };
-
-  const reload = useCallback(() => setRefresh(true), []);
-
-  useEffect(() => {
-    if (!isAdmin) return;
-    (async () => {
-      const { data } = await loadDefaultDownloadRule();
-      setDefaultRule(data ?? null);
-    })();
-  }, [isAdmin]);
-
-  useEffect(() => {
-    (async () => {
-      const response = await loadChannelList({
-        page: currentPage,
-        filter: filter === 'all' ? null : filter,
-        q: query,
-        embyTag: embyTag || null,
-        sort: sort.key as ChannelSortKey,
-        order: sort.order,
-        pageSize: isTable ? TABLE_PAGE_SIZE : undefined,
-      });
-
-      setChannelListResponse(response);
-      setShowNotification(false);
-      setRefresh(false);
-    })();
-  }, [refresh, filter, embyTag, query, sort, isTable, currentPage]);
 
   const changeFilter = (value: QuickFilter) => {
     setFilter(value);
@@ -214,42 +199,42 @@ const Channels = () => {
 
   const selectedIds = Array.from(selected);
 
-  const checkChannels = async (ids: string[]) => {
-    const results = await Promise.all(
-      ids.map(id => createJob({ type: 'check_channel', target_id: id })),
-    );
-    const merged = results.filter(result => result.data?.merged).length;
-    setCheckMessage(
-      `Queued ${ids.length - merged} check${ids.length - merged === 1 ? '' : 's'}` +
-        (merged ? `; ${merged} already waiting moved up` : '') +
-        '. Follow them on the Queue page.',
-    );
-    setSelected(new Set());
-  };
-
-  const bulkSubscribe = async (subscribe: boolean) => {
-    await updateBulkChannelSubscriptions(selectedIds.join('\n'), subscribe);
-    if (subscribe) setShowNotification(true);
-    setSelected(new Set());
-    reload();
-  };
-
-  const bulkAutoDownload = async (value: boolean) => {
-    await forEachChannel(selectedIds, id => updateAutoDownload('channel', id, value));
-    setSelected(new Set());
-    reload();
-  };
-
-  const bulkEmbyTag = async (tag: string, show: boolean) => {
-    const byId = new Map((channels ?? []).map(channel => [channel.channel_id, channel]));
-    await forEachChannel(selectedIds, id => {
-      const current = byId.get(id)?.emby_tags ?? [];
-      const rest = current.filter(item => item.toLowerCase() !== tag.toLowerCase());
-      return updateEmbyTags('channel', id, show ? [...rest, tag] : rest);
+  const checkChannels = (ids: string[]) =>
+    attempt(async () => {
+      const results = await forEachId(ids, id =>
+        createJob({ type: 'check_channel', target_id: id }),
+      );
+      const merged = results.filter(result => result.data?.merged).length;
+      setCheckMessage(
+        `Queued ${ids.length - merged} check${ids.length - merged === 1 ? '' : 's'}` +
+          (merged ? `; ${merged} already waiting moved up` : '') +
+          '. Follow them on the Queue page.',
+      );
+      setSelected(new Set());
     });
-    setSelected(new Set());
-    reload();
-  };
+
+  /** run an update of the selected channels; if some fail they stay selected */
+  const bulk = (update: () => Promise<unknown>) =>
+    attempt(async () => {
+      try {
+        await update();
+        setSelected(new Set());
+      } finally {
+        reload();
+      }
+    });
+
+  const bulkSubscribe = (subscribe: boolean) =>
+    bulk(async () => {
+      await updateBulkChannelSubscriptions(selectedIds.join('\n'), subscribe);
+      if (subscribe) setShowNotification(true);
+    });
+
+  const bulkAutoDownload = (value: boolean) =>
+    bulk(() => forEachId(selectedIds, id => updateAutoDownload('channel', id, value)));
+
+  const bulkEmbyTag = (tag: string, show: boolean) =>
+    bulk(() => forEachId(selectedIds, id => setEmbyTag(id, tag, show)));
 
   const totalHits = pagination?.total_hits;
 
@@ -291,13 +276,14 @@ const Channels = () => {
               <Button
                 label="Subscribe"
                 type="submit"
-                onClick={async () => {
-                  if (channelsToSubscribeTo.trim()) {
+                onClick={() => {
+                  if (!channelsToSubscribeTo.trim()) return;
+                  attempt(async () => {
                     await updateBulkChannelSubscriptions(channelsToSubscribeTo, true);
                     setChannelsToSubscribeTo('');
                     setShowNotification(true);
                     setShowAddForm(false);
-                  }
+                  });
                 }}
               />
             </div>
@@ -308,9 +294,8 @@ const Channels = () => {
           pageName="all"
           update={showNotification}
           setShouldRefresh={isDone => {
-            if (!isDone) {
-              setRefresh(true);
-            }
+            if (isDone) setShowNotification(false);
+            reload();
           }}
         />
 
@@ -340,7 +325,7 @@ const Channels = () => {
               ]}
               value={embyTag}
               onChange={value => {
-                setEmbyTag(value);
+                setEmbyTagFilter(value);
                 setSelected(new Set());
                 setCurrentPage(0);
               }}
@@ -357,7 +342,7 @@ const Channels = () => {
 
         <p className="ux-count" aria-live="polite">
           {channels === undefined
-            ? 'Loading…'
+            ? !error && 'Loading…'
             : `${totalHits ?? channels.length} channel${(totalHits ?? channels.length) === 1 ? '' : 's'}`}
           {query && ` matching “${query}”`}
         </p>
@@ -419,15 +404,13 @@ const Channels = () => {
                 </button>
               </Fragment>
             ))}
-            {queueAvailable && (
-              <button
-                type="button"
-                title="Check the selected channels for new videos now"
-                onClick={() => checkChannels(selectedIds)}
-              >
-                Check now
-              </button>
-            )}
+            <button
+              type="button"
+              title="Check the selected channels for new videos now"
+              onClick={() => checkChannels(selectedIds)}
+            >
+              Check now
+            </button>
             <button
               type="button"
               title="Check the selected channels for new videos on the schedule"
@@ -447,6 +430,7 @@ const Channels = () => {
 
         {bulkDialog === 'rule' && (
           <Modal
+            wide
             title={`Download rule for ${selected.size} channels`}
             onClose={() => setBulkDialog(null)}
           >
@@ -454,10 +438,11 @@ const Channels = () => {
               Saves this rule on every selected channel, replacing their own rules. “Remove rule”
               isn't offered here; to go back to the default rule, edit a channel's badge.
             </p>
-            <DownloadRuleForm
+            <RuleEditor
+              scope="channel"
               rule={null}
               saveLabel={`Save on ${selected.size} channels`}
-              saveRule={rule => forEachChannel(selectedIds, id => updateDownloadRule(id, rule))}
+              saveTo={rule => forEachId(selectedIds, id => saveRule('channel', id, rule))}
               onSaved={() => {
                 setBulkDialog(null);
                 reload();
@@ -486,18 +471,24 @@ const Channels = () => {
             <div className="button-box">
               <Button
                 label={`Save on ${selected.size} channels`}
-                onClick={async () => {
-                  await forEachChannel(selectedIds, id =>
-                    updateEmbyNumbering('channel', id, bulkNumbering),
-                  );
-                  setBulkDialog(null);
-                  reload();
-                }}
+                onClick={() =>
+                  attempt(async () => {
+                    try {
+                      await forEachId(selectedIds, id =>
+                        updateEmbyNumbering('channel', id, bulkNumbering),
+                      );
+                      setBulkDialog(null);
+                    } finally {
+                      reload();
+                    }
+                  })
+                }
               />
             </div>
           </Modal>
         )}
 
+        <LoadError error={error} retry={reload} />
         {isTable ? (
           channels === undefined ? null : (
             <ChannelTable
@@ -511,19 +502,21 @@ const Channels = () => {
               }}
               selected={selected}
               onSelectedChange={setSelected}
-              onToggleSubscribe={async channel => {
-                await updateChannelSubscription(channel.channel_id, !channel.channel_subscribed);
-                reload();
-              }}
+              onToggleSubscribe={channel =>
+                attempt(async () => {
+                  await updateChannelSubscription(channel.channel_id, !channel.channel_subscribed);
+                  reload();
+                })
+              }
               onChanged={reload}
               embyTags={embyTags}
-              onCheckNow={
-                queueAvailable ? channel => checkChannels([channel.channel_id]) : undefined
-              }
+              onCheckNow={channel => checkChannels([channel.channel_id])}
             />
           )
         ) : (
-          <ChannelList channelList={channels} refreshChannelList={setRefresh} />
+          !(error && !channels) && (
+            <ChannelList channelList={channels} refreshChannelList={reload} />
+          )
         )}
 
         {pagination && <Pagination pagination={pagination} setPage={setCurrentPage} />}

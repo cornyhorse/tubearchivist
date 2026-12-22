@@ -255,7 +255,7 @@ export const SPEED_FIELDS: SettingDef[] = [
   {
     path: 'downloads.autodelete_days',
     label: 'Delete watched videos after',
-    help: 'Deletes video files this many days after they are marked watched. Channels can override it. Empty keeps everything.',
+    help: 'Deletes video files this many days after they are marked watched. Channels can override it. 0 or empty keeps everything.',
     kind: 'number',
     unit: 'days',
     placeholder: 'never',

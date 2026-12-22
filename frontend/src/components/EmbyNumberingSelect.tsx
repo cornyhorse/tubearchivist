@@ -3,6 +3,7 @@ import updateEmbyNumbering, {
   EMBY_NUMBERING_LABELS,
   EmbyNumberingType,
 } from '../api/actions/updateEmbyNumbering';
+import attempt from '../functions/attempt';
 
 type EmbyNumberingSelectProps = {
   kind: 'channel' | 'playlist';
@@ -23,9 +24,10 @@ const EmbyNumberingSelect = ({ kind, id, value, options, onSaved }: EmbyNumberin
       disabled={saving}
       onChange={async event => {
         setSaving(true);
-        await updateEmbyNumbering(kind, id, event.target.value as EmbyNumberingType);
+        const numbering = event.target.value as EmbyNumberingType;
+        const saved = await attempt(() => updateEmbyNumbering(kind, id, numbering));
         setSaving(false);
-        onSaved?.();
+        if (saved) onSaved?.();
       }}
     >
       {options.map(option => (

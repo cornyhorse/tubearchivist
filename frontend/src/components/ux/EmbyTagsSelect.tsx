@@ -2,7 +2,7 @@ import { useId, useState } from 'react';
 import updateEmbyTags from '../../api/actions/updateEmbyTags';
 
 export const EMBY_TAGS_HELP =
-  'Emby users limited to tagged shows (like David) only see this when it is tagged for them. No tag hides it from them.';
+  'Emby users limited to tagged shows only see this when it is tagged for them. No tag hides it from them.';
 
 type EmbyTagsSelectProps = {
   kind: 'channel' | 'playlist';

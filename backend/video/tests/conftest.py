@@ -25,17 +25,37 @@ def fixture_app_config(db):
     return config
 
 
-def tiny_mp4(path) -> str:
-    """write a minimal mp4 that mutagen can read and tag"""
+def box(kind: bytes, payload: bytes) -> bytes:
+    """one mp4 atom"""
+    return struct.pack(">I4s", 8 + len(payload), kind) + payload
 
-    def box(kind: bytes, payload: bytes) -> bytes:
-        return struct.pack(">I4s", 8 + len(payload), kind) + payload
 
-    header = b"\x00" * 4 + struct.pack(">IIII", 0, 0, 1000, 0)
-    mvhd = box(b"mvhd", header + b"\x00" * 80)
+def tiny_mp4(path, chunks=(b"first chunk", b"second"), wide=False) -> str:
+    """
+    write a minimal mp4 that mutagen can read and tag: a track whose chunk
+    offsets point at chunks in mdat, 64 bit offsets if wide
+    """
+
+    def moov(offsets) -> bytes:
+        kind, number = (b"co64", "Q") if wide else (b"stco", "I")
+        table = struct.pack(
+            f">II{len(offsets)}{number}", 0, len(offsets), *offsets
+        )
+        stbl = box(b"stbl", box(kind, table))
+        hdlr = box(b"hdlr", b"\x00" * 8 + b"vide" + b"\x00" * 13)
+        trak = box(b"trak", box(b"mdia", hdlr + box(b"minf", stbl)))
+        header = b"\x00" * 4 + struct.pack(">IIII", 0, 0, 1000, 0)
+        return box(b"moov", box(b"mvhd", header + b"\x00" * 80) + trak)
+
     ftyp = box(b"ftyp", b"isom\x00\x00\x02\x00isomiso2mp41")
+    position = len(ftyp) + len(moov([0] * len(chunks))) + 8
+    offsets = []
+    for chunk in chunks:
+        offsets.append(position)
+        position += len(chunk)
+
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(ftyp + box(b"moov", mvhd))
+    path.write_bytes(ftyp + moov(offsets) + box(b"mdat", b"".join(chunks)))
     return str(path)
 
 

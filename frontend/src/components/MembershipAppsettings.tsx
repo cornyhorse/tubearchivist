@@ -1,6 +1,9 @@
-import { useEffect, useState } from 'react';
-import APIClient, { ApiError } from '../functions/APIClient';
+import { useState } from 'react';
+import APIClient from '../functions/APIClient';
+import errorText from '../functions/errorText';
+import useLoad from '../functions/useLoad';
 import ConfirmDialog from './ux/ConfirmDialog';
+import LoadError from './LoadError';
 import LoadingIndicator from './LoadingIndicator';
 
 type ApiTokenResponse = {
@@ -28,10 +31,14 @@ type ProfileResponseType = {
   is_connected: boolean;
 };
 
+const loadToken = async () =>
+  (await APIClient<ApiTokenResponse>('/api/appsettings/membership/token/')).data?.token || null;
+
 export default function MembershipAppsettings() {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [inputType, setInputType] = useState('password');
-  const [membershipApiToken, setMembershipApiToken] = useState<string | null>(null);
+  const { data: membershipApiToken, error: tokenError, reload: reloadToken } = useLoad(loadToken);
+  const [notSaved, setNotSaved] = useState('');
   const [newToken, setNewToken] = useState<string | null>(null);
   const [profileResponse, setProfileResponse] = useState<ProfileResponseType | null>(null);
   const [profileResponseError, setProfileResponseError] = useState('');
@@ -41,32 +48,25 @@ export default function MembershipAppsettings() {
 
   const deleteMembershipToken = async () => {
     await APIClient('/api/appsettings/membership/token/', { method: 'DELETE' });
-    setMembershipApiToken(null);
+    reloadToken();
     setProfileResponseError('');
     setProfileResponse(null);
   };
 
   const updateToken = async () => {
-    const { data } = await APIClient<ApiTokenResponse>('/api/appsettings/membership/token/', {
-      method: 'POST',
-      body: { token: newToken },
-    });
-    if (data) {
+    setNotSaved('');
+    try {
+      await APIClient('/api/appsettings/membership/token/', {
+        method: 'POST',
+        body: { token: newToken },
+      });
       setNewToken(null);
-      setMembershipApiToken(data.token);
       setInputType('password');
+      reloadToken();
+    } catch (error) {
+      setNotSaved(`Not saved: ${errorText(error)}`);
     }
   };
-
-  useEffect(() => {
-    const fetchMembershipToken = async () => {
-      const apiTokenResponse = await APIClient<ApiTokenResponse>(
-        '/api/appsettings/membership/token/',
-      );
-      setMembershipApiToken(apiTokenResponse.data?.token || null);
-    };
-    fetchMembershipToken();
-  }, []);
 
   const fetchProfile = async () => {
     setProfileResponse(null);
@@ -78,10 +78,7 @@ export default function MembershipAppsettings() {
       const { data } = await APIClient<ProfileResponseType>('/api/appsettings/membership/profile/');
       if (data) setProfileResponse(data);
     } catch (error) {
-      const apiError = error as ApiError;
-      if (apiError.status && apiError.message) {
-        setProfileResponseError(apiError.message);
-      }
+      setProfileResponseError(errorText(error));
     } finally {
       setIsLoadingProfile(false);
     }
@@ -96,10 +93,7 @@ export default function MembershipAppsettings() {
       await APIClient('/api/appsettings/membership/sync/', { method: 'POST' });
       setSubSyncMessage('Task created');
     } catch (error) {
-      const apiError = error as ApiError;
-      if (apiError.status && apiError.message) {
-        setProfileResponseError(apiError.message);
-      }
+      setProfileResponseError(errorText(error));
     } finally {
       setIsLoadingSync(false);
     }
@@ -173,6 +167,12 @@ export default function MembershipAppsettings() {
             value={newToken || membershipApiToken || ''}
             onChange={e => handleInputChange(e.target.value)}
           />
+          <LoadError error={tokenError} retry={reloadToken} />
+          {notSaved && (
+            <p className="ux-error-text" role="alert">
+              {notSaved}
+            </p>
+          )}
           <div className="button-box">
             {(membershipApiToken || newToken) && (
               <button onClick={toggleShowKey}>{inputType === 'password' ? 'Show' : 'Hide'}</button>

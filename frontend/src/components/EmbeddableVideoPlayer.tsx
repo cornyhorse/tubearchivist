@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import VideoPlayer from './VideoPlayer';
-import loadVideoById, { VideoResponseType } from '../api/loader/loadVideoById';
+import loadVideoById from '../api/loader/loadVideoById';
 import WatchedCheckBox from './WatchedCheckBox';
 import Icon from './ux/Icon';
 import GoogleCast from './GoogleCast';
@@ -10,13 +10,24 @@ import { Link, useSearchParams } from 'react-router-dom';
 import Routes from '../configuration/routes/RouteList';
 import loadPlaylistById from '../api/loader/loadPlaylistById';
 import { useAppSettingsStore } from '../stores/AppSettingsStore';
-import { ApiResponseType } from '../functions/APIClient';
+import useLoad from '../functions/useLoad';
+import LoadError from './LoadError';
 
-type Playlist = {
-  id: string;
-  name: string;
+/** the subscribed ones among them; one that can't be loaded is left out */
+const loadSubscribedPlaylists = async (ids: string[]) => {
+  const answers = await Promise.all(
+    ids.map(id =>
+      loadPlaylistById(id).then(
+        ({ data }) => data,
+        error => {
+          console.error('could not load a playlist of the video', error);
+          return undefined;
+        },
+      ),
+    ),
+  );
+  return answers.flatMap(playlist => (playlist?.playlist_subscribed ? [playlist] : []));
 };
-type PlaylistList = Playlist[];
 
 type EmbeddableVideoPlayerProps = {
   videoId: string | null;
@@ -28,64 +39,35 @@ const EmbeddableVideoPlayer = ({ videoId }: EmbeddableVideoPlayerProps) => {
 
   const [, setSearchParams] = useSearchParams();
 
-  const [refresh, setRefresh] = useState(true);
-
-  const [videoResponse, setVideoResponse] = useState<ApiResponseType<VideoResponseType>>();
-  const [playlists, setPlaylists] = useState<PlaylistList>();
-
-  const { data: videoResponseData } = videoResponse ?? {};
+  const {
+    data: video,
+    error,
+    reload,
+  } = useLoad(
+    useCallback(async () => (videoId ? (await loadVideoById(videoId)).data : undefined), [videoId]),
+    { key: videoId },
+  );
+  const playlistIds = video?.playlist?.join(' ') ?? '';
+  const { data: playlists } = useLoad(
+    useCallback(
+      () => loadSubscribedPlaylists(playlistIds.split(' ').filter(Boolean)),
+      [playlistIds],
+    ),
+    { key: videoId },
+  );
 
   useEffect(() => {
-    (async () => {
-      if (!videoId) {
-        return;
-      }
+    if (videoId) inlinePlayerRef.current?.scrollIntoView();
+  }, [videoId]);
 
-      inlinePlayerRef.current?.scrollIntoView();
-
-      if (refresh || videoId !== videoResponseData?.youtube_id) {
-        const videoResponse = await loadVideoById(videoId);
-
-        const { data: videoResponseData } = videoResponse ?? {};
-
-        const playlistIds = videoResponseData?.playlist || [];
-        if (playlistIds !== undefined) {
-          const playlists = await Promise.all(
-            playlistIds.map(async playlistid => {
-              const playlistResponse = await loadPlaylistById(playlistid);
-
-              const { data: playlistResponseData } = playlistResponse ?? {};
-
-              return playlistResponseData;
-            }),
-          );
-
-          const playlistsFiltered = playlists
-            .filter(playlist => {
-              return playlist?.playlist_subscribed;
-            })
-            .map(playlist => {
-              return {
-                id: playlist?.playlist_id || '',
-                name: playlist?.playlist_name || '',
-              };
-            });
-
-          setPlaylists(playlistsFiltered);
-        }
-
-        setVideoResponse(videoResponse);
-        setRefresh(false);
-      }
-    })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [videoId, refresh]);
-
-  if (videoResponseData === undefined || videoId === null) {
-    return <div ref={inlinePlayerRef} className="player-wrapper" />;
+  if (!video || videoId === null) {
+    return (
+      <div ref={inlinePlayerRef} className="player-wrapper">
+        {videoId && <LoadError error={error} retry={reload} />}
+      </div>
+    );
   }
 
-  const video = videoResponseData;
   const name = video.title;
   const channelId = video.channel.channel_id;
   const channelName = video.channel.channel_name;
@@ -104,13 +86,11 @@ const EmbeddableVideoPlayer = ({ videoId }: EmbeddableVideoPlayerProps) => {
       <div ref={inlinePlayerRef} className="player-wrapper">
         <div className="video-player">
           <VideoPlayer
-            video={videoResponseData}
+            video={video}
             sponsorBlock={sponsorblock}
             embed={true}
             autoplay={true}
-            onWatchStateChanged={() => {
-              setRefresh(true);
-            }}
+            onWatchStateChanged={reload}
           />
 
           <div className="player-title">
@@ -120,9 +100,9 @@ const EmbeddableVideoPlayer = ({ videoId }: EmbeddableVideoPlayerProps) => {
               </p>
               <p className="video-meta">
                 <Link to={Routes.Channel(channelId)}>{channelName}</Link>
-                {playlists?.map(({ id, name }) => (
-                  <Link key={id} to={Routes.Playlist(id)}>
-                    {name}
+                {playlists?.map(({ playlist_id, playlist_name }) => (
+                  <Link key={playlist_id} to={Routes.Playlist(playlist_id)}>
+                    {playlist_name}
                   </Link>
                 ))}
                 {!archived && <span>{views} views</span>}
@@ -131,25 +111,13 @@ const EmbeddableVideoPlayer = ({ videoId }: EmbeddableVideoPlayerProps) => {
               </p>
             </div>
 
-            {cast && (
-              <GoogleCast
-                video={video}
-                setRefresh={() => {
-                  setRefresh(true);
-                }}
-                onWatchStateChanged={() => {
-                  setRefresh(true);
-                }}
-              />
-            )}
+            {cast && <GoogleCast video={video} setRefresh={reload} onWatchStateChanged={reload} />}
 
             <WatchedCheckBox
               watched={watched}
               title={name}
               onClick={status => updateWatchedState({ id: videoId, is_watched: status })}
-              onDone={() => {
-                setRefresh(true);
-              }}
+              onDone={reload}
             />
 
             <button
@@ -161,7 +129,6 @@ const EmbeddableVideoPlayer = ({ videoId }: EmbeddableVideoPlayerProps) => {
                   newParams.delete('t');
                   return newParams;
                 });
-                setRefresh(true);
               }}
             >
               <Icon name="close" size={18} />

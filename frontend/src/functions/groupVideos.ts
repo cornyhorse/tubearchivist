@@ -1,6 +1,6 @@
 import { VideoType } from '../pages/Home';
 
-export type ChannelShelf = {
+type ChannelShelf = {
   channelId: string;
   channelName: string;
   channelThumbUrl: string | undefined;
@@ -48,7 +48,7 @@ export const groupByChannel = (
     .sort((a, b) => b.latestPublished.localeCompare(a.latestPublished));
 };
 
-export type DayGroup = {
+type DayGroup = {
   key: string;
   label: string;
   channels: { channelId: string; channelName: string; videos: VideoType[] }[];

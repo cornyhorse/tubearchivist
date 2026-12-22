@@ -29,7 +29,7 @@ DEFAULTS = {
     # the next run: each one makes the server re-read files
     "refresh_batch_size": 50,
     "refresh_pause_seconds": 60,
-    "known_tags": ["David"],
+    "known_tags": [],
     "playlists_enabled": False,
     "playlist_default_users": [],
     "last_notify": None,

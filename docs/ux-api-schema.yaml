@@ -671,12 +671,28 @@ paths:
       description: subscribe/unsubscribe to list of channels
       tags:
       - channel
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChannelBulkSubscribe'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ChannelBulkSubscribe'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ChannelBulkSubscribe'
+        required: true
       security:
       - cookieAuth: []
       - tokenAuth: []
       responses:
         '200':
-          description: No response body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChannelBulkSubscribe'
+          description: ''
   /api/channel/{channel_id}/:
     get:
       operationId: channel_retrieve_2
@@ -3648,6 +3664,18 @@ paths:
       responses:
         '204':
           description: login successful
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Invalid credentials
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Too many failures
   /api/user/logout/:
     post:
       operationId: user_logout_create
@@ -4045,6 +4073,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
           description: Bad request
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Item not found
 components:
   schemas:
     Account:
@@ -4479,6 +4513,16 @@ components:
           type: string
       required:
       - value
+    ChannelBulkSubscribe:
+      type: object
+      description: subscribe or unsubscribe a list of channels
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChannelSubscribeItem'
+      required:
+      - data
     ChannelCounts:
       type: object
       description: videos of a channel by state
@@ -4658,6 +4702,7 @@ components:
           nullable: true
         autodelete_days:
           type: integer
+          minimum: 0
           nullable: true
         index_playlists:
           type: boolean
@@ -4699,6 +4744,17 @@ components:
       - doc_count
       - subscribed_false
       - subscribed_true
+    ChannelSubscribeItem:
+      type: object
+      description: subscribe or unsubscribe one channel
+      properties:
+        channel_id:
+          type: string
+        channel_subscribed:
+          type: boolean
+      required:
+      - channel_id
+      - channel_subscribed
     ChannelTabsEnum:
       enum:
       - videos
@@ -6125,7 +6181,7 @@ components:
           items:
             type: string
             maxLength: 64
-          description: Emby tags offered in the UI, e.g. ['David']
+          description: Emby tags offered in the UI, e.g. ['Alex']
           maxItems: 20
         playlists_enabled:
           type: boolean
@@ -6135,7 +6191,7 @@ components:
           items:
             type: string
             maxLength: 64
-          description: Emby users who get every playlist, e.g. ['Matt']; users named
+          description: Emby users who get every playlist, e.g. ['Sam']; users named
             by a playlist's tags get it too
           maxItems: 20
         last_notify:
@@ -7090,6 +7146,10 @@ components:
           type: boolean
         prefer_local:
           type: boolean
+        allow_large_removal:
+          type: boolean
+          default: false
+          description: go on when an unusual number of videos is missing on disk
       required:
       - ignore_error
       - prefer_local
@@ -7930,6 +7990,8 @@ components:
           $ref: '#/components/schemas/StylesheetEnum'
         page_size:
           type: integer
+          maximum: 500
+          minimum: 1
         sort_by:
           $ref: '#/components/schemas/SortByEnum'
         sort_order:

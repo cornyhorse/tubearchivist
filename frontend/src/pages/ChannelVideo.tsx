@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback } from 'react';
 import { useOutletContext, useSearchParams } from 'react-router-dom';
 import { ChannelOutletContextType } from './ChannelBase';
 import VideoList from '../components/VideoList';
@@ -8,16 +8,16 @@ import { ViewStyleNames, ViewStyleNamesType } from '../configuration/constants/V
 import ScrollToTopOnNavigate from '../components/ScrollToTop';
 import EmbeddableVideoPlayer from '../components/EmbeddableVideoPlayer';
 import loadVideoListByFilter, {
-  VideoListByFilterResponseType,
   VideoTypes,
   WatchTypes,
   WatchTypesEnum,
 } from '../api/loader/loadVideoListByPage';
-import loadChannelAggs, { ChannelAggsType } from '../api/loader/loadChannelAggs';
+import loadChannelAggs from '../api/loader/loadChannelAggs';
 import humanFileSize from '../functions/humanFileSize';
 import { useUserConfigStore } from '../stores/UserConfigStore';
 import { FileSizeUnits } from '../api/actions/updateUserConfig';
-import { ApiResponseType } from '../functions/APIClient';
+import useLoad from '../functions/useLoad';
+import LoadError from '../components/LoadError';
 import { useFilterBarTempConf } from '../stores/FilterbarTempConf';
 import { HideWatchedName, HideWatchedType } from '../configuration/constants/HideWatched';
 import MarkAllWatched from '../components/MarkAllWatched';
@@ -33,56 +33,51 @@ const ChannelVideo = ({ videoType }: ChannelVideoProps) => {
   const [searchParams] = useSearchParams();
   const videoId = searchParams.get('videoId');
 
-  const [refresh, setRefresh] = useState(false);
   const { filterHeight } = useFilterBarTempConf();
 
-  const [videoResponse, setVideoReponse] =
-    useState<ApiResponseType<VideoListByFilterResponseType>>();
-  const [videoAggsResponse, setVideoAggsResponse] = useState<ApiResponseType<ChannelAggsType>>();
+  const watchFilter = userConfig.hide_watched_channel;
+  const { sort_by: sort, sort_order: order } = userConfig;
+  const {
+    data: videos,
+    error,
+    reload: reloadVideos,
+  } = useLoad(
+    useCallback(
+      async () =>
+        (
+          await loadVideoListByFilter({
+            channel: channelId,
+            page: currentPage,
+            watch:
+              watchFilter === null
+                ? null
+                : ((watchFilter ? WatchTypesEnum.Watched : WatchTypesEnum.Unwatched) as WatchTypes),
+            sort,
+            order,
+            type: videoType,
+            height: filterHeight,
+          })
+        ).data,
+      [channelId, currentPage, watchFilter, sort, order, videoType, filterHeight],
+    ),
+    // the player opening or closing changes what's watched
+    { key: `${channelId} ${videoType}`, again: videoId },
+  );
+  const { data: videoAggs, reload: reloadAggs } = useLoad(
+    useCallback(async () => (await loadChannelAggs(channelId)).data, [channelId]),
+    { key: channelId },
+  );
+  const refresh = () => {
+    reloadVideos();
+    reloadAggs();
+  };
 
-  const { data: videoResponseData } = videoResponse ?? {};
-  const videoList = videoResponseData?.data;
-  const pagination = videoResponseData?.paginate;
-  const videoAggs = videoAggsResponse?.data;
+  const videoList = videos?.data;
+  const pagination = videos?.paginate;
 
   const useSiUnits = userConfig.file_size_unit === FileSizeUnits.Metric;
   const viewStyle = userConfig.view_style_home;
   const isFiltered = userConfig.hide_watched_channel !== null || filterHeight !== '';
-
-  useEffect(() => {
-    (async () => {
-      const videos = await loadVideoListByFilter({
-        channel: channelId,
-        page: currentPage,
-        watch:
-          userConfig.hide_watched_channel === null
-            ? null
-            : ((userConfig.hide_watched_channel
-                ? WatchTypesEnum.Watched
-                : WatchTypesEnum.Unwatched) as WatchTypes),
-        sort: userConfig.sort_by,
-        order: userConfig.sort_order,
-        type: videoType,
-        height: filterHeight,
-      });
-      const channelAggs = await loadChannelAggs(channelId);
-
-      setVideoReponse(videos);
-      setVideoAggsResponse(channelAggs);
-      setRefresh(false);
-    })();
-  }, [
-    refresh,
-    userConfig.sort_by,
-    userConfig.sort_order,
-    userConfig.hide_watched_channel,
-    filterHeight,
-    currentPage,
-    channelId,
-    pagination?.current_page,
-    videoType,
-    videoId,
-  ]);
 
   return (
     <>
@@ -109,7 +104,7 @@ const ChannelVideo = ({ videoType }: ChannelVideoProps) => {
                 id={channelId}
                 name={channel.channel_name}
                 count={videoAggs.total_items.value}
-                onDone={() => setRefresh(true)}
+                onDone={refresh}
               />
             )}
           </div>
@@ -120,13 +115,16 @@ const ChannelVideo = ({ videoType }: ChannelVideoProps) => {
           hideWatched={HideWatchedName.Channel as HideWatchedType}
         />
 
+        <LoadError error={error} retry={reloadVideos} />
         {videoList?.length === 0 && !isFiltered ? (
           <p className="ux-empty-state">
             Nothing downloaded here yet. <em>Check for new videos</em> looks for this channel’s
             videos now.
           </p>
         ) : (
-          <VideoList videoList={videoList} viewStyle={viewStyle} refreshVideoList={setRefresh} />
+          !(error && !videoList) && (
+            <VideoList videoList={videoList} viewStyle={viewStyle} refreshVideoList={refresh} />
+          )
         )}
         {pagination && <Pagination pagination={pagination} setPage={setCurrentPage} />}
       </div>

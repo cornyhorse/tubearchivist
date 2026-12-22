@@ -208,8 +208,10 @@ def test_clear_dl_cache(tmp_path):
     (download / "part.mp4").write_text("x")
     (download / "other.webm").write_text("x")
     (download / ".keep").write_text("x")
+    (download / "folder").mkdir()
+    (download / "folder" / "part").write_text("x")
 
-    assert helper.clear_dl_cache(str(tmp_path)) == 2
+    assert helper.clear_dl_cache(str(tmp_path)) == 3
     assert [p.name for p in download.iterdir()] == [".keep"]
 
 

@@ -215,9 +215,7 @@ def video_numbers(youtube_id: str) -> list[dict]:
     for kind, series in _series_of(youtube_id):
         series_id = series.pk
         videos, numbers, names = _numbers(kind, series)
-        video = next((v for v in videos if v.youtube_id == youtube_id), None)
-        if not video:
-            continue
+        video = next(v for v in videos if v.youtube_id == youtube_id)
         manual = set(manual_numbers(kind, series_id))
         episode = _episode(video, numbers[youtube_id], manual, names)
         result.append(

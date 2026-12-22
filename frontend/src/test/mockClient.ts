@@ -1,6 +1,6 @@
 import { vi } from 'vitest';
 
-/** every network call of api/ux/client as a mock; notBuilt and toRuleBody stay real */
+/** every network call of api/ux/client as a mock; toRuleBody stays real */
 export const clientMock = {
   getQueueSummary: vi.fn(),
   listJobs: vi.fn(),
@@ -25,7 +25,6 @@ export const clientMock = {
   listVideoOverrides: vi.fn(),
   setVideoOverride: vi.fn(),
   clearVideoOverride: vi.fn(),
-  listSchemes: vi.fn(),
   previewScheme: vi.fn(),
   setScheme: vi.fn(),
   getVideoNumbering: vi.fn(),
@@ -39,10 +38,10 @@ export const clientMock = {
   refreshMediaServer: vi.fn(),
 };
 
-/** reset, and make every call answer 501 unless a test says otherwise */
+/** reset, and make every call fail unless a test says otherwise */
 export const resetClientMock = () => {
   for (const fn of Object.values(clientMock)) {
     fn.mockReset();
-    fn.mockResolvedValue({ status: 501, error: { error: 'not built yet' } });
+    fn.mockRejectedValue({ status: 501, message: 'not mocked' });
   }
 };

@@ -2,12 +2,13 @@
 
 import io
 import sqlite3
+from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
 from appsettings.models import ConfigDocument
 from appsettings.src.config import AppConfig, ReleaseVersion
-from appsettings.src.snapshot import DbSnapshot
+from appsettings.src.snapshot import DbSnapshot, SnapshotError
 from common.src.env_settings import EnvironmentSettings
 from common.src.ta_redis import RedisArchivist, TaskRedis
 from config.management.commands import (
@@ -19,9 +20,11 @@ from config.management.commands import (
 from django.conf import settings
 from django.core.management import CommandError, call_command
 from django.db import OperationalError
+from django.utils import timezone
 from django_celery_beat.models import CrontabSchedule
 from jobs.models import Job
 from jobs.src.engine import enqueue
+from jobs.src.locks import EMBY_LOCK
 from task.models import CustomPeriodicTask
 from user.models import Account
 
@@ -237,7 +240,7 @@ NGINX_CONF = """server {
         auth_request /api/ping/;
     }
     location /api {
-        proxy_pass http://localhost:8080;
+        proxy_pass http://127.0.0.1:8080;
     }
 }
 """
@@ -305,7 +308,7 @@ def test_envcheck_nginx_overwrites(envcheck):
 
     conf = envcheck.nginx.read_text()
     assert "listen 9000;" in conf
-    assert "proxy_pass http://localhost:9090;" in conf
+    assert "proxy_pass http://127.0.0.1:9090;" in conf
     assert "auth_request" not in conf
     assert "✓ TA_PORT changed to 9000" in first
     assert "✓ TA_BACKEND_PORT changed to 9090" in first
@@ -435,6 +438,16 @@ def test_startup_existing_install(startup, monkeypatch):
     redis.set_message("message:download:abc", {"status": "x"})
     redis.set_message(ReleaseVersion.NEW_KEY, {"version": "fork-v0.0.1"})
     TaskRedis().set_key("t1", {"status": "PENDING", "task_id": "t1"})
+    # held by a job the restart killed
+    lock_key = RedisArchivist.NAME_SPACE + EMBY_LOCK
+    startup.redis.set(lock_key, "token")
+    Job.objects.create(
+        type="backup",
+        lane="maintenance",
+        dedupe_key="backup:",
+        status="done",
+        finished_at=timezone.now() - timedelta(days=40),
+    )
     lost, _ = enqueue("thumbnail_check", dispatch=False)
     Job.objects.filter(pk=lost.pk).update(status="running", attempts=1)
     CustomPeriodicTask.objects.update(kwargs="{}")
@@ -457,6 +470,8 @@ def test_startup_existing_install(startup, monkeypatch):
     assert "✓ cleared 1 messages" in output
     assert TaskRedis().get_single("t1")["status"] == "FAILED"
     assert "✓ requeued 1 jobs" in output
+    assert "✓ deleted 1 old jobs" in output
+    assert not startup.redis.exists(lock_key)
     assert Job.objects.get(pk=lost.pk).status == "queued"
     assert set(
         CustomPeriodicTask.objects.values_list("kwargs", flat=True)
@@ -479,6 +494,23 @@ def test_startup_existing_install(startup, monkeypatch):
     assert "removed old key: application.old_key" in output
     assert "snapshots disabled" in output
     assert startup.snapshots == ["setup"]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "error", [SnapshotError("pg_dump failed"), OSError("No space left")]
+)
+def test_startup_goes_on_without_a_snapshot(startup, monkeypatch, error):
+    # pylint: disable=unused-argument
+    def fail(self):
+        raise error
+
+    monkeypatch.setattr(DbSnapshot, "setup", fail)
+
+    output = run("ta_startup")
+
+    assert f"startup snapshot failed: {error}" in output
+    assert "[10] Set startup timestamp" in output
 
 
 @pytest.mark.django_db

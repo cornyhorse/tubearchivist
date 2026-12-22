@@ -338,7 +338,7 @@ def test_series_with_tag_and_find_item(http):
                     "Name": "Show",
                     "Path": "/x/Show [UC1]",
                     "ProviderIds": {"youtube": "UC1"},
-                    "TagItems": [{"Name": "David"}, {"Name": None}],
+                    "TagItems": [{"Name": "Alex"}, {"Name": None}],
                     "Tags": ["Kids"],
                 },
                 {"Name": None, "Path": None},
@@ -347,7 +347,7 @@ def test_series_with_tag_and_find_item(http):
     )
     shows = MediaServerClient(
         Connection("emby", "http://emby.test:8096", SECRET)
-    ).series_with_tag("David")
+    ).series_with_tag("Alex")
 
     assert shows == [
         {
@@ -355,12 +355,12 @@ def test_series_with_tag_and_find_item(http):
             "name": "Show",
             "path": "/x/Show [UC1]",
             "provider_ids": {"youtube": "UC1"},
-            "tags": ["David", "Kids"],
+            "tags": ["Alex", "Kids"],
         },
         {"id": "", "name": "", "path": "", "provider_ids": {}, "tags": []},
     ]
     query = http.calls[-1][3]["params"]
-    assert query["Tags"] == "David" and query["IncludeItemTypes"] == "Series"
+    assert query["Tags"] == "Alex" and query["IncludeItemTypes"] == "Series"
     assert http.calls[-1][0] == "GET"
 
 
@@ -827,3 +827,16 @@ def test_pending_set_remembers_since_when():
     assert pending.since() == first
     pending.done("episode:b")
     assert pending.since() is None
+
+
+def test_client_answer_is_not_json(http, monkeypatch):
+    """a url that serves a web page instead of a media server"""
+    http.responses[("GET", "/System/Info")] = (200, None)
+    page = requests.Response()
+    page.status_code = 200
+    page._content = b"<html></html>"  # pylint: disable=protected-access
+    monkeypatch.setattr(
+        client_mod.requests, "request", lambda *_a, **_kw: page
+    )
+    with pytest.raises(MediaServerError, match="did not answer like"):
+        client().info()

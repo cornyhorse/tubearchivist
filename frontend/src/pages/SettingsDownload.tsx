@@ -1,11 +1,11 @@
-import { useEffect, useState } from 'react';
 import Notifications from '../components/Notifications';
 import SettingsNavigation from '../components/SettingsNavigation';
 import SettingsSection from '../components/settings/SettingsSection';
-import DownloadRuleForm from '../components/DownloadRuleForm';
+import LoadError from '../components/LoadError';
+import RuleEditor from '../components/rules/RuleEditor';
 import loadDefaultDownloadRule from '../api/loader/loadDownloadRule';
-import { DownloadRuleType } from '../api/actions/updateDownloadRule';
 import useAppSettings from '../functions/useAppSettings';
+import useLoad from '../functions/useLoad';
 import { summarizeRule } from '../functions/describeRule';
 import {
   CHECK_FIELDS,
@@ -16,17 +16,11 @@ import {
   SUBTITLE_FIELDS,
 } from '../configuration/settingsFields';
 
-const SettingsDownload = () => {
-  const { config, save } = useAppSettings();
-  const [defaultRule, setDefaultRule] = useState<DownloadRuleType | null>();
-  const [ruleNonce, setRuleNonce] = useState(0);
+const loadRule = async () => (await loadDefaultDownloadRule()).data ?? null;
 
-  useEffect(() => {
-    (async () => {
-      const { data } = await loadDefaultDownloadRule();
-      setDefaultRule(data ?? null);
-    })();
-  }, [ruleNonce]);
+const SettingsDownload = () => {
+  const { config, save, error, reload } = useAppSettings();
+  const { data: defaultRule, error: ruleError, reload: reloadRule } = useLoad(loadRule);
 
   return (
     <>
@@ -40,12 +34,14 @@ const SettingsDownload = () => {
             Which videos TA downloads when it checks your channels, and in what quality.
           </p>
         </div>
+        <LoadError error={error} retry={reload} />
 
         <SettingsSection
           id="default-rule"
           title="Default rule"
           intro="Applies to every channel and playlist without its own rule. Empty fields match everything. Videos you add by link are always downloaded."
         >
+          <LoadError error={ruleError} retry={reloadRule} />
           {defaultRule !== undefined && (
             <p className="ux-setting-effect">
               Now:{' '}
@@ -56,10 +52,11 @@ const SettingsDownload = () => {
             </p>
           )}
           {defaultRule !== undefined && (
-            <DownloadRuleForm
+            <RuleEditor
               key={JSON.stringify(defaultRule)}
+              scope="default"
               rule={defaultRule}
-              onSaved={() => setRuleNonce(current => current + 1)}
+              onSaved={reloadRule}
             />
           )}
         </SettingsSection>

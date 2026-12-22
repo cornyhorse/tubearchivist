@@ -12,7 +12,7 @@ from common.tests.docs import (
     subtitle_doc,
     video_doc,
 )
-from download.models import Download
+from download.models import Download, DownloadRule
 from playlist.models import Playlist
 from storage.importer import EsImporter, ImportReport
 from user.models import Account, UserConfig
@@ -280,3 +280,42 @@ def test_duplicate_comment_ids_are_dropped(tmp_path):
         ("c1", "a"),
         ("c2", "b"),
     ]
+
+
+def test_rule_of_missing_playlist_is_skipped(tmp_path):
+    """and doesn't become the default rule"""
+    rule = {"channel_id": None, "playlist_id": "PLgone", "min_duration": 60}
+    write_export(tmp_path, {"ta_download_rule": [("1", rule)]})
+
+    report = EsImporter(tmp_path).run()
+
+    assert report.skipped["ta_download_rule"] == ["1: playlist gone"]
+    assert not DownloadRule.objects.exists()
+
+
+def test_single_unnamed_rule_of_an_older_backup_is_off(tmp_path):
+    """the default or a playlist's rule: kept, but it filters nothing"""
+    rule = {"channel_id": None, "min_duration": 60}
+    write_export(tmp_path, {"ta_download_rule": [("1", rule)]})
+
+    assert EsImporter(tmp_path).run().ok
+    imported = DownloadRule.objects.get()
+    assert (imported.playlist_id, imported.enabled) == (None, False)
+    assert imported.min_duration == 60
+
+
+def test_unnamed_rules_of_an_older_backup_are_not_guessed(tmp_path):
+    """one of them is a playlist's, taking it as the default filters all"""
+    docs = [
+        ("1", {"channel_id": None, "min_duration": 60}),
+        ("2", {"channel_id": None, "title_include": "Ride"}),
+    ]
+    write_export(tmp_path, {"ta_download_rule": docs})
+
+    report = EsImporter(tmp_path).run()
+
+    assert report.skipped["ta_download_rule"] == [
+        "1: target unknown",
+        "2: target unknown",
+    ]
+    assert not DownloadRule.objects.exists()

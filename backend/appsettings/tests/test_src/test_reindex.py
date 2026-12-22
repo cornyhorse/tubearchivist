@@ -115,7 +115,8 @@ def test_add_outdated(env):
 
     assert queue(VIDEO_Q) == ["v0000000001"], "oldest first, daily limit 1"
     assert queue(CHANNEL_Q) == [channel_doc()["channel_id"]]
-    assert queue(PLAYLIST_Q) == ["PL1"]
+    # an inactive one gets a chance to come back
+    assert queue(PLAYLIST_Q) == ["PL1", "PL2"]
 
 
 def test_daily_should_limits(env):
@@ -169,14 +170,6 @@ def test_manual_extract_videos(env):
 
     assert queue(VIDEO_Q) == ["v0000000000", "v0000000001"]
     assert queue(PLAYLIST_Q) == ["PL1"]
-
-
-def test_process_index_unknown_name(env):
-    # pylint: disable=unused-argument
-    ReindexManual().process_index(
-        {"index_name": "ta_other", "queue_name": "x"}, ["a"]
-    )
-    assert not RedisQueue("x").get_all()
 
 
 # progress
@@ -245,6 +238,10 @@ def fixture_yt(monkeypatch):  # noqa: C901
         "meta": True,
         "fresh_subtitles": None,
         "playlist_active": True,
+        "error": None,
+        "sponsorblock_failed": False,
+        # called while an item is read from YouTube
+        "meanwhile": lambda: None,
         "cookie_valid": True,
         "calls": [],
     }
@@ -257,6 +254,8 @@ def fixture_yt(monkeypatch):  # noqa: C901
             self.youtube_id = youtube_id
             self.json_data = None
             self.youtube_meta = None
+            self.error = state["error"]
+            self.sponsorblock_failed = state["sponsorblock_failed"]
 
         def get_from_db(self):
             """stored doc"""
@@ -267,6 +266,7 @@ def fixture_yt(monkeypatch):  # noqa: C901
         def build_json(self, media_path):
             """fresh metadata from youtube"""
             calls.append(("video_build", media_path))
+            state["meanwhile"]()
             if state["meta"]:
                 self.youtube_meta = {"id": self.youtube_id}
                 self.json_data = {
@@ -300,6 +300,7 @@ def fixture_yt(monkeypatch):  # noqa: C901
             self.youtube_id = channel_id
             self.json_data = None
             self.youtube_meta = None
+            self.error = state["error"]
 
         def get_from_db(self):
             """stored doc"""
@@ -308,6 +309,7 @@ def fixture_yt(monkeypatch):  # noqa: C901
 
         def get_from_youtube(self):
             """remote meta"""
+            state["meanwhile"]()
             self.youtube_meta = state["meta"]
 
         def deactivate(self):
@@ -335,6 +337,7 @@ def fixture_yt(monkeypatch):  # noqa: C901
         def __init__(self, playlist_id):
             self.youtube_id = playlist_id
             self.json_data = None
+            self.error = state["error"]
 
         def get_from_db(self):
             """stored doc"""
@@ -354,10 +357,6 @@ def fixture_yt(monkeypatch):  # noqa: C901
 
         def __init__(self, youtube_id):
             self.youtube_id = youtube_id
-
-        def delete_video_thumb(self):
-            """record"""
-            calls.append(("thumb_delete", self.youtube_id))
 
         def download_video_thumb(self, url):
             """record"""
@@ -494,6 +493,7 @@ def test_reindex_deactivates_missing_remote(env, yt):
     # pylint: disable=unused-argument
     yt["meta"] = False
     yt["playlist_active"] = False
+    yt["error"] = "Private video"
     yt["videos"] = {"v1": {"media_url": "UCa/v1.mp4"}}
     yt["channels"] = {"UCa": {"channel_subscribed": True}}
     yt["playlists"] = {"PL1": {"playlist_type": "regular"}}
@@ -544,17 +544,6 @@ def test_reindex_with_valid_cookie(env, yt):
     assert not yt["calls"]
 
 
-def test_reindex_type_unknown_index(env, yt):
-    # pylint: disable=unused-argument
-    RedisQueue("x").add_list(["a"])
-
-    Reindex().reindex_type(
-        "other", {"index_name": "ta_other", "queue_name": "x"}
-    )
-
-    assert yt["calls"] == [("sleep",)]
-
-
 # full scan
 
 
@@ -588,3 +577,153 @@ def test_channel_full_scan(env, monkeypatch):
     scan.scan()
 
     assert not scan.to_update
+
+
+def deactivated(calls) -> list[str]:
+    """names of the deactivate calls"""
+    return [c[0] for c in calls if c[0].endswith("deactivate")]
+
+
+@pytest.mark.parametrize("error", ["HTTP Error 429", "timed out", None])
+def test_temporary_error_keeps_active(env, yt, task, error):
+    """nothing is hidden because of an answer that isn't about the item"""
+    # pylint: disable=unused-argument
+    yt["meta"] = False
+    yt["playlist_active"] = False
+    yt["error"] = error
+    yt["videos"] = {"v1": {"media_url": "UCa/v1.mp4"}}
+    yt["channels"] = {"UCa": {"channel_subscribed": True}}
+    yt["playlists"] = {"PL1": {"playlist_type": "regular"}}
+    ReindexManual().extract_data(
+        {"video": ["v1"], "channel": ["UCa"], "playlist": ["PL1"]}
+    )
+    reindex = Reindex(task=task)
+
+    reindex.reindex_all()
+
+    assert not deactivated(yt["calls"])
+    assert reindex.build_message() == "3 failed"
+    errors = [m for m in task.messages if m[2] == "error"]
+    assert len(errors) == 3
+
+
+def test_one_failure_does_not_stop_the_run(env, yt):
+    # pylint: disable=unused-argument
+    yt["videos"] = {
+        "v1": {"media_url": "UCa/v1.mp4"},
+        "v2": {"media_url": "UCa/v2.mp4"},
+    }
+    ReindexManual().extract_data({"video": ["v1", "v2"]})
+    failures = [OSError("broken file")]
+
+    def break_first():
+        if failures:
+            raise failures.pop()
+
+    yt["meanwhile"] = break_first
+    reindex = Reindex()
+
+    reindex.reindex_all()
+
+    assert reindex.build_message() == "reindexed 1 videos, 1 failed"
+    assert RedisArchivist().get_message_str(f"{VIDEO_Q}:active") is None
+
+
+def test_no_connection_keeps_the_queue(env, yt):
+    # pylint: disable=unused-argument
+    yt["videos"] = {"v1": {"media_url": "UCa/v1.mp4"}}
+    ReindexManual().extract_data({"video": ["v1", "v2"]})
+
+    def lost():
+        raise ConnectionError("lost the internet")
+
+    yt["meanwhile"] = lost
+
+    with pytest.raises(ConnectionError):
+        Reindex().reindex_all()
+
+    assert sorted(queue(VIDEO_Q)) == ["v1", "v2"]
+    assert RedisArchivist().get_message_str(f"{VIDEO_Q}:active") is None
+
+
+def test_marks_active_where_progress_looks(env, yt):
+    # pylint: disable=unused-argument
+    yt["videos"] = {"v1": {"media_url": "UCa/v1.mp4"}}
+    ReindexManual().extract_data({"video": ["v1"]})
+    states = []
+    yt["meanwhile"] = lambda: states.append(
+        ReindexProgress("video", "v1").get_progress()["state"]
+    )
+
+    Reindex().reindex_all()
+
+    assert states == ["processing"]
+
+
+def test_failed_make_room_for_others(env, yt):
+    """a broken item isn't picked first again every day"""
+    # pylint: disable=unused-argument
+    add_videos(2)
+    Video.objects.update(last_refresh=days_ago(100))
+    Video.objects.filter(pk="v0000000000").update(last_refresh=days_ago(200))
+    yt["videos"] = {"v0000000000": {"media_url": "x.mp4"}}
+    yt["meta"] = False
+    ReindexPopulate().add_outdated()
+    assert queue(VIDEO_Q) == ["v0000000000"]
+    Reindex().reindex_all()
+
+    ReindexPopulate().add_outdated()
+
+    assert queue(VIDEO_Q) == ["v0000000001"]
+
+
+def test_changes_during_the_fetch_are_kept(env, yt):
+    """watched, subscribed and overwrites as they are when it's saved"""
+    # pylint: disable=unused-argument
+    yt["videos"] = {"v1": {"media_url": "a.mp4", "player": {"watched": False}}}
+    yt["channels"] = {"UCa": {"channel_subscribed": True}}
+    yt["sponsorblock_failed"] = True
+
+    def change():
+        yt["videos"]["v1"] = {
+            "media_url": "a.mp4",
+            "player": {"watched": True},
+            "comment_count": 5,
+            "sponsorblock": {"segments": [1]},
+        }
+        yt["channels"]["UCa"] = {
+            "channel_subscribed": False,
+            "channel_overwrites": {"autodelete_days": 0},
+        }
+
+    yt["meanwhile"] = change
+    ReindexManual().extract_data({"video": ["v1"], "channel": ["UCa"]})
+
+    Reindex().reindex_all()
+
+    saved = next(c[1] for c in yt["calls"] if c[0] == "video_save")
+    assert saved["title"] == "new title"
+    assert saved["player"] == {"watched": True}
+    assert saved["comment_count"] == 5
+    assert saved["sponsorblock"] == {"segments": [1]}
+    channel = next(c[1] for c in yt["calls"] if c[0] == "channel_save")
+    assert channel["channel_subscribed"] is False
+    assert channel["channel_overwrites"] == {"autodelete_days": 0}
+
+
+def test_deleted_during_the_fetch_stays_deleted(env, yt):
+    # pylint: disable=unused-argument
+    yt["videos"] = {"v1": {"media_url": "a.mp4"}}
+    yt["channels"] = {"UCa": {"channel_subscribed": True}}
+
+    ReindexManual().extract_data({"video": ["v1"], "channel": ["UCa"]})
+
+    yt["meanwhile"] = lambda: yt["videos"].clear()
+    reindex = Reindex()
+    reindex.reindex_type("video")
+    yt["meanwhile"] = lambda: yt["channels"].clear()
+    reindex.reindex_type("channel")
+
+    saves = [c for c in yt["calls"] if c[0].endswith("_save")]
+    assert not saves
+    assert reindex.processed == {"videos": 0, "channels": 0, "playlists": 0}

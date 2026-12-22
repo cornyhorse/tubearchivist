@@ -200,30 +200,16 @@ class YoutubeSubtitle:
             pending = self.video.pending_subtitle_lines = []
         pending.extend(documents)
 
-    def delete(self, subtitles=False):
-        """delete subtitles from index and filesystem"""
-        youtube_id = self.video.youtube_id
-        videos_base = EnvironmentSettings.MEDIA_DIR
-        # delete files
-        if subtitles:
-            files = [i["media_url"] for i in subtitles]
-        else:
-            if not self.video.json_data.get("subtitles"):
-                return
-
-            files = [i["media_url"] for i in self.video.json_data["subtitles"]]
-
-        for file_name in files:
-            file_path = os.path.join(videos_base, file_name)
+    def delete_files(self) -> None:
+        """delete the subtitle files, the indexed lines go with the video"""
+        for subtitle in self.video.json_data.get("subtitles") or []:
+            file_path = os.path.join(
+                EnvironmentSettings.MEDIA_DIR, subtitle["media_url"]
+            )
             try:
                 os.remove(file_path)
             except FileNotFoundError:
-                print(f"{youtube_id}: {file_path} failed to delete")
-        # delete from index
-        # pylint: disable=import-outside-toplevel
-        from video.models import SubtitleLine
-
-        SubtitleLine.objects.filter(video_id=youtube_id).delete()
+                print(f"{self.video.youtube_id}: {file_path} already gone")
 
 
 def save_subtitle_lines(youtube_id: str, documents: list[dict]) -> None:

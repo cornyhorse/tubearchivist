@@ -1,33 +1,40 @@
-import apiFailure from '../functions/apiFailure';
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
+import LoadError from '../components/LoadError';
 import Notifications from '../components/Notifications';
 import ConfirmDialog from '../components/ux/ConfirmDialog';
 import SettingsNavigation from '../components/SettingsNavigation';
 import SettingsSection from '../components/settings/SettingsSection';
 import { SettingRow } from '../components/settings/SettingField';
-import loadCookie, { CookieStateType } from '../api/loader/loadCookie';
+import loadCookie from '../api/loader/loadCookie';
 import updateCookie from '../api/actions/updateCookie';
 import deleteCookie from '../api/actions/deleteCookie';
 import validateCookie from '../api/actions/validateCookie';
+import errorText from '../functions/errorText';
 import useAppSettings from '../functions/useAppSettings';
+import useLoad from '../functions/useLoad';
 import { YOUTUBE_FIELDS } from '../configuration/settingsFields';
 
+const loadCookieState = async () => (await loadCookie()).data;
+
 const SettingsYouTube = () => {
-  const { config, save } = useAppSettings();
-  const [cookie, setCookie] = useState<CookieStateType>();
+  const { config, save, error, reload } = useAppSettings();
+  const { data: cookie, error: cookieError, reload: reloadCookie } = useLoad(loadCookieState);
+  const [status, setStatus] = useState('');
   const [cookieText, setCookieText] = useState('');
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [showCookieForm, setShowCookieForm] = useState(false);
 
-  const reload = useCallback(async () => {
-    const { data } = await loadCookie();
-    setCookie(data);
-  }, []);
-
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    reload();
-  }, [reload]);
+  /** a cookie that doesn't work is forgotten by the server, so look again either way */
+  const run = async (doing: string, done: string, action: () => Promise<unknown>) => {
+    setStatus(doing);
+    try {
+      await action();
+      setStatus(done);
+    } catch (failure) {
+      setStatus(`That didn’t work: ${errorText(failure)}`);
+    }
+    reloadCookie();
+  };
 
   return (
     <>
@@ -43,6 +50,7 @@ const SettingsYouTube = () => {
           </p>
         </div>
 
+        <LoadError error={error} retry={reload} />
         <SettingsSection id="cookie" title="Your YouTube cookie">
           <SettingRow
             label="Sign in with your cookie"
@@ -56,15 +64,17 @@ const SettingsYouTube = () => {
                 .
               </>
             }
-            isDefault={!cookie?.cookie_enabled}
+            isDefault={cookie && !cookie.cookie_enabled}
+            status={status}
             effect={
               cookie?.cookie_enabled
                 ? `On. Last checked ${cookie.validated_str ?? 'never'}${
                     cookie.status === false ? ', and it didn’t work' : ''
                   }.`
-                : 'Off. Requests are anonymous.'
+                : cookie && 'Off. Requests are anonymous.'
             }
           >
+            <LoadError error={cookieError} retry={reloadCookie} />
             <div className="button-box">
               <button type="button" onClick={() => setShowCookieForm(!showCookieForm)}>
                 {cookie?.cookie_enabled ? 'Replace cookie…' : 'Add cookie…'}
@@ -74,10 +84,7 @@ const SettingsYouTube = () => {
                   <button
                     type="button"
                     title="Asks YouTube whether the cookie still works"
-                    onClick={async () => {
-                      await validateCookie();
-                      reload();
-                    }}
+                    onClick={() => run('Checking…', 'Checked', validateCookie)}
                   >
                     Check it works
                   </button>
@@ -105,12 +112,13 @@ const SettingsYouTube = () => {
                   <button
                     type="button"
                     disabled={!cookieText.trim()}
-                    onClick={async () => {
-                      await updateCookie(cookieText);
-                      setCookieText('');
-                      setShowCookieForm(false);
-                      reload();
-                    }}
+                    onClick={() =>
+                      run('Saving…', 'Saved', async () => {
+                        await updateCookie(cookieText);
+                        setCookieText('');
+                        setShowCookieForm(false);
+                      })
+                    }
                   >
                     Save cookie
                   </button>
@@ -152,9 +160,8 @@ const SettingsYouTube = () => {
               label: 'Remove cookie',
               danger: true,
               run: async () => {
-                const result = await deleteCookie();
-                if (apiFailure(result) === null) reload();
-                return result;
+                await deleteCookie();
+                reloadCookie();
               },
             },
           ]}

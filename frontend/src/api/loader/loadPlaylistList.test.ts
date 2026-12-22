@@ -18,8 +18,8 @@ describe('loadPlaylistList', () => {
   });
 
   it('filters by Emby tag only when asked', async () => {
-    await loadPlaylistList({ embyTag: 'David' });
-    expect(path()).toBe('/api/playlist/?emby_tag=David');
+    await loadPlaylistList({ embyTag: 'Kids' });
+    expect(path()).toBe('/api/playlist/?emby_tag=Kids');
     await loadPlaylistList({ embyTag: '' });
     expect(path()).toBe('/api/playlist/');
   });

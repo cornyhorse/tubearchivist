@@ -139,12 +139,21 @@ def run_restore_backup(filename, created_by=CreatedBy.USER):
 
 
 @shared_task(name="rescan_filesystem")
-def rescan_filesystem(ignore_error, prefer_local, created_by=CreatedBy.USER):
+def rescan_filesystem(
+    ignore_error,
+    prefer_local,
+    allow_large_removal=False,
+    created_by=CreatedBy.USER,
+):
     """check the media folder for mismatches"""
     return _queue(
         "filesystem_rescan",
         created_by=created_by,
-        params={"ignore_error": ignore_error, "prefer_local": prefer_local},
+        params={
+            "ignore_error": ignore_error,
+            "prefer_local": prefer_local,
+            "allow_large_removal": allow_large_removal,
+        },
     )
 
 

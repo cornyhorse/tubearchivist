@@ -118,6 +118,24 @@ def _ids(args: dict) -> list[str]:
     return [str(i) for i in ids]
 
 
+def _limit(args: dict, default: int, maximum: int) -> int:
+    """how many results to return"""
+    limit = args.get("limit", default)
+    if type(limit) is not int or limit < 1:
+        raise ToolError("limit is a number from 1")
+    return min(limit, maximum)
+
+
+def _newest_n(args: dict) -> int | None:
+    """only the newest n videos, None for all"""
+    newest_n = args.get("newest_n")
+    if newest_n is None:
+        return None
+    if type(newest_n) is not int or newest_n < 1:
+        raise ToolError("newest_n is a number from 1")
+    return newest_n
+
+
 def preview_url(args: dict) -> dict:
     """what links are and what the rules would do"""
     if not args.get("url"):
@@ -125,7 +143,7 @@ def preview_url(args: dict) -> dict:
     rule = _rule(args)
     if isinstance(rule, dict):
         rule = DownloadRule(**rule)
-    return preview(args["url"], rule=rule, newest_n=args.get("newest_n"))
+    return preview(args["url"], rule=rule, newest_n=_newest_n(args))
 
 
 def add_url(args: dict) -> dict:
@@ -142,7 +160,7 @@ def add_url(args: dict) -> dict:
     jobs, errors = add(
         args["url"],
         mode,
-        newest_n=args.get("newest_n"),
+        newest_n=_newest_n(args),
         rule=_rule(args),
         save_rule=args.get("save_rule"),
         numbering=args.get("numbering"),
@@ -254,7 +272,7 @@ def list_queue(args: dict) -> dict:
     """jobs, active by default"""
     filters = {key: args.get(key) for key in ["lane", "type", "status"]}
     filters["status"] = filters["status"] or "active"
-    limit = min(int(args.get("limit", 50)), 200)
+    limit = _limit(args, 50, 200)
     try:
         queryset = filter_jobs(filters)
     except ValueError as err:
@@ -278,7 +296,7 @@ def list_found(args: dict) -> dict:
     }
     if filters["tab"] not in ("waiting", "ignored", "failed", "downloaded"):
         raise ToolError("tab is waiting, ignored, failed or downloaded")
-    limit = min(int(args.get("limit", 50)), 200)
+    limit = _limit(args, 50, 200)
     queryset = found_queryset(filters)
     return {
         "videos": found_dicts(list(queryset[:limit])),
@@ -367,7 +385,7 @@ def search_library(args: dict) -> dict:
     query = (args.get("query") or "").strip()
     if not query:
         raise ToolError("give query")
-    limit = min(int(args.get("limit", 20)), 100)
+    limit = _limit(args, 20, 100)
     results = SearchForm().multi_search(query)["results"]
     return {
         "videos": [
@@ -544,7 +562,7 @@ TOOLS = [
         "set_emby_tags",
         "Set Emby access tags",
         "Set the Emby tags of a channel or playlist, written to the show's "
-        "NFO. Emby users limited to tagged items (David) see a show only "
+        "NFO. Emby users limited to tagged items (Alex) see a show only "
         "if it carries one of their tags; [] hides it from them. Replaces "
         "the tags. A playlist's tags also name the Emby users who get it.",
         {

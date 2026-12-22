@@ -4,18 +4,13 @@ import { NumberingBadge, RuleBadge } from './Badges';
 
 const saveRule = vi.fn();
 const saveNumbering = vi.fn();
-vi.mock('../../api/actions/updateDownloadRule', () => ({
-  default: (...args: unknown[]) => saveRule(...args),
-}));
-vi.mock('../../api/actions/updateEmbyNumbering', async importOriginal => ({
-  ...(await importOriginal<object>()),
-  default: (...args: unknown[]) => saveNumbering(...args),
-}));
-
 vi.mock('../../api/ux/client', async importOriginal => ({
   ...(await importOriginal<object>()),
-  previewScheme: vi.fn().mockResolvedValue({ status: 501 }),
-  setScheme: vi.fn().mockResolvedValue({ status: 501 }),
+  saveRule: (...args: unknown[]) => saveRule(...args),
+  setScheme: (...args: unknown[]) => saveNumbering(...args),
+  listRulePresets: vi.fn().mockRejectedValue({ status: 500, message: 'x' }),
+  previewRule: vi.fn().mockRejectedValue({ status: 500, message: 'x' }),
+  previewScheme: vi.fn().mockRejectedValue({ status: 500, message: 'x' }),
 }));
 
 afterEach(() => {
@@ -56,7 +51,11 @@ describe('RuleBadge', () => {
     expect(screen.getByRole('dialog', { name: 'Download rule: Trains' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Save rule' }));
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
-    expect(saveRule.mock.calls[0][0]).toBe('c1');
+    expect(saveRule).toHaveBeenCalledWith(
+      'channel',
+      'c1',
+      expect.objectContaining({ min_duration: 600 }),
+    );
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 });

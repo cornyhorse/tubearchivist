@@ -4,7 +4,7 @@ import pytest
 from channel.models import Channel
 from common.tests.docs import channel_doc, download_doc
 from download.models import Download
-from download.src.queue_interact import PendingInteract
+from download.src.queue_interact import PendingInteract, promote
 
 pytestmark = pytest.mark.django_db
 
@@ -70,12 +70,19 @@ def test_get_item():
     assert PendingInteract("missing").get_item() == (None, 404)
 
 
-def test_get_channel():
-    """channel name from the queue, NA when not queued"""
-    add("a", channel_id="UC1", channel_name="Queued Channel")
+def test_promote():
+    """waiting, failed and ignored items become ready to download"""
+    add("ignored", status="ignore")
+    Download.objects.update(
+        ignore_reason="too long", ignore_reason_key="too_long"
+    )
+    add("failed", message="HTTP Error 403")
+    add("other", status="ignore")
 
-    assert PendingInteract("UC1").get_channel() == {
-        "channel_id": "UC1",
-        "channel_name": "Queued Channel",
-    }
-    assert PendingInteract("UC9").get_channel()["channel_name"] == "NA"
+    promoted = promote(["ignored", "failed", "unknown"])
+
+    assert sorted(promoted) == ["failed", "ignored"]
+    for item in Download.objects.filter(pk__in=promoted):
+        assert (item.status, item.message) == ("pending", None)
+        assert (item.ignore_reason, item.ignore_reason_key) == (None, None)
+    assert Download.objects.get(pk="other").status == "ignore"

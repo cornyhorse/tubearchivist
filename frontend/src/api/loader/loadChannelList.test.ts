@@ -34,8 +34,8 @@ describe('loadChannelList', () => {
   });
 
   it('sends the Emby tag filter', async () => {
-    await loadChannelList({ page: 0, embyTag: 'David' });
-    expect(path()).toBe('/api/channel/?emby_tag=David');
+    await loadChannelList({ page: 0, embyTag: 'Kids' });
+    expect(path()).toBe('/api/channel/?emby_tag=Kids');
   });
 
   it('sends the auto-download filter as its own flag', async () => {

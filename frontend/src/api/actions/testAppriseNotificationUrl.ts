@@ -1,7 +1,7 @@
 import APIClient from '../../functions/APIClient';
 import { AppriseTaskNameType } from './createAppriseNotificationUrl';
 
-export type TestNotificationResponseType = {
+type TestNotificationResponseType = {
   success: boolean;
   message: string;
 };

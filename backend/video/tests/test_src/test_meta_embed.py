@@ -377,3 +377,24 @@ class TestParts:
         handler.index_comments({})
         assert not SubtitleLine.objects.exists()
         assert not Comment.objects.exists()
+
+
+def test_restore_drops_incomplete_comment(app_config, video, dirs):
+    """a comment without a time doesn't stop the restore of the video"""
+    del app_config
+    set_config(comment_max="10")
+    path = tiny_mp4(dirs["media"] / video.media_url)
+    restore = IndexFromEmbed(path)
+    comments = {
+        "youtube_id": video.youtube_id,
+        "comment_last_refresh": 1785000000,
+        "comment_channel_id": CHANNEL_ID,
+        "comment_comments": [
+            COMMENT,
+            dict(COMMENT, comment_id="c2", comment_timestamp=None),
+        ],
+    }
+
+    restore.index_comments({"comments": comments})
+
+    assert Comment.objects.get().comment_id == "c1"

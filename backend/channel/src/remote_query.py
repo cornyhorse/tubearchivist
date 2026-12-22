@@ -1,7 +1,7 @@
 """build queries for video extraction from channel subscriptions"""
 
 from appsettings.src.config import AppConfigType
-from download.src.yt_dlp_base import YtWrap
+from download.src.yt_dlp_base import ExtractionFailed, YtWrap
 from video.src.constants import VideoTypeEnum
 
 
@@ -97,7 +97,10 @@ def get_last_channel_videos(
     limit: None | bool | int = None,
     query_filter: VideoTypeEnum | list[VideoTypeEnum] | None = None,
 ) -> list[dict]:
-    """get a list of last videos from channel"""
+    """
+    get a list of last videos from channel; a tab the channel doesn't have
+    is empty, one that can't be read raises ExtractionFailed
+    """
 
     builder = VideoQueryBuilder(config, limit=limit)
 
@@ -127,7 +130,10 @@ def get_last_channel_videos(
             obs["playlist_items"] = f":{limit_amount}:1"
 
         url = f"https://www.youtube.com/channel/{channel_id}/{vid_type}"
-        channel_query, _ = YtWrap(obs, config).extract(url)
+        channel_query, error = YtWrap(obs, config).extract(url)
+        if error:
+            raise ExtractionFailed(f"{url}: {error}")
+
         if not channel_query:
             continue
 

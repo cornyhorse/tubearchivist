@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { getRule, notBuilt, RuleBody, toRuleBody, Verdict } from '../../api/ux/client';
+import { getRule, RuleBody, toRuleBody, Verdict } from '../../api/ux/client';
+import attempt from '../../functions/attempt';
 import Modal from '../ux/Modal';
 import RuleEditor from './RuleEditor';
 
@@ -38,13 +39,14 @@ const VerdictBadge = ({ verdict, canEdit, onChanged }: VerdictBadgeProps) => {
     );
   }
 
-  const open = async () => {
-    const response = await getRule(
-      ref.scope as 'default' | 'channel' | 'playlist',
-      ref.target_id ?? undefined,
-    );
-    setRule(notBuilt(response) ? null : toRuleBody(response.data));
-  };
+  const open = () =>
+    attempt(async () => {
+      const { data } = await getRule(
+        ref.scope as 'default' | 'channel' | 'playlist',
+        ref.target_id ?? undefined,
+      );
+      setRule(toRuleBody(data));
+    });
 
   return (
     <>

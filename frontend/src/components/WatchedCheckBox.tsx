@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import attempt from '../functions/attempt';
 import Icon from './ux/Icon';
 
 type WatchedCheckBoxProps = {
@@ -15,12 +16,9 @@ const WatchedCheckBox = ({ watched, title, onClick, onDone }: WatchedCheckBoxPro
 
   const toggle = async () => {
     setBusy(true);
-    try {
-      await onClick?.(!watched);
-      onDone?.(!watched);
-    } finally {
-      setBusy(false);
-    }
+    const saved = await attempt(async () => onClick?.(!watched));
+    setBusy(false);
+    if (saved) onDone?.(!watched);
   };
 
   return (

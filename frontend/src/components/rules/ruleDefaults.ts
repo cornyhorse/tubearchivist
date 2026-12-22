@@ -11,7 +11,7 @@ export const EMPTY_RULE: RuleBody = {
   action: 'ignore',
 };
 
-/** used when the server doesn't list presets yet */
+/** used until the server has listed them, and if it can't */
 export const FALLBACK_PRESETS: RulePreset[] = [
   {
     key: 'no_shorts',

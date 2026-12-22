@@ -8,7 +8,14 @@ from datetime import timedelta
 
 from django.db.models import Case, Count, IntegerField, Value, When
 from django.utils import timezone
-from jobs.models import ACTIVE, FINISHED, Job, JobStatus, Lane
+from jobs.models import (
+    ACTIVE,
+    FINISHED,
+    RUN_ORDER,
+    Job,
+    JobStatus,
+    Lane,
+)
 from jobs.src.engine import allowed_actions, ensure_lanes
 from jobs.src.registry import LANES, get_spec
 
@@ -51,13 +58,12 @@ def filter_jobs(filters: dict):
         queryset = queryset.filter(parent_id=filters["parent"])
 
     if statuses and set(statuses) <= set(ACTIVE):
-        rank = Case(
+        waiting = Case(
             When(status=JobStatus.RUNNING, then=Value(0)),
-            When(status=JobStatus.QUEUED, then=Value(1)),
-            default=Value(2),
+            default=Value(1),
             output_field=IntegerField(),
         )
-        return queryset.order_by(rank, "-priority", "created_at", "id")
+        return queryset.order_by(waiting, *RUN_ORDER)
     if statuses and set(statuses) <= set(FINISHED):
         return queryset.order_by("-finished_at", "-id")
     return queryset.order_by("-created_at", "-id")
@@ -82,6 +88,15 @@ def job_label(job_type: str) -> str:
         return job_type.replace("_", " ").capitalize()
 
 
+def _delayed(job: Job) -> bool:
+    """queued, but it waits for something its progress message names"""
+    return (
+        job.status == JobStatus.QUEUED
+        and job.not_before is not None
+        and job.not_before > timezone.now()
+    )
+
+
 def job_dict(job: Job, positions: dict[int, int] | None = None) -> dict:
     """a job as the API returns it"""
     if positions is None:
@@ -90,7 +105,7 @@ def job_dict(job: Job, positions: dict[int, int] | None = None) -> dict:
     if job.started_at and job.finished_at:
         duration = (job.finished_at - job.started_at).total_seconds()
     progress = None
-    if job.status == JobStatus.RUNNING and job.progress:
+    if job.progress and (job.status == JobStatus.RUNNING or _delayed(job)):
         progress = {
             "fraction": job.progress.get("fraction"),
             "message": job.progress.get("message", ""),

@@ -30,7 +30,7 @@ def fixture_media(tmp_path):
 
 @pytest.fixture(name="paths")
 def fixture_paths(tmp_path):
-    """scratch roots with art for channel and playlist in the cache"""
+    """scratch roots with art for the channel in the cache"""
     paths = EmbyPaths(
         tmp_path / "media", tmp_path / "cache", tmp_path / "emby"
     )
@@ -39,9 +39,6 @@ def fixture_paths(tmp_path):
         art = paths.channel_art(channel_id, kind)
         art.parent.mkdir(parents=True, exist_ok=True)
         art.write_bytes(kind.encode())
-    thumb = paths.playlist_thumb("PL1")
-    thumb.parent.mkdir(parents=True)
-    thumb.write_bytes(b"playlist")
     return paths
 
 

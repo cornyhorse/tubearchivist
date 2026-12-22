@@ -24,6 +24,8 @@ from download.tests.test_src.test_queue import (  # noqa: F401
 from jobs.models import Job, JobStatus
 from jobs.src import handlers
 from jobs.src.engine import enqueue, execute
+from mcp_server import tools
+from mcp_server.tools import BY_NAME
 from mediaserver.src import settings as ms_settings
 from playlist.models import Playlist
 from rest_framework.authtoken.models import Token
@@ -506,14 +508,14 @@ def test_set_emby_tags(mcp, app_config):
     # pylint: disable=unused-argument
     Channel.save_doc(channel_doc())
     done = mcp.tool(
-        "set_emby_tags", kind="channel", id=CHANNEL_ID, tags=["David", "david"]
+        "set_emby_tags", kind="channel", id=CHANNEL_ID, tags=["Alex", "alex"]
     )["structuredContent"]
     assert done == {
         "kind": "channel",
         "id": CHANNEL_ID,
-        "emby_tags": ["David"],
+        "emby_tags": ["Alex"],
     }
-    assert Channel.objects.get().emby_tags == ["David"]
+    assert Channel.objects.get().emby_tags == ["Alex"]
     assert (
         mcp.tool("set_emby_tags", kind="channel", id=CHANNEL_ID, tags=[])[
             "structuredContent"
@@ -523,7 +525,7 @@ def test_set_emby_tags(mcp, app_config):
 
     for args, message in [
         ({"kind": "odd", "id": "x", "tags": []}, "give kind"),
-        ({"kind": "channel", "id": "x", "tags": "David"}, "give tags"),
+        ({"kind": "channel", "id": "x", "tags": "Alex"}, "give tags"),
         ({"kind": "channel", "id": "nope", "tags": []}, "not in the archive"),
     ]:
         result = mcp.tool("set_emby_tags", **args)
@@ -564,3 +566,39 @@ def test_set_emby_playlist(mcp, app_config):
     ]:
         result = mcp.tool("set_emby_playlist", **args)
         assert result["isError"] and message in str(result)
+
+
+@pytest.mark.parametrize("limit", ["ten", -1, 0, True, None])
+@pytest.mark.parametrize("name", ["list_queue", "list_found"])
+def test_bad_limit_is_explained(mcp, name, limit):
+    result = mcp.tool(name, limit=limit)
+    assert result["isError"] is True
+    assert result["content"][0]["text"] == "limit is a number from 1"
+
+
+@pytest.mark.parametrize("newest_n", ["ten", -1, True])
+def test_bad_newest_n_is_explained(mcp, newest_n):
+    result = mcp.tool("preview_url", url="PLx", newest_n=newest_n)
+    assert result["isError"] is True
+    assert result["content"][0]["text"] == "newest_n is a number from 1"
+
+
+def test_newest_n_reaches_the_preview(mcp, monkeypatch):
+    seen = []
+
+    def preview(url, **kwargs):
+        seen.append((url, kwargs["newest_n"]))
+        return {}
+
+    monkeypatch.setattr(tools, "preview", preview)
+    mcp.tool("preview_url", url="PLx", newest_n=3)
+    assert seen == [("PLx", 3)]
+
+
+def test_key_error_in_a_tool_is_not_an_unknown_tool(mcp, monkeypatch):
+    def broken(_args):
+        raise KeyError("inside")
+
+    monkeypatch.setitem(BY_NAME["activity"], "handler", broken)
+    with pytest.raises(KeyError, match="inside"):
+        mcp.tool("activity")

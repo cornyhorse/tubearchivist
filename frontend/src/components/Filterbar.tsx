@@ -16,6 +16,7 @@ import updateDownloadQueue from '../api/actions/updateDownloadQueue';
 import { HideWatchedType } from '../configuration/constants/HideWatched';
 import queueReindex from '../api/actions/queueReindex';
 import { ChannelOutletContextType } from '../pages/ChannelBase';
+import attempt from '../functions/attempt';
 import useIsAdmin from '../functions/useIsAdmin';
 import { ViewToggle } from './ux/Controls';
 import ConfirmDialog from './ux/ConfirmDialog';
@@ -78,10 +79,11 @@ const Filterbar = ({
     [clearSelected, setShowSelection],
   );
 
-  const update = async (config: Partial<UserConfigType>) => {
-    const { data } = await updateUserConfig(config);
-    if (data) setUserConfig(data);
-  };
+  const update = (config: Partial<UserConfigType>) =>
+    attempt(async () => {
+      const { data } = await updateUserConfig(config);
+      if (data) setUserConfig(data);
+    });
 
   const endSelection = () => {
     clearSelected();
@@ -245,12 +247,14 @@ const Filterbar = ({
               <button
                 type="button"
                 title="Read titles, descriptions and counts from YouTube again"
-                onClick={async () => {
-                  await queueReindex(selectedVideoIds, 'video');
-                  setStartNotification?.(true);
-                  setMessage(`Refreshing the metadata of ${videos}.`);
-                  endSelection();
-                }}
+                onClick={() =>
+                  attempt(async () => {
+                    await queueReindex(selectedVideoIds, 'video');
+                    setStartNotification?.(true);
+                    setMessage(`Refreshing the metadata of ${videos}.`);
+                    endSelection();
+                  })
+                }
               >
                 Refresh metadata of {count}
               </button>
@@ -282,14 +286,13 @@ const Filterbar = ({
             {
               label: `Download ${videos} again`,
               run: async () => {
-                const result = await updateDownloadQueue({
+                await updateDownloadQueue({
                   youtubeIdStrings: selectedVideoIds.join(' '),
                   autostart: true,
                   force: true,
                 });
                 setMessage(`Downloading ${videos} again.`);
                 endSelection();
-                return result;
               },
             },
           ]}

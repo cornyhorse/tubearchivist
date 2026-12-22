@@ -6,6 +6,7 @@ import ShelvesHome from './ShelvesHome';
 import TimelineHome from './TimelineHome';
 import WhatsNewHome from './WhatsNewHome';
 import useHomeLayout, { HOME_LAYOUT_CACHE_KEY } from '../../functions/useHomeLayout';
+import { useNoticeStore } from '../../stores/NoticeStore';
 import { useUserConfigStore } from '../../stores/UserConfigStore';
 
 const watched = vi.fn();
@@ -168,12 +169,10 @@ describe('useHomeLayout', () => {
 
   it('keeps the choice when the server rejects it', async () => {
     saveConfig.mockRejectedValue({ status: 400 });
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     render(<Probe />);
     expect(screen.getByRole('button').textContent).toBe('default');
     fireEvent.click(screen.getByRole('button'));
-    await waitFor(() => expect(error).toHaveBeenCalled());
+    await waitFor(() => expect(useNoticeStore.getState().notice).toContain('That didn’t work'));
     expect(screen.getByRole('button').textContent).toBe('timeline');
-    error.mockRestore();
   });
 });

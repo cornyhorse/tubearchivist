@@ -52,7 +52,7 @@ def test_sync_remembers_tag_changes_for_refresh(library):
     sync_all(library)
     assert pending.count() == 0  # creating files is for the scan
 
-    Channel.objects.update(emby_tags=["David"])
+    Channel.objects.update(emby_tags=["Alex"])
     Playlist.objects.update(emby_tags=["Kids"])
     sync_all(library)
 
@@ -71,7 +71,7 @@ def test_sync_remembers_tag_changes_for_refresh(library):
 
 def test_a_sync_that_stops_halfway_keeps_what_it_did(library, monkeypatch):
     sync_all(library)
-    Channel.objects.update(emby_tags=["David"], description="changed")
+    Channel.objects.update(emby_tags=["Alex"], description="changed")
     real = writer_module.atomic_write
     calls = []
 
@@ -114,7 +114,7 @@ def test_recorder_ignores_other_files_and_unknown_media(library):
 def test_no_recording_without_a_media_server(library):
     settings.update({"type": None})
     sync_all(library)
-    Channel.objects.update(emby_tags=["David"])
+    Channel.objects.update(emby_tags=["Alex"])
 
     sync_all(library)
 
@@ -159,39 +159,39 @@ def test_tag_drift(library):
             "name": "Test",
             "path": f"{base}/{folder}",
             "provider_ids": {},
-            "tags": ["David"],
+            "tags": ["Alex"],
         },
         {
             "id": "2",
             "name": "Handmade",
             "path": "/other/place/Handmade",
             "provider_ids": {},
-            "tags": ["David"],
+            "tags": ["Alex"],
         },
         {
             "id": "3",
             "name": "Orphan",
             "path": f"{base}/channels/Orphan [UCnone]",
             "provider_ids": {},
-            "tags": ["David"],
+            "tags": ["Alex"],
         },
     ]
     client = DriftClient(shows)
 
-    problems = tag_drift(client, ["David"])
+    problems = tag_drift(client, ["Alex"])
 
     assert len(problems) == 2
-    assert "Test is tagged David by hand but TA does not tag channel" in (
+    assert "Test is tagged Alex by hand but TA does not tag channel" in (
         problems[1] if "Test" in problems[1] else problems[0]
     )
     assert any(
-        "Orphan is tagged David by hand and matches no" in p for p in problems
+        "Orphan is tagged Alex by hand and matches no" in p for p in problems
     )
 
     # TA tags it: no drift; a refresh waiting for it: no drift either
-    Channel.objects.update(emby_tags=["david"])
-    assert len(tag_drift(client, ["David"])) == 1
+    Channel.objects.update(emby_tags=["alex"])
+    assert len(tag_drift(client, ["Alex"])) == 1
     Channel.objects.update(emby_tags=[])
     pending.add(f"series:{folder}")
-    assert len(tag_drift(client, ["David"])) == 1
+    assert len(tag_drift(client, ["Alex"])) == 1
     assert PurePosixPath(folder).name.startswith("Test")

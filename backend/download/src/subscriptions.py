@@ -114,26 +114,6 @@ class PlaylistSubscription:
         return added
 
 
-class SubscriptionScanner:
-    """add missing videos to queue"""
-
-    def __init__(self, task=False):
-        self.task = task
-        self.missing_videos = False
-
-    def scan(self):
-        """scan channels and playlists"""
-        if self.task:
-            self.task.send_progress(["Rescanning channels and playlists."])
-
-        added = 0
-        added += ChannelSubscription(task=self.task).find_missing()
-        if self.task and not self.task.is_stopped():
-            added += PlaylistSubscription(task=self.task).find_missing()
-
-        return added
-
-
 class SubscriptionHandler:
     """subscribe to channels and playlists from url_str"""
 

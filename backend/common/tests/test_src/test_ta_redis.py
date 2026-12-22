@@ -64,21 +64,6 @@ def test_get_message_dict_missing():
     assert RedisArchivist().get_message_str("test:missing") is None
 
 
-def test_get_message_legacy_json(monkeypatch):
-    archivist = RedisArchivist()
-    commands = []
-
-    def fake_execute(*args):
-        commands.append(args)
-        return '{"status": "ok"}' if args[1].endswith("found") else None
-
-    monkeypatch.setattr(archivist.conn, "execute_command", fake_execute)
-
-    assert archivist.get_message("test:found") == {"status": "ok"}
-    assert archivist.get_message("test:none") == {"status": False}
-    assert commands[0] == ("JSON.GET", f"{NS}test:found")
-
-
 def test_list_keys_and_items():
     archivist = RedisArchivist()
     assert archivist.list_keys("message:") == []

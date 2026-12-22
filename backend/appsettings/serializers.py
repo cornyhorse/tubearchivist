@@ -104,6 +104,10 @@ class RescanFileSystemConfig(serializers.Serializer):
 
     ignore_error = serializers.BooleanField()
     prefer_local = serializers.BooleanField()
+    allow_large_removal = serializers.BooleanField(
+        default=False,
+        help_text="go on when an unusual number of videos is missing on disk",
+    )
 
 
 class ManualImportConfig(serializers.Serializer):

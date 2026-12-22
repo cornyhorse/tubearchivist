@@ -1,21 +1,18 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { Link, useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router-dom';
-import loadPlaylistById, {
-  PlaylistResponseType,
-  PlaylistType,
-} from '../api/loader/loadPlaylistById';
+import loadPlaylistById, { PlaylistType } from '../api/loader/loadPlaylistById';
 import { OutletContextType } from './Base';
-import { VideoType } from './Home';
 import ConfirmDialog from '../components/ux/ConfirmDialog';
 import ExpandableText from '../components/ux/ExpandableText';
 import Icon from '../components/ux/Icon';
 import Menu, { MenuItem } from '../components/ux/Menu';
+import LoadError from '../components/LoadError';
 import LoadingIndicator from '../components/LoadingIndicator';
 import MarkAllWatched from '../components/MarkAllWatched';
 import Filterbar from '../components/Filterbar';
-import loadChannelById, { ChannelResponseType } from '../api/loader/loadChannelById';
+import loadChannelById from '../api/loader/loadChannelById';
 import VideoList from '../components/VideoList';
-import Pagination, { PaginationType } from '../components/Pagination';
+import Pagination from '../components/Pagination';
 import Linkify from '../components/Linkify';
 import { ViewStyleNames, ViewStyleNamesType } from '../configuration/constants/ViewStyle';
 import updateChannelSubscription from '../api/actions/updateChannelSubscription';
@@ -32,10 +29,10 @@ import loadVideoListByFilter, {
   WatchTypes,
   WatchTypesEnum,
 } from '../api/loader/loadVideoListByPage';
-import apiFailure from '../functions/apiFailure';
+import attempt from '../functions/attempt';
+import useLoad from '../functions/useLoad';
 import useIsAdmin from '../functions/useIsAdmin';
 import { useUserConfigStore } from '../stores/UserConfigStore';
-import { ApiResponseType } from '../functions/APIClient';
 import NotFound from './NotFound';
 import updatePlaylistSortOrder from '../api/actions/updatePlaylistSortOrder';
 import { RuleBadge } from '../components/ux/Badges';
@@ -45,11 +42,6 @@ import EmbyTagsSelect, { EMBY_TAGS_HELP } from '../components/ux/EmbyTagsSelect'
 import useEmbyTags from '../functions/useEmbyTags';
 import { useFilterBarTempConf } from '../stores/FilterbarTempConf';
 import { HideWatchedType, HideWatchedName } from '../configuration/constants/HideWatched';
-
-export type VideoResponseType = {
-  data?: VideoType[];
-  paginate?: PaginationType;
-};
 
 const Playlist = () => {
   const { playlistId } = useParams();
@@ -63,84 +55,72 @@ const Playlist = () => {
   const { currentPage, setCurrentPage } = useOutletContext() as OutletContextType;
   const isAdmin = useIsAdmin();
 
-  const [refresh, setRefresh] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [message, setMessage] = useState('');
+
+  const watchFilter = userConfig.hide_watched_playlist;
+  const typeFilter = userConfig.vid_type_filter;
+
+  const [round, setRound] = useState(0);
+  const refresh = () => setRound(count => count + 1);
+  // the player opening or closing changes what's watched
+  const about = { key: playlistId, again: `${round} ${videoId}` };
+
+  const { data: playlist, error } = useLoad(
+    useCallback(async () => (await loadPlaylistById(playlistId)).data, [playlistId]),
+    about,
+  );
+  const { data: videoAnswer, error: videoError } = useLoad(
+    useCallback(
+      async () =>
+        (
+          await loadVideoListByFilter({
+            playlist: playlistId,
+            page: currentPage,
+            watch:
+              watchFilter === null
+                ? null
+                : ((watchFilter ? WatchTypesEnum.Watched : WatchTypesEnum.Unwatched) as WatchTypes),
+            type: typeFilter as VideoTypes,
+            height: filterHeight,
+          })
+        ).data,
+      [playlistId, currentPage, watchFilter, typeFilter, filterHeight],
+    ),
+    about,
+  );
   /** what's left to watch, whatever the filters show */
-  const [unwatched, setUnwatched] = useState<{ count: number; next?: string }>();
+  const { data: unwatched } = useLoad(
+    useCallback(async () => {
+      const { data } = await loadVideoListByFilter({ playlist: playlistId, watch: 'unwatched' });
+      return { count: data?.paginate?.total_hits ?? 0, next: data?.data?.[0]?.youtube_id };
+    }, [playlistId]),
+    about,
+  );
+  const channelId = playlist?.playlist_type === 'custom' ? '' : playlist?.playlist_channel_id;
+  const { data: channel } = useLoad(
+    useCallback(
+      async () => (channelId ? (await loadChannelById(channelId)).data : undefined),
+      [channelId],
+    ),
+    about,
+  );
 
-  const [playlistResponse, setPlaylistResponse] = useState<ApiResponseType<PlaylistResponseType>>();
-  const [channelResponse, setChannelResponse] = useState<ApiResponseType<ChannelResponseType>>();
-  const [videoResponse, setVideoResponse] = useState<ApiResponseType<VideoResponseType>>();
-
-  const { data: playlistResponseData, error: playlistResponseError } = playlistResponse ?? {};
-  const { data: channelResponseData } = channelResponse ?? {};
-  const { data: videoResponseData } = videoResponse ?? {};
-
-  const playlist = playlistResponseData;
-  const channel = channelResponseData;
-  const videos = videoResponseData?.data;
-  const pagination = videoResponseData?.paginate;
+  const videos = videoAnswer?.data;
+  const pagination = videoAnswer?.paginate;
 
   const entries = playlist?.playlist_entries ?? [];
   const downloaded = entries.filter(entry => entry.downloaded);
   const viewStyle = userConfig.view_style_home; // its a list of videos, so view_style_home
 
-  useEffect(() => {
-    (async () => {
-      const playlist = await loadPlaylistById(playlistId);
-      const video = await loadVideoListByFilter({
-        playlist: playlistId,
-        page: currentPage,
-        watch:
-          userConfig.hide_watched_playlist === null
-            ? null
-            : ((userConfig.hide_watched_playlist
-                ? WatchTypesEnum.Watched
-                : WatchTypesEnum.Unwatched) as WatchTypes),
-        type: userConfig.vid_type_filter as VideoTypes,
-        height: filterHeight,
-      });
-
-      const left = await loadVideoListByFilter({ playlist: playlistId, watch: 'unwatched' });
-      setUnwatched({
-        count: left.data?.paginate?.total_hits ?? 0,
-        next: left.data?.data?.[0]?.youtube_id,
-      });
-
-      setPlaylistResponse(playlist);
-      setVideoResponse(video);
-
-      const { data: playlistResponseData } = playlist ?? {};
-
-      const isCustomPlaylist = playlistResponseData?.playlist_type === 'custom';
-      if (!isCustomPlaylist) {
-        const channel = await loadChannelById(playlistResponseData?.playlist_channel_id || '');
-        setChannelResponse(channel);
-      }
-      setRefresh(false);
-    })();
-  }, [
-    playlistId,
-    userConfig.hide_watched_playlist,
-    userConfig.vid_type_filter,
-    filterHeight,
-    refresh,
-    currentPage,
-    pagination?.current_page,
-    videoId,
-  ]);
-
-  const errorMessage = playlistResponseError?.error;
-
-  if (errorMessage) {
+  if (error?.status === 404) {
     return <NotFound failType="playlist" />;
   }
 
   if (!playlist || !playlistId) {
     return (
       <div className="boxed-content">
-        <LoadingIndicator />
+        {error ? <LoadError error={error} retry={refresh} /> : <LoadingIndicator />}
       </div>
     );
   }
@@ -160,14 +140,22 @@ const Playlist = () => {
     navigate(Routes.Video(playId));
   };
 
-  const refreshMetadata = async (withVideos: boolean) => {
-    await queueReindex([playlistId], 'playlist', withVideos);
-    setMessage(
-      withVideos
-        ? 'Refreshing the playlist and its videos from YouTube.'
-        : 'Refreshing the playlist from YouTube.',
-    );
-  };
+  const refreshMetadata = (withVideos: boolean) =>
+    attempt(async () => {
+      await queueReindex([playlistId], 'playlist', withVideos);
+      setMessage(
+        withVideos
+          ? 'Refreshing the playlist and its videos from YouTube.'
+          : 'Refreshing the playlist from YouTube.',
+      );
+    });
+
+  /** change something about the playlist, then show how it is now */
+  const change = (action: () => Promise<unknown>) =>
+    attempt(async () => {
+      await action();
+      refresh();
+    });
 
   return (
     <>
@@ -216,6 +204,8 @@ const Playlist = () => {
           </div>
         )}
 
+        <LoadError error={error} retry={refresh} />
+
         <div className="ux-toolbar">
           {playId && (
             <button type="button" className="primary" onClick={play}>
@@ -232,10 +222,11 @@ const Playlist = () => {
                     ? 'Stop checking this playlist for new videos. Downloaded videos stay.'
                     : 'Check this playlist for new videos on the schedule'
                 }
-                onClick={async () => {
-                  await updatePlaylistSubscription(playlistId, !playlist.playlist_subscribed);
-                  setRefresh(true);
-                }}
+                onClick={() =>
+                  change(() =>
+                    updatePlaylistSubscription(playlistId, !playlist.playlist_subscribed),
+                  )
+                }
               >
                 {playlist.playlist_subscribed ? 'Unsubscribe' : 'Subscribe'}
               </button>
@@ -251,7 +242,7 @@ const Playlist = () => {
               id={playlistId}
               name={playlist.playlist_name}
               count={downloaded.length}
-              onDone={() => setRefresh(true)}
+              onDone={refresh}
             />
           )}
           {isAdmin && (
@@ -262,13 +253,14 @@ const Playlist = () => {
                     <>
                       {channel && (
                         <MenuItem
-                          onClick={async () => {
+                          onClick={() => {
                             close();
-                            await updateChannelSubscription(
-                              channel.channel_id,
-                              !channel.channel_subscribed,
+                            change(() =>
+                              updateChannelSubscription(
+                                channel.channel_id,
+                                !channel.channel_subscribed,
+                              ),
                             );
-                            setRefresh(true);
                           }}
                         >
                           {channel.channel_subscribed ? 'Unsubscribe from' : 'Subscribe to'}{' '}
@@ -287,12 +279,9 @@ const Playlist = () => {
                         Video order
                         <select
                           value={playlist.playlist_sort_order}
-                          onChange={async event => {
-                            await updatePlaylistSortOrder(
-                              playlist.playlist_id,
-                              event.target.value as PlaylistType['playlist_sort_order'],
-                            );
-                            setRefresh(true);
+                          onChange={event => {
+                            const order = event.target.value as PlaylistType['playlist_sort_order'];
+                            change(() => updatePlaylistSortOrder(playlist.playlist_id, order));
                           }}
                         >
                           <option value="top">As on YouTube</option>
@@ -341,7 +330,7 @@ const Playlist = () => {
               name={playlist.playlist_name}
               value={playlist.auto_download}
               canEdit={isAdmin}
-              onSaved={() => setRefresh(true)}
+              onSaved={refresh}
             />
             <span className="ux-badge-label" title={EMBY_TAGS_HELP}>
               Visible to
@@ -353,7 +342,7 @@ const Playlist = () => {
               value={playlist.emby_tags}
               knownTags={embyTags}
               canEdit={isAdmin}
-              onSaved={() => setRefresh(true)}
+              onSaved={refresh}
             />
             <span className="ux-badge-label" title={EMBY_PLAYLIST_HELP}>
               Emby playlist
@@ -363,7 +352,7 @@ const Playlist = () => {
               name={playlist.playlist_name}
               value={playlist.emby_playlist}
               canEdit={isAdmin}
-              onSaved={() => setRefresh(true)}
+              onSaved={refresh}
             />
             {channel && (
               <>
@@ -375,7 +364,7 @@ const Playlist = () => {
                   channelName={channel.channel_name}
                   rule={channel.download_rule}
                   canEdit={isAdmin}
-                  onSaved={() => setRefresh(true)}
+                  onSaved={refresh}
                 />
               </>
             )}
@@ -400,6 +389,7 @@ const Playlist = () => {
           showSort={false}
           showTypeFilter={true}
         />
+        <LoadError error={videoError} retry={refresh} />
         {videos?.length === 0 && !isFiltered ? (
           <p className="ux-empty-state">
             {isCustomPlaylist ? (
@@ -419,13 +409,15 @@ const Playlist = () => {
             )}
           </p>
         ) : (
-          <VideoList
-            videoList={videos}
-            viewStyle={viewStyle}
-            playlistId={playlistId}
-            showReorderButton={isCustomPlaylist && Boolean(isAdmin)}
-            refreshVideoList={setRefresh}
-          />
+          !(videoError && !videos) && (
+            <VideoList
+              videoList={videos}
+              viewStyle={viewStyle}
+              playlistId={playlistId}
+              showReorderButton={isCustomPlaylist && Boolean(isAdmin)}
+              refreshVideoList={refresh}
+            />
+          )
         )}
         {pagination && <Pagination pagination={pagination} setPage={setCurrentPage} />}
       </div>
@@ -438,9 +430,8 @@ const Playlist = () => {
             {
               label: 'Delete the playlist only',
               run: async () => {
-                const result = await deletePlaylist(playlistId, false);
-                if (apiFailure(result) === null) navigate(Routes.Playlists);
-                return result;
+                await deletePlaylist(playlistId, false);
+                navigate(Routes.Playlists);
               },
             },
             ...(downloaded.length > 0
@@ -449,9 +440,8 @@ const Playlist = () => {
                     label: `Delete it and ${downloaded.length} video${downloaded.length === 1 ? '' : 's'}`,
                     danger: true,
                     run: async () => {
-                      const result = await deletePlaylist(playlistId, true);
-                      if (apiFailure(result) === null) navigate(Routes.Playlists);
-                      return result;
+                      await deletePlaylist(playlistId, true);
+                      navigate(Routes.Playlists);
                     },
                   },
                 ]

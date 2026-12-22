@@ -1,6 +1,6 @@
 import APIClient from '../../functions/APIClient';
 
-export type AppriseNotificationType = {
+type AppriseNotificationType = {
   check_reindex?: {
     urls: string[];
     title: string;

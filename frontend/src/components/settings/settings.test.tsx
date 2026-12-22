@@ -214,7 +214,7 @@ describe('ScheduleField', () => {
     expect(screen.getByText('default')).toBeTruthy();
   });
 
-  it('shows the next run from the cron, or from the server', () => {
+  it('shows the next run only as the server computes it', () => {
     const { rerender } = render(
       <ScheduleField
         label="Check"
@@ -225,7 +225,7 @@ describe('ScheduleField', () => {
         now={now}
       />,
     );
-    expect(screen.getByText('Daily at 18:00. Next run: today 18:00.')).toBeTruthy();
+    expect(screen.getByText('Daily at 18:00. Next run time is set by TA.')).toBeTruthy();
     rerender(
       <ScheduleField
         label="Check"

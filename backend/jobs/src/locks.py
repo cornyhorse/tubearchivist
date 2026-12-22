@@ -2,6 +2,8 @@
 Functionality:
 - emby_lock: one writer of the Emby tree at a time, shared by the
   emby_write and emby_health jobs and the ta_emby_* commands (review T1)
+- a lock is short and renewed while its holder lives, so a holder that was
+  killed blocks the others for minutes only; ta_startup clears both
 """
 
 import functools
@@ -9,12 +11,14 @@ from contextlib import contextmanager
 
 from common.src.ta_redis import RedisBase
 from django.core.management.base import CommandError
+from jobs.src.background import repeat
 from redis.exceptions import LockNotOwnedError
 
 EMBY_LOCK = "lock:emby_sync"
 PLAYLIST_LOCK = "lock:emby_playlists"
 # a crashed holder frees the lock after this long
-LOCK_TIMEOUT = 6 * 3600
+LOCK_TIMEOUT = 10 * 60
+RENEW_INTERVAL = 60
 
 
 class LockBusy(RuntimeError):
@@ -25,7 +29,10 @@ class LockBusy(RuntimeError):
 def _hold(name: str, wait_seconds: float, busy: str):
     """hold a redis lock; LockBusy(busy) if it stays taken"""
     lock = RedisBase().conn.lock(
-        RedisBase.NAME_SPACE + name, timeout=LOCK_TIMEOUT
+        RedisBase.NAME_SPACE + name,
+        timeout=LOCK_TIMEOUT,
+        # renewed from another thread
+        thread_local=False,
     )
     if wait_seconds:
         acquired = lock.acquire(blocking_timeout=wait_seconds)
@@ -34,12 +41,13 @@ def _hold(name: str, wait_seconds: float, busy: str):
     if not acquired:
         raise LockBusy(busy)
     try:
-        yield
+        with repeat(lock.reacquire, RENEW_INTERVAL):
+            yield
     finally:
         try:
             lock.release()
         except LockNotOwnedError:
-            # held longer than LOCK_TIMEOUT, someone else may have it now
+            # not renewed for LOCK_TIMEOUT, someone else may have it now
             pass
 
 

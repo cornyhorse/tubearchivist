@@ -32,6 +32,10 @@ class FakeYt:
         if response is None:
             return None, "failed"
 
+        if response is False:
+            # the channel doesn't have this tab
+            return None, None
+
         return copy.deepcopy(response), None
 
 

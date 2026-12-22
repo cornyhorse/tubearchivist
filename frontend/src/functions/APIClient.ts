@@ -3,29 +3,33 @@ import getApiUrl from '../configuration/getApiUrl';
 import getFetchCredentials from '../configuration/getFetchCredentials';
 import logOut from '../api/actions/logOut';
 import getCookie from './getCookie';
+import describeErrorBody from './describeErrorBody';
 import Routes from '../configuration/routes/RouteList';
 import { useBackendStore } from '../stores/BackendStore';
 
-export interface ApiClientOptions extends Omit<RequestInit, 'body'> {
+interface ApiClientOptions extends Omit<RequestInit, 'body'> {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: Record<string, unknown> | string;
 }
 
+/** what every failed request throws; status 0: the server couldn't be reached */
 export interface ApiError {
   status: number;
   message: string;
 }
 
-export type ResponseErrorType = {
-  error: string;
-};
-
 export type ApiResponseType<T> = {
   data?: T;
-  error?: ResponseErrorType;
   status: number;
 };
 
+const signedOut = (status: number): ApiError => {
+  logOut();
+  window.location.href = Routes.Login;
+  return { status, message: 'You’re signed out.' };
+};
+
+/** ask the server; answers only when it worked, anything else is thrown as an ApiError */
 const APIClient = async <T>(
   endpoint: string,
   { method = 'GET', body, headers = {}, ...options }: ApiClientOptions = {},
@@ -43,6 +47,9 @@ const APIClient = async <T>(
     credentials: getFetchCredentials(),
     body: body ? JSON.stringify(body) : undefined,
     ...options,
+  }).catch(error => {
+    console.error(`could not reach ${endpoint}`, error);
+    throw { status: 0, message: 'The server can’t be reached.' } as ApiError;
   });
 
   const backendTimestamp = response.headers.get('X-Start-Timestamp');
@@ -51,66 +58,25 @@ const APIClient = async <T>(
     setStartTimestamp(backendTimestamp);
   }
 
-  // Handle common errors
-  if (response.status === 400) {
-    const data = await response.json();
-    throw {
-      status: response.status,
-      message: data?.message || data?.error || 'An error occurred while processing the request.',
-    } as ApiError;
-  }
+  const { status } = response;
 
-  if (response.status === 401) {
-    logOut();
-    window.location.href = Routes.Login;
-    throw new Error('Unauthorized: Redirecting to login.');
-  }
+  if (status === 401) throw signedOut(status);
 
-  if (response.status === 403) {
+  if (status >= 400) {
+    const message = describeErrorBody(await response.json().catch(() => null));
     // signed in, but not allowed to do this: an error to show, not a reason to sign out
-    const detail = await response
-      .json()
-      .then(data => String(data?.detail ?? ''))
-      .catch(() => '');
-    if (/permission/i.test(detail)) {
-      throw { status: response.status, message: detail } as ApiError;
-    }
-    logOut();
-    window.location.href = Routes.Login;
-    throw new Error('Forbidden: Access denied.');
+    if (status === 403 && !/permission/i.test(message)) throw signedOut(status);
+    throw { status, message: message || `The server answered with error ${status}.` } as ApiError;
   }
 
   // expected empty response
-  if (response.status === 204) {
-    return {
-      data: undefined,
-      error: undefined,
-      status: response.status,
-    };
-  }
+  if (status === 204) return { data: undefined, status };
 
-  // Try parsing response data
   try {
-    const responseJson = await response.json();
-
-    // a JSON null body (e.g. "no default rule") is data, not an error
-    const hasErrorMessage = responseJson?.error;
-
-    return {
-      data: !hasErrorMessage ? responseJson : undefined,
-      error: hasErrorMessage ? responseJson : undefined,
-      status: response.status,
-    };
+    return { data: await response.json(), status };
   } catch (error) {
     console.error(`error fetching data: ${error}`);
-
-    return {
-      data: undefined,
-      error: {
-        error: `error fetching data: ${error}`,
-      },
-      status: response.status,
-    };
+    throw { status, message: 'The server’s answer couldn’t be read.' } as ApiError;
   }
 };
 

@@ -1,7 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clientMock, resetClientMock } from '../../test/mockClient';
-import { ok, verdict } from '../../test/fixtures';
+import { failure, ok, verdict } from '../../test/fixtures';
+import { useNoticeStore } from '../../stores/NoticeStore';
 import RuleEditor from './RuleEditor';
 import VerdictBadge from './VerdictBadge';
 import NumberingEditor from './NumberingEditor';
@@ -11,20 +12,9 @@ vi.mock('../../api/ux/client', async importOriginal => ({
   ...(await importOriginal<object>()),
   ...(await import('../../test/mockClient')).clientMock,
 }));
-const legacyRule = vi.fn();
-vi.mock('../../api/actions/updateDownloadRule', () => ({
-  default: (...args: unknown[]) => legacyRule(...args),
-}));
-const legacyNumbering = vi.fn();
-vi.mock('../../api/actions/updateEmbyNumbering', async importOriginal => ({
-  ...(await importOriginal<object>()),
-  default: (...args: unknown[]) => legacyNumbering(...args),
-}));
 
 beforeEach(() => {
   resetClientMock();
-  legacyRule.mockReset().mockResolvedValue({ status: 200 });
-  legacyNumbering.mockReset().mockResolvedValue({ status: 200 });
 });
 afterEach(cleanup);
 
@@ -99,7 +89,7 @@ describe('RuleEditor', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('button', { name: 'Apply' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Save rule' })).toBeNull();
-    await waitFor(() => expect(screen.getByText(/needs a newer server/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('No preview: not mocked')).toBeTruthy());
   });
 
   it('edits every field', () => {
@@ -136,7 +126,7 @@ describe('RuleEditor', () => {
     );
   });
 
-  it('falls back to the old rule API and removes rules', async () => {
+  it('uses the server’s presets, saves and removes rules', async () => {
     clientMock.listRulePresets.mockResolvedValue(
       ok([
         {
@@ -149,6 +139,8 @@ describe('RuleEditor', () => {
         },
       ]),
     );
+    clientMock.saveRule.mockResolvedValue(ok({}));
+    clientMock.deleteRule.mockResolvedValue({ status: 204 });
     const onSaved = vi.fn();
     render(
       <RuleEditor
@@ -169,15 +161,17 @@ describe('RuleEditor', () => {
     );
     await waitFor(() => expect(screen.getByRole('button', { name: 'Server preset' })).toBeTruthy());
     fireEvent.click(screen.getByRole('button', { name: 'Save rule' }));
-    await waitFor(() => expect(legacyRule).toHaveBeenCalledWith('UC1', expect.anything()));
+    await waitFor(() =>
+      expect(clientMock.saveRule).toHaveBeenCalledWith('channel', 'UC1', expect.anything()),
+    );
     fireEvent.click(screen.getByRole('button', { name: 'Remove, use the default rule' }));
-    await waitFor(() => expect(legacyRule).toHaveBeenLastCalledWith('UC1', null));
-    expect(onSaved).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(clientMock.deleteRule).toHaveBeenCalledWith('channel', 'UC1'));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(2));
   });
 
   it('reports save errors', async () => {
-    clientMock.saveRule.mockResolvedValue({ status: 400, error: { error: 'bad regex' } });
-    clientMock.deleteRule.mockResolvedValue({ status: 500 });
+    clientMock.saveRule.mockRejectedValue(failure(400, 'bad regex'));
+    clientMock.deleteRule.mockRejectedValue(failure(500));
     render(
       <RuleEditor
         scope="default"
@@ -196,7 +190,53 @@ describe('RuleEditor', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save rule' }));
     await waitFor(() => expect(screen.getByText('Not saved: bad regex')).toBeTruthy());
     fireEvent.click(screen.getByRole('button', { name: 'Remove the default rule' }));
-    await waitFor(() => expect(screen.getByText('Not removed')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('Not removed: boom')).toBeTruthy());
+  });
+
+  it('keeps at least one type: none ticked would mean all of them', () => {
+    const onChange = vi.fn();
+    render(<RuleEditor scope="default" rule={null} mode="draft" onChange={onChange} />);
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Shorts' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Livestreams' }));
+    const last = screen.getByRole('checkbox', { name: 'Videos' }) as HTMLInputElement;
+    expect(last.checked).toBe(true);
+    expect(last.disabled).toBe(true);
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ vid_types: ['videos'] }));
+  });
+
+  it('says why there is no preview, and drops an answer to an older draft', async () => {
+    clientMock.previewRule.mockRejectedValueOnce(failure(404, 'target not found'));
+    render(<RuleEditor scope="channel" targetId="UC1" rule={null} previewDelay={0} />);
+    await waitFor(() => expect(screen.getByText(/nothing to preview/)).toBeTruthy());
+
+    let answerOld: (answer: unknown) => void = () => {};
+    clientMock.previewRule
+      .mockReturnValueOnce(new Promise(resolve => (answerOld = resolve)))
+      .mockResolvedValueOnce(ok(preview));
+    fireEvent.click(screen.getByRole('button', { name: 'No Shorts' }));
+    await waitFor(() => expect(clientMock.previewRule).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByRole('button', { name: 'Skip over 1 hour' }));
+    await waitFor(() => expect(screen.getByText(/38 download/)).toBeTruthy());
+    await act(async () => answerOld(ok({ ...preview, download: 1 })));
+    expect(screen.getByText(/38 download/)).toBeTruthy();
+  });
+
+  it('saves somewhere else, without a preview', async () => {
+    const saveTo = vi.fn().mockRejectedValue(failure(500, '1 of 3 failed: boom'));
+    render(
+      <RuleEditor
+        scope="channel"
+        rule={null}
+        saveTo={saveTo}
+        saveLabel="Save on 3 channels"
+        previewDelay={0}
+      />,
+    );
+    expect(screen.queryByRole('region', { name: 'Preview' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Save on 3 channels' }));
+    await waitFor(() => expect(screen.getByText('Not saved: 1 of 3 failed: boom')).toBeTruthy());
+    expect(clientMock.previewRule).not.toHaveBeenCalled();
+    expect(clientMock.saveRule).not.toHaveBeenCalled();
   });
 });
 
@@ -249,13 +289,17 @@ describe('VerdictBadge', () => {
     await waitFor(() => expect(onChanged).toHaveBeenCalled());
   });
 
-  it('opens an empty editor for the default rule on an older server', async () => {
+  it('opens an empty editor when the rule is gone, and says when it can’t be read', async () => {
     render(
       <VerdictBadge
         canEdit
         verdict={verdict({ rule: { scope: 'default', target_id: '', summary: 'x' } })}
       />,
     );
+    fireEvent.click(screen.getByRole('button'));
+    await waitFor(() => expect(useNoticeStore.getState().notice).toContain('not mocked'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    clientMock.getRule.mockResolvedValue(ok(null));
     fireEvent.click(screen.getByRole('button'));
     await waitFor(() => expect(screen.getByRole('dialog', { name: 'Default rule' })).toBeTruthy());
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
@@ -318,10 +362,11 @@ describe('NumberingEditor', () => {
     expect(clientMock.setScheme).toHaveBeenCalledWith('channel', 'UC1', 'year_frozen');
   });
 
-  it('says when nothing moves, and falls back on older servers', async () => {
+  it('says when nothing moves, and saves without a preview', async () => {
     clientMock.previewScheme.mockResolvedValue(
       ok({ scheme: 'date', episodes: 3, renumbers: 0, sample }),
     );
+    clientMock.setScheme.mockRejectedValueOnce(failure(500)).mockResolvedValue(ok({}));
     const onSaved = vi.fn();
     render(
       <NumberingEditor
@@ -338,8 +383,11 @@ describe('NumberingEditor', () => {
     fireEvent.change(screen.getByRole('combobox'), { target: { value: 'date' } });
     fireEvent.change(screen.getByRole('combobox'), { target: { value: 'playlist_position' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.getByText('Not saved: boom')).toBeTruthy());
+    expect(onSaved).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
-    expect(legacyNumbering).toHaveBeenCalledWith('playlist', 'PL1', 'playlist_position');
+    expect(clientMock.setScheme).toHaveBeenLastCalledWith('playlist', 'PL1', 'playlist_position');
   });
 });
 
@@ -355,10 +403,14 @@ describe('VideoChoices', () => {
     manual: false,
   };
 
-  it('is hidden on older servers', async () => {
-    const { container } = render(<VideoChoices youtubeId="v1" />);
-    await waitFor(() => expect(clientMock.getEffectiveRule).toHaveBeenCalled());
-    expect(container.textContent).toBe('');
+  it('says when it can’t be loaded, and tries again', async () => {
+    clientMock.getEffectiveRule
+      .mockRejectedValueOnce(failure(500))
+      .mockResolvedValue(ok({ source: null, rule: null, override: null }));
+    render(<VideoChoices youtubeId="v1" />);
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('boom'));
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.getByText('No rule applies; it downloads.')).toBeTruthy());
   });
 
   it('overrides the rules and sets episode numbers by hand', async () => {
@@ -371,7 +423,7 @@ describe('VideoChoices', () => {
     );
     clientMock.getVideoNumbering.mockResolvedValue(ok({ data: [row] }));
     clientMock.setVideoOverride.mockResolvedValue(ok({}));
-    clientMock.setVideoNumbering.mockResolvedValueOnce({ status: 409 }).mockResolvedValue(ok(row));
+    clientMock.setVideoNumbering.mockRejectedValueOnce(failure(409)).mockResolvedValue(ok(row));
     render(<VideoChoices youtubeId="v1" />);
     await waitFor(() =>
       expect(screen.getByText('Decided by the channel rule: No Shorts.')).toBeTruthy(),

@@ -4,6 +4,7 @@ functionality:
 - handle yt-dlp errors
 """
 
+import re
 from datetime import datetime
 from http import cookiejar
 from io import StringIO
@@ -16,6 +17,33 @@ from common.src.helper import deep_merge, rand_sleep
 from common.src.ta_redis import RedisArchivist
 from django.conf import settings
 from yt_dlp.networking.exceptions import RequestError
+
+# YouTube's final answers about an item
+GONE_MESSAGES = re.compile(
+    r"video unavailable|private video|is private|does not exist"
+    r"|has been (removed|terminated)|no longer (available|exists)"
+    r"|webpage: HTTP Error 404|requested entity was not found",
+    re.IGNORECASE,
+)
+# ... unless the same message says it's only about this request
+NOT_GONE_MESSAGES = re.compile(
+    r"try again later|rate-limited|captcha|in your country"
+    r"|video is not available"
+    r"|HTTP Error (403|429)",
+    re.IGNORECASE,
+)
+
+
+class ExtractionFailed(LookupError):
+    """YouTube gave no usable answer, that says nothing about the item"""
+
+
+def is_gone(error: str | None) -> bool:
+    """the error says that the item is removed, private or terminated"""
+    if not error or NOT_GONE_MESSAGES.search(error):
+        return False
+
+    return bool(GONE_MESSAGES.search(error))
 
 
 class YtWrap:
@@ -41,6 +69,8 @@ class YtWrap:
     def __init__(self, obs_request, config=False):
         self.obs_request = obs_request
         self.config = config
+        self.cookie_key = ""
+        self.loaded_cookie: str | None = None
         self.build_obs()
 
     def build_obs(self):
@@ -58,11 +88,13 @@ class YtWrap:
     def _add_cookie(self):
         """add cookie if enabled"""
         if self.config["downloads"]["cookie_import"]:
-            cookie_io = CookieHandler(self.config).get()
+            self.cookie_key = "cookie"
         else:
-            cookie_io = CookieHandler(self.config).get("cookie_temp")
+            self.cookie_key = "cookie_temp"
 
-        self.obs["cookiefile"] = cookie_io
+        handler = CookieHandler(self.config)
+        self.obs["cookiefile"] = handler.get(self.cookie_key)
+        self.loaded_cookie = handler.stored
 
     def _add_potoken_url(self):
         """add bgutils token url"""
@@ -109,7 +141,7 @@ class YtWrap:
 
                 return False, str(err)
 
-        self._validate_cookie()
+        self.store_cookie()
 
         return True, True
 
@@ -128,7 +160,7 @@ class YtWrap:
             print(f"{url}: failed to fetch text: {err}")
             return None, str(err)
 
-        self._validate_cookie()
+        self.store_cookie()
 
         return text, None
 
@@ -161,12 +193,15 @@ class YtWrap:
 
                 return None, str(err)
 
-        self._validate_cookie()
+        self.store_cookie()
 
         return response, None
 
-    def _validate_cookie(self):
-        """check cookie and write it back for next use"""
+    def store_cookie(self):
+        """
+        write a refreshed cookie back for next use, unless the stored one
+        was replaced or revoked since this one was loaded
+        """
         if not self.obs.get("cookiefile"):
             # empty in tests
             return
@@ -174,19 +209,24 @@ class YtWrap:
         self.obs["cookiefile"].seek(0)
         new_cookie = self.obs["cookiefile"].read().strip("\x00")
 
-        if self.config["downloads"]["cookie_import"]:
-            cookie_key = "cookie"
-            expire = False
-        else:
-            cookie_key = "cookie_temp"
-            expire = 60 * 30  # 30 min
+        if not new_cookie or new_cookie == self.loaded_cookie:
+            return
 
-        old_cookie = RedisArchivist().get_message_str(cookie_key)
-        if new_cookie and old_cookie != new_cookie:
-            print(f"refreshed stored {cookie_key}")
-            RedisArchivist().set_message(
-                cookie_key, new_cookie, expire=expire, save=True
-            )
+        is_temp = self.cookie_key == "cookie_temp"
+        stored = RedisArchivist().get_message_str(self.cookie_key)
+        # the temp cookie expires by itself
+        if stored != self.loaded_cookie and not (is_temp and stored is None):
+            print(f"{self.cookie_key} was changed meanwhile, keep that")
+            return
+
+        print(f"refreshed stored {self.cookie_key}")
+        RedisArchivist().set_message(
+            self.cookie_key,
+            new_cookie,
+            expire=60 * 30 if is_temp else False,
+            save=True,
+        )
+        self.loaded_cookie = new_cookie
 
 
 class CookieHandler:
@@ -196,18 +236,20 @@ class CookieHandler:
 
     def __init__(self, config):
         self.cookie_io = False
+        self.stored: str | None = None
         self.config = config
 
     def get(self, message_str: str = "cookie"):
         """get cookie io stream"""
-        cookie = RedisArchivist().get_message_str(message_str)
-        self.cookie_io = StringIO(cookie or self.COOKIE_EMPTY)
+        self.stored = RedisArchivist().get_message_str(message_str)
+        self.cookie_io = StringIO(self.stored or self.COOKIE_EMPTY)
         return self.cookie_io
 
     def set_cookie(self, cookie):
         """set cookie str and activate in config"""
         cookie_clean = cookie.strip("\x00")
         RedisArchivist().set_message("cookie", cookie_clean, save=True)
+        RedisArchivist().del_message("cookie:valid")
         AppConfig().update_config({"downloads": {"cookie_import": True}})
         self.config["downloads"]["cookie_import"] = True
         print("[cookie]: activated and stored in Redis")
@@ -225,7 +267,7 @@ class CookieHandler:
         validation = RedisArchivist().get_message_dict("cookie:valid")
         if validation:
             print("[cookie]: used cached cookie validation")
-            return True
+            return bool(validation["status"])
 
         print("[cookie] validating cookie")
         obs_request = {
@@ -236,18 +278,18 @@ class CookieHandler:
         response, error = validator.extract("LL")
         self.store_validation(bool(response))
 
-        # update in redis to avoid expiring
-        modified = validator.obs["cookiefile"].getvalue().strip("\x00")
-        if modified:
-            cookie_clean = modified.strip("\x00")
-            RedisArchivist().set_message("cookie", cookie_clean)
-
         if not response:
+            # YouTube can refresh the cookie anyway, extract keeps it if ok
+            validator.store_cookie()
             mess_dict = {
                 "status": "message:download",
+                "id": "cookie-validation",
+                "group": "download:cookie",
+                "api_start": False,
+                "api_stop": False,
                 "level": "error",
                 "title": "Cookie validation failed, exiting...",
-                "message": error,
+                "messages": [str(error or "no answer from YouTube")],
             }
             RedisArchivist().set_message(
                 "message:download", mess_dict, expire=4

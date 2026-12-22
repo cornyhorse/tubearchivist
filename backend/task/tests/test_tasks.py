@@ -25,7 +25,8 @@ def test_update_subscribed_user_and_schedule(
     running = Job.objects.get()
     assert first == f"queued job #{running.pk}"
     assert running.status == JobStatus.RUNNING
-    assert ("run_job", (running.pk,), {}) in no_broker
+    claim = running.started_at.timestamp()
+    assert ("run_job", (running.pk, claim), {}) in no_broker
 
     # a repeat while it runs is queued behind it, never dropped
     second = tasks.update_subscribed.run(created_by="schedule")
@@ -172,7 +173,11 @@ def test_check_reindex(monkeypatch):
             (False, True),
             "filesystem_rescan",
             None,
-            {"ignore_error": False, "prefer_local": True},
+            {
+                "ignore_error": False,
+                "prefer_local": True,
+                "allow_large_removal": False,
+            },
         ),
         (tasks.re_sync_metadata, (), "resync_metadata", None, {}),
         (

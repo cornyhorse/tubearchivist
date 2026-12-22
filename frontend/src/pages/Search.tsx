@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import loadSearch, { SearchResultsType } from '../api/loader/loadSearch';
 import VideoList from '../components/VideoList';
@@ -10,6 +10,8 @@ import SearchExampleQueries from '../components/SearchExampleQueries';
 import LoadingIndicator from '../components/LoadingIndicator';
 import { ChipOption, FilterChips } from '../components/ux/Controls';
 import { useUserConfigStore } from '../stores/UserConfigStore';
+import errorText from '../functions/errorText';
+import useLoad from '../functions/useLoad';
 import { hasKeyword, SearchKind, toSearchQuery } from '../functions/searchQuery';
 
 const KINDS: ChipOption<SearchKind>[] = [
@@ -20,10 +22,12 @@ const KINDS: ChipOption<SearchKind>[] = [
   { value: 'full', label: 'Subtitles', help: 'What was said in the videos' },
 ];
 
+/** nothing searched, nothing found */
+const find = async (query: string): Promise<Partial<SearchResultsType['results']> | undefined> =>
+  query ? ((await loadSearch(query)).data?.results ?? {}) : undefined;
+
 const isKind = (value: string | null): value is SearchKind =>
   KINDS.some(kind => kind.value === value);
-
-type Outcome = { query: string; results?: SearchResultsType['results']; error?: string };
 
 /** the search lives in the address (?q=…&in=…), so it can be linked and survives Back */
 const Search = () => {
@@ -38,8 +42,6 @@ const Search = () => {
   // what's typed, until it reaches the address; a new address (Back, the header) wins
   const [draft, setDraft] = useState({ from: term, text: term });
   const text = draft.from === term ? draft.text : term;
-  const [outcome, setOutcome] = useState<Outcome>({ query: '' });
-  const [refresh, setRefresh] = useState(0);
 
   const update = (changes: Record<string, string>, replace: boolean) =>
     setSearchParams(
@@ -69,28 +71,16 @@ const Search = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [text, term]);
 
-  useEffect(() => {
-    if (!query) return;
-    let current = true;
-    (async () => {
-      try {
-        const { data, error } = await loadSearch(query);
-        // an answer to an older search must not replace a newer one
-        if (current) setOutcome({ query, results: data?.results, error: error?.error });
-      } catch (thrown) {
-        const message = (thrown as { message?: string })?.message ?? 'The search failed.';
-        if (current) setOutcome({ query, error: message });
-      }
-    })();
-    return () => {
-      current = false;
-    };
+  const {
+    data: results,
+    error,
+    reload,
+  } = useLoad(
+    useCallback(() => find(query), [query]),
     // the player opening or closing changes what's watched
-  }, [query, refresh, videoId]);
-
-  const reload = () => setRefresh(count => count + 1);
-  const searching = query !== '' && outcome.query !== query;
-  const results = query !== '' && !searching ? outcome.results : undefined;
+    { key: query, again: videoId },
+  );
+  const searching = query !== '' && !results && !error;
   const found = {
     videos: results?.video_results ?? [],
     channels: results?.channel_results ?? [],
@@ -149,8 +139,13 @@ const Search = () => {
 
         <div aria-live="polite">
           {searching && <LoadingIndicator />}
-          {query && !searching && outcome.error && (
-            <p className="ux-error-text">The search didn’t work: {outcome.error}</p>
+          {query && error && (
+            <p className="ux-error-text">
+              The search didn’t work: {errorText(error)}{' '}
+              <button type="button" className="ux-link-button" onClick={reload}>
+                Try again
+              </button>
+            </p>
           )}
           {results && total === 0 && (
             <p className="ux-empty-state">

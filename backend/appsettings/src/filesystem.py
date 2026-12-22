@@ -21,26 +21,64 @@ class Scanner:
     """scan index and filesystem"""
 
     VIDEOS: str = EnvironmentSettings.MEDIA_DIR
+    MAX_REMOVE = 10
+    MAX_REMOVE_SHARE = 0.05
+    MAX_REMOVE_LARGE = 50
 
     def __init__(
         self,
         task=False,
         ignore_error: bool = False,
         prefer_local: bool = False,
+        allow_large_removal: bool = False,
     ) -> None:
+        """
+        allow_large_removal: also remove when more than MAX_REMOVE videos
+        that are more than MAX_REMOVE_SHARE of the index, or in any case
+        more than MAX_REMOVE_LARGE, are missing on disk
+        """
         self.task = task
         self.ignore_error = ignore_error
         self.prefer_local = prefer_local
+        self.allow_large_removal = allow_large_removal
         self.config = None
         self.to_delete: set[tuple[str, str]] = set()
         self.to_index: set[tuple[str, str]] = set()
 
     def scan(self) -> None:
-        """scan the filesystem"""
-        downloaded = self._get_downloaded()
+        """scan the filesystem, raises if the result can't be trusted"""
+        # index first: a video downloaded during the scan is then not
+        # taken for a missing one
         indexed = self._get_indexed()
+        downloaded = self._get_downloaded()
+        to_delete = indexed - downloaded
+        self._check_removal(len(to_delete), len(indexed))
         self.to_index = downloaded - indexed
-        self.to_delete = indexed - downloaded
+        self.to_delete = to_delete
+
+    def _check_removal(self, missing: int, indexed: int) -> None:
+        """a share that is not or only partly there isn't a clean up"""
+        if missing and self._is_media_empty():
+            raise ValueError(
+                f"the media folder is empty but {indexed} videos are "
+                "indexed, is it mounted? Nothing was changed"
+            )
+
+        normal = max(self.MAX_REMOVE, indexed * self.MAX_REMOVE_SHARE)
+        if (
+            missing > min(normal, self.MAX_REMOVE_LARGE)
+            and not self.allow_large_removal
+        ):
+            raise ValueError(
+                f"{missing} of {indexed} indexed videos are missing in the "
+                "media folder, that looks like a problem with the folder. "
+                "Nothing was changed; if they are really gone, run again "
+                "with 'Allow removing many videos'"
+            )
+
+    def _is_media_empty(self) -> bool:
+        """nothing in the media folder"""
+        return not ignore_filelist(os.listdir(self.VIDEOS))
 
     def _get_downloaded(self) -> set[tuple[str, str]]:
         """get downloaded ids"""
@@ -84,7 +122,7 @@ class Scanner:
         self.index()
 
     def delete(self) -> None:
-        """delete videos from index"""
+        """delete missing videos from index, never touches files"""
         if not self.to_delete:
             print("[scanner] nothing to delete")
             return
@@ -94,8 +132,22 @@ class Scanner:
                 [f"Remove {len(self.to_delete)} videos from index."]
             )
 
-        for youtube_id, _ in self.to_delete:
-            YoutubeVideo(youtube_id).delete_media_file()
+        for youtube_id, media_url in self.to_delete:
+            video = YoutubeVideo(youtube_id)
+            video.get_from_db()
+            if not video.json_data:
+                continue
+
+            if video.json_data["media_url"] != media_url or os.path.exists(
+                os.path.join(self.VIDEOS, media_url)
+            ):
+                print(f"{youtube_id}: changed since the scan, keep")
+                continue
+
+            if self._is_media_empty():
+                raise ValueError("the media folder went away, stopping")
+
+            video.drop_from_index()
 
     def index(self) -> None:
         """index new"""
@@ -106,33 +158,41 @@ class Scanner:
         total = len(self.to_index)
         for idx, (youtube_id, media_url) in enumerate(self.to_index):
             self._notify(total, youtube_id, idx)
-
-            file_path = os.path.join(self.VIDEOS, media_url)
-            if self.prefer_local:
-                # try index from embed
-                success = self._index_from_embed(file_path, youtube_id)
-                if success:
-                    continue
+            if Video.objects.filter(youtube_id=youtube_id).exists():
+                print(f"{youtube_id}: indexed since the scan, skip")
+                continue
 
             try:
-                # try index from remote
-                index_new_video(youtube_id)
-                self._cleanup(youtube_id)
-                Comments(youtube_id).build_json(upload=True)
-                YoutubeVideo(youtube_id).embed_metadata()
+                self._index_single(youtube_id, media_url)
+            except ConnectionError:
+                # lost the internet or blocked, all others would fail too
+                raise
+            except Exception as err:  # pylint: disable=broad-except
+                if not self.ignore_error:
+                    raise
+
+                self._notify_error(youtube_id, err)
                 rand_sleep(self.config)
-            except ValueError as err:
-                # fallback from index from embed
-                success = self._index_from_embed(file_path, youtube_id)
-                if success:
-                    continue
 
-                if self.ignore_error:
-                    self._notify_error(youtube_id)
-                    rand_sleep(self.config)
-                    continue
+    def _index_single(self, youtube_id: str, media_url: str) -> None:
+        """index from youtube or from the embedded metadata"""
+        file_path = os.path.join(self.VIDEOS, media_url)
+        if self.prefer_local and self._index_from_embed(file_path, youtube_id):
+            return
 
-                raise ValueError from err
+        try:
+            index_new_video(youtube_id)
+        except ValueError:
+            # fallback to index from embed
+            if self._index_from_embed(file_path, youtube_id):
+                return
+
+            raise
+
+        self._cleanup(youtube_id)
+        Comments(youtube_id).build_json(upload=True)
+        YoutubeVideo(youtube_id).embed_metadata()
+        rand_sleep(self.config)
 
     def _index_from_embed(self, file_path: str, youtube_id: str) -> bool:
         """index from embedded metadata"""
@@ -161,13 +221,13 @@ class Scanner:
             progress=(idx + 1) / total,
         )
 
-    def _notify_error(self, youtube_id):
+    def _notify_error(self, youtube_id, err):
         """notify error"""
+        message = f"[scanner] Failed to index {youtube_id}, {err}"
+        print(message)
         if not self.task:
             return
 
-        message = f"[scanner] Failed to index {youtube_id}, no metadata"
-        print(f"[scanner] {message}")
         self.task.send_progress(
             message_lines=[message, "Continue..."],
             level="error",

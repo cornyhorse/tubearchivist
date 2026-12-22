@@ -1,13 +1,15 @@
-import { useEffect, useState } from 'react';
+import { useCallback } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import { ChannelOutletContextType } from './ChannelBase';
 import PlaylistList from '../components/PlaylistList';
 import Pagination from '../components/Pagination';
 import ScrollToTopOnNavigate from '../components/ScrollToTop';
-import loadPlaylistList, { PlaylistsResponseType } from '../api/loader/loadPlaylistList';
+import loadPlaylistList from '../api/loader/loadPlaylistList';
 import updateUserConfig, { UserConfigType } from '../api/actions/updateUserConfig';
 import { useUserConfigStore } from '../stores/UserConfigStore';
-import { ApiResponseType } from '../functions/APIClient';
+import attempt from '../functions/attempt';
+import useLoad from '../functions/useLoad';
+import LoadError from '../components/LoadError';
 import { FilterChips, ViewToggle } from '../components/ux/Controls';
 
 const ChannelPlaylist = () => {
@@ -15,31 +17,32 @@ const ChannelPlaylist = () => {
   const { currentPage, setCurrentPage, channel } = useOutletContext() as ChannelOutletContextType;
   const channelId = channel.channel_id;
 
-  const [refreshPlaylists, setRefreshPlaylists] = useState(false);
-  const [playlistsResponse, setPlaylistsResponse] =
-    useState<ApiResponseType<PlaylistsResponseType>>();
-
-  const playlistList = playlistsResponse?.data?.data;
-  const pagination = playlistsResponse?.data?.paginate;
   const showSubedOnly = userConfig.show_subed_only_playlists;
+  const {
+    data: playlists,
+    error,
+    reload,
+  } = useLoad(
+    useCallback(
+      async () =>
+        (
+          await loadPlaylistList({
+            channel: channelId,
+            subscribed: showSubedOnly,
+            page: currentPage,
+          })
+        ).data,
+      [channelId, showSubedOnly, currentPage],
+    ),
+    { key: channelId },
+  );
+  const pagination = playlists?.paginate;
 
-  const update = async (config: Partial<UserConfigType>) => {
-    const { data } = await updateUserConfig(config);
-    if (data) setUserConfig(data);
-  };
-
-  useEffect(() => {
-    (async () => {
-      const playlists = await loadPlaylistList({
-        channel: channelId,
-        subscribed: showSubedOnly,
-        page: currentPage,
-      });
-
-      setPlaylistsResponse(playlists);
-      setRefreshPlaylists(false);
-    })();
-  }, [channelId, refreshPlaylists, showSubedOnly, currentPage]);
+  const update = (config: Partial<UserConfigType>) =>
+    attempt(async () => {
+      const { data } = await updateUserConfig(config);
+      if (data) setUserConfig(data);
+    });
 
   return (
     <>
@@ -65,7 +68,10 @@ const ChannelPlaylist = () => {
             onChange={view => update({ view_style_playlist: view })}
           />
         </div>
-        <PlaylistList playlistList={playlistList} setRefresh={setRefreshPlaylists} />
+        <LoadError error={error} retry={reload} />
+        {!(error && !playlists) && (
+          <PlaylistList playlistList={playlists?.data} setRefresh={reload} />
+        )}
         {pagination && <Pagination pagination={pagination} setPage={setCurrentPage} />}
       </div>
     </>

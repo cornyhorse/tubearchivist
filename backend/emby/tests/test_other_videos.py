@@ -134,14 +134,14 @@ def test_other_episode_tags(library):
     add_other_video(library, "o1", Y2023)
     add_other_video(library, "o2", Y2023 + 86400)
     add_other_video(library, "o3", Y2023 + 2 * 86400)
-    Playlist.objects.update(emby_tags=["David"])
+    Playlist.objects.update(emby_tags=["Alex"])
     for n, youtube_id in enumerate(["o1", "o2"]):
         PlaylistEntry.objects.create(
             playlist_id="PL1", idx=10 + n, youtube_id=youtube_id
         )
     other = Playlist.objects.create(playlist_id="PL2", name="Second")
     PlaylistEntry.objects.create(playlist=other, idx=0, youtube_id="o2")
-    Playlist.objects.filter(pk="PL2").update(emby_tags=["Kids", "David"])
+    Playlist.objects.filter(pk="PL2").update(emby_tags=["Kids", "Alex"])
     Channel.objects.filter(pk=OTHER_CHANNEL_ID).update(emby_tags=["Base"])
 
     sync_all(library)
@@ -149,8 +149,8 @@ def test_other_episode_tags(library):
     found = episodes(library.output_root)
     tags = {k: [t.text for t in v.findall("tag")] for k, v in found.items()}
     assert tags == {
-        "o1": ["Base", "David"],
-        "o2": ["Base", "David", "Kids"],
+        "o1": ["Alex", "Base"],
+        "o2": ["Alex", "Base", "Kids"],
         "o3": ["Base"],
     }
     assert video_tags(list(Video.objects.filter(pk="v2"))) == {}
@@ -220,14 +220,14 @@ def channel_episode_tags(root):
 
 def test_playlist_tags_reach_episodes_of_an_untagged_channel(library):
     """whatever a tagged playlist holds is approved for the tag"""
-    Playlist.objects.update(emby_tags=["David"])  # PL1 holds v3 and v1
+    Playlist.objects.update(emby_tags=["Alex"])  # PL1 holds v3 and v1
 
     sync_all(library)
 
     assert channel_episode_tags(library.output_root) == {
-        "v1": ["David"],
+        "v1": ["Alex"],
         "v2": [],
-        "v3": ["David"],
+        "v3": ["Alex"],
     }
     series = next(library.output_root.glob("channels/Test*/tvshow.nfo"))
     assert ET.parse(series).getroot().find("tag") is None
@@ -244,8 +244,8 @@ def test_playlist_tags_reach_episodes_of_an_untagged_channel(library):
 
 
 def test_series_tag_is_not_repeated_on_episodes(library):
-    Channel.objects.update(emby_tags=["David"])
-    Playlist.objects.update(emby_tags=["david", "Kids"])
+    Channel.objects.update(emby_tags=["Alex"])
+    Playlist.objects.update(emby_tags=["alex", "Kids"])
 
     sync_all(library)
 

@@ -65,14 +65,15 @@ def server_path(files, youtube_id):
 
 
 def test_ta_visible(library):
-    assert visibility.ta_visible("David") == set()
-    Playlist.objects.update(emby_tags=["david"])  # holds v3, v1
-    assert visibility.ta_visible("David") == {"v1", "v3"}
+    assert visibility.ta_visible("Alex") == set()
+    Playlist.objects.update(emby_tags=["alex"])  # holds v3, v1
+    assert visibility.ta_visible("Alex") == {"v1", "v3"}
 
-    Channel.objects.update(emby_tags=["David"])
-    assert visibility.ta_visible("David") == {"v1", "v2", "v3"}
+    Channel.objects.update(emby_tags=["Alex"])
+    assert visibility.ta_visible("Alex") == {"v1", "v2", "v3"}
+    # gone from YouTube, still in the archive and in Emby
     Video.objects.filter(pk="v2").update(active=False)
-    assert visibility.ta_visible("David") == {"v1", "v3"}
+    assert visibility.ta_visible("Alex") == {"v1", "v2", "v3"}
     assert visibility.ta_visible("Kids") == set()
 
 
@@ -80,10 +81,10 @@ def test_compare_before_and_after(library):
     configure()
     sync_all(library)
     files = media_files(library)
-    # Emby shows v1, v2 and one item outside the tree for David today
+    # Emby shows v1, v2 and one item outside the tree for Alex today
     client = FakeClient(
         {
-            "David": [
+            "Alex": [
                 (
                     "s1",
                     [
@@ -95,31 +96,31 @@ def test_compare_before_and_after(library):
             ]
         }
     )
-    before = visibility.before_state(client, ["David", "Kids"], files)
-    assert before["David"] == ({"v1", "v2"}, 1)
+    before = visibility.before_state(client, ["Alex", "Kids"], files)
+    assert before["Alex"] == ({"v1", "v2"}, 1)
     assert before["Kids"] == (set(), 0)
 
-    Playlist.objects.update(emby_tags=["David"])  # v3, v1 after
+    Playlist.objects.update(emby_tags=["Alex"])  # v3, v1 after
     results = visibility.compare(before)
 
-    david = results[0]
-    assert (david.before, david.after) == (2, 2)
-    assert david.lost == ["v2"] and david.gained == 1 and david.outside == 1
-    assert "lost 1, gained 1" in david.line()
+    alex = results[0]
+    assert (alex.before, alex.after) == (2, 2)
+    assert alex.lost == ["v2"] and alex.gained == 1 and alex.outside == 1
+    assert "lost 1, gained 1" in alex.line()
     assert results[1].lost == []
 
 
 def test_write_report(library):
     lines = []
     results = [
-        visibility.Visibility("David", 3, 1, lost=["v1", "zz"], gained=0)
+        visibility.Visibility("Alex", 3, 1, lost=["v1", "zz"], gained=0)
     ]
 
     visibility.write_report(results, lines.append, "[x] ", limit=1)
 
     assert lines[0].startswith("[x] (now = the shows carrying the tag;")
     assert "not counted" in lines[0]
-    assert lines[1].startswith("[x] visible to David: 3 videos now, 1 after")
+    assert lines[1].startswith("[x] visible to Alex: 3 videos now, 1 after")
     assert lines[2] == "[x]   LOST v1 " + Video.objects.get(pk="v1").title
     assert lines[3] == "[x]   ... and 1 more"
     visibility.write_report(results, lines.append)
@@ -154,7 +155,7 @@ def test_import_dry_run_shows_who_loses(library, monkeypatch):
     sync_all(library)
     files = media_files(library)
     shows = {
-        "David": [("s1", [server_path(files, "v1"), server_path(files, "v2")])]
+        "Alex": [("s1", [server_path(files, "v1"), server_path(files, "v2")])]
     }
     client = FakeClient(shows)
     client.series_with_tag = lambda tag, real=client.series_with_tag: [
@@ -166,18 +167,16 @@ def test_import_dry_run_shows_who_loses(library, monkeypatch):
         lambda conn: client,
     )
 
-    output = run("ta_emby_import_tags", "--dry-run")
+    output = run("ta_emby_import_tags", "--tag", "Alex", "--dry-run")
 
-    # the tag goes to playlist PL1 (v3, v1), v2 is lost for David
-    assert (
-        "visible to David: 2 videos now, 2 after, lost 1, gained 1" in output
-    )
+    # the tag goes to playlist PL1 (v3, v1), v2 is lost for Alex
+    assert "visible to Alex: 2 videos now, 2 after, lost 1, gained 1" in output
     assert "LOST v2" in output
     assert Playlist.objects.get().emby_tags == []  # rolled back
 
-    real = run("ta_emby_import_tags")
+    real = run("ta_emby_import_tags", "--tag", "Alex")
     assert "LOST v2" in real
-    assert Playlist.objects.get().emby_tags == ["David"]
+    assert Playlist.objects.get().emby_tags == ["Alex"]
 
 
 class MetadataClient:
@@ -192,19 +191,20 @@ class MetadataClient:
 
 def test_hand_set_metadata(library):
     configure()
+    settings.update({"known_tags": ["Alex"]})
     client = MetadataClient(
         [
             {
                 "path": f"{SERVER}/channels/A/e1.mkv",
                 "rating": "TV-Y",
                 "genres": ["Kids", "Music"],
-                "tags": ["David", "huntarr-x"],
+                "tags": ["Alex", "huntarr-x"],
             },
             {
                 "path": f"{SERVER}/channels/A/e2.mkv",
                 "rating": "",
                 "genres": [],
-                "tags": ["david"],  # a tag TA writes
+                "tags": ["alex"],  # a tag TA writes
             },
             {
                 "path": "/handmade/YT-Approved/x.mkv",  # outside the tree

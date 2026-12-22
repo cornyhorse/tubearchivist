@@ -15,6 +15,7 @@ from user.serializers import (
     LoginSerializer,
     UserMeConfigSerializer,
 )
+from user.src.login_limit import LoginLimit
 from user.src.user_config import UserConfig
 
 
@@ -83,7 +84,15 @@ class LoginApiView(APIView):
 
     @extend_schema(
         request=LoginSerializer(),
-        responses={204: OpenApiResponse(description="login successful")},
+        responses={
+            204: OpenApiResponse(description="login successful"),
+            400: OpenApiResponse(
+                ErrorResponseSerializer(), description="Invalid credentials"
+            ),
+            429: OpenApiResponse(
+                ErrorResponseSerializer(), description="Too many failures"
+            ),
+        },
     )
     def post(self, request, *args, **kwargs):
         """login with username and password"""
@@ -95,6 +104,12 @@ class LoginApiView(APIView):
         username = validated_data["username"]
         password = validated_data["password"]
         remember_me = validated_data.get("remember_me")
+
+        if LoginLimit(request, username).blocked():
+            error = ErrorResponseSerializer(
+                {"error": "Too many failed logins, try again in 15 minutes"}
+            )
+            return Response(error.data, status=429)
 
         user = authenticate(request, username=username, password=password)
         if user is None:

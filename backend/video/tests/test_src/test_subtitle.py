@@ -229,31 +229,20 @@ class TestDelete:
         sub.write_text("WEBVTT")
         return sub
 
-    def test_given_subtitles(self, video, dirs):
+    def test_delete(self, video, dirs):
         sub = self._setup(video, dirs)
-        target = SimpleNamespace(youtube_id=video.youtube_id, json_data={})
         subtitles = [{"media_url": "v.en.vtt"}, {"media_url": "gone.vtt"}]
-        YoutubeSubtitle(target).delete(subtitles=subtitles)
-
-        assert not sub.exists()
-        assert not SubtitleLine.objects.exists()
-
-    def test_from_json_data(self, video, dirs):
-        sub = self._setup(video, dirs)
         target = SimpleNamespace(
-            youtube_id=video.youtube_id,
-            json_data={"subtitles": [{"media_url": "v.en.vtt"}]},
+            youtube_id=video.youtube_id, json_data={"subtitles": subtitles}
         )
-        YoutubeSubtitle(target).delete()
+        YoutubeSubtitle(target).delete_files()
         assert not sub.exists()
-        assert not SubtitleLine.objects.exists()
 
     def test_nothing_to_delete(self, video, dirs):
         sub = self._setup(video, dirs)
         target = SimpleNamespace(youtube_id=video.youtube_id, json_data={})
-        YoutubeSubtitle(target).delete()
+        YoutubeSubtitle(target).delete_files()
         assert sub.exists()
-        assert SubtitleLine.objects.exists()
 
 
 def test_save_subtitle_lines(video):

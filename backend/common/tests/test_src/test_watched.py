@@ -3,7 +3,7 @@
 import pytest
 from channel.models import Channel
 from common.src.ta_redis import RedisArchivist
-from common.src.watched import WatchState
+from common.src.watched import ItemNotFound, WatchState
 from common.tests.docs import channel_doc, playlist_doc, video_doc
 from playlist.models import Playlist
 from video.models import Video
@@ -67,7 +67,7 @@ def test_video_watched_and_unwatched(videos):
 
 def test_missing_video_raises(videos):
     del videos
-    with pytest.raises(ValueError, match="failed to mark video"):
+    with pytest.raises(ItemNotFound, match="missing0001: not found"):
         WatchState("missing0001", True, USER).change()
 
 
@@ -110,3 +110,23 @@ def test_playlist_watched(videos):
         "vid00000004": (True, True),
     }
     assert progress_keys() == [f"{USER}:progress:vid00000003"]
+
+
+def test_ids_are_looked_up_not_guessed_by_length(videos):
+    """archived items and uploads playlists have ids of other lengths"""
+    del videos
+    archived = "arch_0123456789abcdef"
+    channel = channel_doc(channel_id="archch_01234567")
+    Channel.save_doc(channel)
+    Video.save_doc(video_doc(channel=channel, youtube_id=archived))
+    uploads = "UUplaylist00000000000001"  # as long as a channel id
+    Playlist.save_doc(playlist_doc(uploads, ["vid00000004"]))
+
+    WatchState(archived, True, USER).change()
+    assert watched()[archived] == (True, True)
+
+    WatchState("archch_01234567", False, USER).change()
+    assert watched()[archived] == (False, False)
+
+    WatchState(uploads, True, USER).change()
+    assert watched()["vid00000004"] == (True, True)

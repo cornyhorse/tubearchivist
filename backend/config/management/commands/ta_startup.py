@@ -9,7 +9,7 @@ from random import randint
 
 from appsettings.models import ConfigDocument
 from appsettings.src.config import AppConfig, ReleaseVersion
-from appsettings.src.snapshot import DbSnapshot
+from appsettings.src.snapshot import DbSnapshot, SnapshotError
 from common.src.env_settings import EnvironmentSettings
 from common.src.helper import clear_dl_cache
 from common.src.ta_redis import RedisArchivist
@@ -17,7 +17,8 @@ from django.core.management.base import BaseCommand
 from django.utils import dateformat
 from django_celery_beat.models import CrontabSchedule, PeriodicTasks
 from emby.src.sync import paths_from_env
-from jobs.src.engine import recover_after_restart
+from jobs.src.engine import prune_jobs, recover_after_restart
+from jobs.src.locks import EMBY_LOCK, PLAYLIST_LOCK
 from task.models import CustomPeriodicTask
 from task.src.config_schedule import SCHEDULE_KWARGS, ScheduleBuilder
 from task.src.task_manager import TaskManager
@@ -84,6 +85,8 @@ class Command(BaseCommand):
             "reindex:ta_video",
             "reindex:ta_channel",
             "reindex:ta_playlist",
+            EMBY_LOCK,
+            PLAYLIST_LOCK,
         ]
 
         redis_con = RedisArchivist()
@@ -106,6 +109,11 @@ class Command(BaseCommand):
         if requeued:
             self.stdout.write(
                 self.style.SUCCESS(f"    ✓ requeued {requeued} jobs")
+            )
+        pruned = prune_jobs()
+        if pruned:
+            self.stdout.write(
+                self.style.SUCCESS(f"    ✓ deleted {pruned} old jobs")
             )
         CustomPeriodicTask.objects.update(kwargs=SCHEDULE_KWARGS)
         redis_con = RedisArchivist()
@@ -260,13 +268,21 @@ class Command(BaseCommand):
             )
 
     def _snapshot_check(self):
-        """schedule daily database snapshots if enabled"""
+        """
+        schedule daily database snapshots if enabled; the app starts without
+        one if it can't be taken now, e.g. on a full disk
+        """
         self.stdout.write("[9] setup snapshots")
-        if AppConfig().config["application"]["enable_snapshot"]:
-            DbSnapshot().setup()
-        else:
+        if not AppConfig().config["application"]["enable_snapshot"]:
             DbSnapshot.remove_schedule()
             self.stdout.write(self.style.SUCCESS("    snapshots disabled"))
+            return
+        try:
+            DbSnapshot().setup()
+        except (SnapshotError, OSError) as err:
+            self.stdout.write(
+                self.style.ERROR(f"    🗙 startup snapshot failed: {err}")
+            )
 
     def _set_ta_startup_time(self) -> None:
         """set startup time to trigger frontend refresh, threadsafe"""

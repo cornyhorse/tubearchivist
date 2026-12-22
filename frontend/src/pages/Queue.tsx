@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   createJob,
@@ -9,18 +9,20 @@ import {
   listJobs,
   listLanes,
   listScheduled,
-  notBuilt,
   runScheduled,
-  ScheduledJob,
   updateLane,
   updateScheduled,
 } from '../api/ux/client';
 import Routes from '../configuration/routes/RouteList';
 import { jobLabel } from '../functions/jobLabel';
 import { ago, duration, inFuture } from '../functions/timeText';
+import attempt from '../functions/attempt';
 import useIsAdmin from '../functions/useIsAdmin';
+import useLoad from '../functions/useLoad';
+import usePolling from '../functions/usePolling';
 import { FilterChips } from '../components/ux/Controls';
 import ScrollToTopOnNavigate from '../components/ScrollToTop';
+import LoadError from '../components/LoadError';
 import LoadingIndicator from '../components/LoadingIndicator';
 
 const targetLink = (job: Job) => {
@@ -82,10 +84,12 @@ const JobButtons = ({ job, only, onDone }: { job: Job; only: string[]; onDone: (
             className={`ux-row-button ${action === 'stop' ? 'danger' : ''}`}
             title={help}
             aria-label={`${label}: ${jobLabel(job)}`}
-            onClick={async () => {
-              await jobAction(job.id, action as JobAction);
-              onDone();
-            }}
+            onClick={() =>
+              attempt(async () => {
+                await jobAction(job.id, action as JobAction);
+                onDone();
+              })
+            }
           >
             {label}
           </button>
@@ -121,70 +125,60 @@ const Progress = ({ job }: { job: Job }) => {
   );
 };
 
+/** the lanes and the schedule, whatever lane is shown */
+const loadOverview = async () => {
+  const [lanes, scheduled] = await Promise.all([listLanes(), listScheduled()]);
+  return { lanes: lanes.data ?? [], scheduled: scheduled.data ?? [] };
+};
+
 type LaneFilter = 'all' | Lane['name'];
 
 const Queue = () => {
   const isAdmin = useIsAdmin();
-  const [running, setRunning] = useState<Job[]>();
-  const [upNext, setUpNext] = useState<Job[]>([]);
-  const [history, setHistory] = useState<Job[]>([]);
-  const [lanes, setLanes] = useState<Lane[]>([]);
-  const [scheduled, setScheduled] = useState<ScheduledJob[]>([]);
   const [lane, setLane] = useState<LaneFilter>('all');
-  const [legacy, setLegacy] = useState(false);
   const [showAll, setShowAll] = useState(false);
 
   const laneParam = lane === 'all' ? undefined : lane;
 
-  const loadRunning = useCallback(async () => {
-    const response = await listJobs({ status: 'running', lane: laneParam, page_size: 50 });
-    if (notBuilt(response)) {
-      setLegacy(true);
-      return;
-    }
-    setRunning(response.data?.data ?? []);
-  }, [laneParam]);
+  const now = useLoad(
+    useCallback(
+      async () =>
+        (await listJobs({ status: 'running', lane: laneParam, page_size: 50 })).data?.data ?? [],
+      [laneParam],
+    ),
+    { key: lane },
+  );
+  const jobs = useLoad(
+    useCallback(async () => {
+      const [next, done] = await Promise.all([
+        listJobs({ status: 'queued,paused', lane: laneParam, page_size: 200 }),
+        listJobs({ status: 'history', lane: laneParam, page_size: 50 }),
+      ]);
+      return { upNext: next.data?.data ?? [], history: done.data?.data ?? [] };
+    }, [laneParam]),
+    { key: lane },
+  );
+  const overview = useLoad(loadOverview);
 
-  const loadRest = useCallback(async () => {
-    const [next, done, laneList, schedule] = await Promise.all([
-      listJobs({ status: 'queued,paused', lane: laneParam, page_size: 200 }),
-      listJobs({ status: 'history', lane: laneParam, page_size: 50 }),
-      listLanes(),
-      listScheduled(),
-    ]);
-    setUpNext(next.data?.data ?? []);
-    setHistory(done.data?.data ?? []);
-    if (Array.isArray(laneList.data)) setLanes(laneList.data);
-    if (Array.isArray(schedule.data)) setScheduled(schedule.data);
-  }, [laneParam]);
+  const running = now.data;
+  const { upNext = [], history = [] } = jobs.data ?? {};
+  const { lanes = [], scheduled = [] } = overview.data ?? {};
+  const error = now.error ?? jobs.error ?? overview.error;
 
-  const reloadAll = useCallback(() => {
-    loadRunning();
-    loadRest();
-  }, [loadRunning, loadRest]);
+  const reloadAll = () => {
+    now.reload();
+    jobs.reload();
+    overview.reload();
+  };
+  const run = (action: () => Promise<unknown>) =>
+    attempt(async () => {
+      await action();
+      reloadAll();
+    });
 
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    reloadAll();
-    const fast = setInterval(loadRunning, 2000);
-    const slow = setInterval(loadRest, 10000);
-    return () => {
-      clearInterval(fast);
-      clearInterval(slow);
-    };
-  }, [reloadAll, loadRunning, loadRest]);
-
-  if (legacy) {
-    return (
-      <div className="boxed-content">
-        <h1>Queue</h1>
-        <p>
-          This server doesn’t have the work queue yet. Running tasks show in the notifications on
-          the <Link to={Routes.Downloads}>Found videos</Link> page.
-        </p>
-      </div>
-    );
-  }
+  usePolling(now.poll, 2000);
+  usePolling(jobs.poll, 10000);
+  usePolling(overview.poll, 10000);
 
   const visibleNext = showAll ? upNext : upNext.slice(0, 50);
 
@@ -200,6 +194,8 @@ const Queue = () => {
             separate lanes at the same time, so a long check doesn’t hold up downloads.
           </p>
         </div>
+
+        <LoadError error={error} retry={reloadAll} />
 
         {lanes.length > 0 && (
           <div className="ux-lanes">
@@ -220,10 +216,7 @@ const Queue = () => {
                         ? 'Start picking up jobs in this lane again'
                         : 'Finish what’s running, then wait'
                     }
-                    onClick={async () => {
-                      await updateLane(item.name, { paused: !item.paused });
-                      loadRest();
-                    }}
+                    onClick={() => run(() => updateLane(item.name, { paused: !item.paused }))}
                   >
                     {item.paused ? 'Resume this lane' : 'Pause this lane'}
                   </button>
@@ -245,7 +238,7 @@ const Queue = () => {
 
         <section className="ux-queue-section" aria-labelledby="q-running">
           <h2 id="q-running">Running now</h2>
-          {running === undefined && <LoadingIndicator />}
+          {running === undefined && !now.error && <LoadingIndicator />}
           {running?.length === 0 && <p className="ux-muted">Nothing is running.</p>}
           <ul className="ux-job-list">
             {running?.map(job => (
@@ -271,7 +264,7 @@ const Queue = () => {
           <h2 id="q-next">
             Up next <span className="ux-muted">· {upNext.length}</span>
           </h2>
-          {upNext.length === 0 && <p className="ux-muted">The queue is empty.</p>}
+          {jobs.data && upNext.length === 0 && <p className="ux-muted">The queue is empty.</p>}
           <ol className="ux-job-list">
             {visibleNext.map(job => (
               <li key={job.id} className={`ux-job ${job.status}`}>
@@ -291,13 +284,14 @@ const Queue = () => {
                     {job.merged > 0 && ` · asked for ${job.merged + 1} times`}
                     {job.status === 'paused' && ' · paused'}
                     {' · '}added {ago(job.created_at)}
+                    {job.progress?.message && ` · ${job.progress.message}`}
                   </span>
                 </div>
                 {isAdmin && (
                   <JobButtons
                     job={job}
                     only={['move_to_top', 'move_up', 'move_down', 'pause', 'resume', 'cancel']}
-                    onDone={loadRest}
+                    onDone={reloadAll}
                   />
                 )}
               </li>
@@ -349,10 +343,7 @@ const Queue = () => {
                           className="ux-row-button"
                           title="Queue it now, at high priority"
                           aria-label={`Run now: ${item.label}`}
-                          onClick={async () => {
-                            await runScheduled(item.name);
-                            reloadAll();
-                          }}
+                          onClick={() => run(() => runScheduled(item.name))}
                         >
                           Run now
                         </button>
@@ -362,13 +353,11 @@ const Queue = () => {
                             className="ux-row-button"
                             title="Look for new videos on YouTube only: nothing is downloaded, so nothing is written to Emby. Found videos wait on the downloads page."
                             aria-label={`Check only: ${item.label}`}
-                            onClick={async () => {
-                              await createJob({
-                                type: 'check_subscriptions',
-                                download_now: false,
-                              });
-                              reloadAll();
-                            }}
+                            onClick={() =>
+                              run(() =>
+                                createJob({ type: 'check_subscriptions', download_now: false }),
+                              )
+                            }
                           >
                             Check only
                           </button>
@@ -383,10 +372,9 @@ const Queue = () => {
                                 : 'Follow the schedule again'
                             }
                             aria-label={`${item.enabled ? 'Pause' : 'Resume'}: ${item.label}`}
-                            onClick={async () => {
-                              await updateScheduled(item.name, { enabled: !item.enabled });
-                              loadRest();
-                            }}
+                            onClick={() =>
+                              run(() => updateScheduled(item.name, { enabled: !item.enabled }))
+                            }
                           >
                             {item.enabled ? 'Pause' : 'Resume'}
                           </button>

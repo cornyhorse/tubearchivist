@@ -1,5 +1,5 @@
-import apiFailure from '../functions/apiFailure';
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
+import LoadError from '../components/LoadError';
 import Notifications from '../components/Notifications';
 import ConfirmDialog from '../components/ux/ConfirmDialog';
 import SettingsNavigation from '../components/SettingsNavigation';
@@ -8,24 +8,17 @@ import { SettingRow } from '../components/settings/SettingField';
 import loadApiToken from '../api/loader/loadApiToken';
 import deleteApiToken from '../api/actions/deleteApiToken';
 import useAppSettings from '../functions/useAppSettings';
+import useLoad from '../functions/useLoad';
 import { PLAYER_FIELDS } from '../configuration/settingsFields';
 import MediaServerSettings from '../components/settings/MediaServerSettings';
 
+const loadToken = async () => (await loadApiToken()).data?.token;
+
 const SettingsMediaServer = () => {
-  const { config, save } = useAppSettings();
-  const [token, setToken] = useState<string>();
+  const { config, save, error, reload } = useAppSettings();
+  const { data: token, error: tokenError, reload: reloadToken } = useLoad(loadToken);
   const [confirmToken, setConfirmToken] = useState(false);
   const [showToken, setShowToken] = useState(false);
-
-  const reloadToken = useCallback(async () => {
-    const { data } = await loadApiToken();
-    setToken(data?.token);
-  }, []);
-
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    reloadToken();
-  }, [reloadToken]);
 
   return (
     <>
@@ -43,14 +36,22 @@ const SettingsMediaServer = () => {
           </p>
         </div>
 
+        <LoadError error={error} retry={reload} />
         <MediaServerSettings />
 
         <SettingsSection id="apps" title="Other apps">
           <SettingRow
             label="API token"
             help="Lets other apps and scripts use TA’s API as you. Keep it secret."
-            effect={token ? 'A token exists.' : 'No token yet; one is made when you show it.'}
+            effect={
+              tokenError
+                ? undefined
+                : token
+                  ? 'A token exists.'
+                  : 'No token yet; one is made when you show it.'
+            }
           >
+            <LoadError error={tokenError} retry={reloadToken} />
             <div className="ux-inline-form">
               {showToken && <input readOnly aria-label="API token" value={token ?? ''} />}
               <button type="button" onClick={() => setShowToken(!showToken)}>
@@ -87,8 +88,7 @@ const SettingsMediaServer = () => {
               label: 'Replace token',
               danger: true,
               run: async () => {
-                const result = await deleteApiToken();
-                if (apiFailure(result) !== null) return result;
+                await deleteApiToken();
                 setShowToken(false);
                 reloadToken();
               },

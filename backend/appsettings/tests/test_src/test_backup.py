@@ -20,7 +20,7 @@ from common.tests.docs import (
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django_celery_beat.models import CrontabSchedule
-from download.models import Download
+from download.models import Download, DownloadRule, VideoOverride
 from playlist.models import Playlist, PlaylistEntry
 from storage.importer import ImportReport
 from task.models import CustomPeriodicTask
@@ -129,7 +129,7 @@ def test_round_trip(library, backup_dir, task):
     assert sorted(os.listdir(backup_dir)) == [zips[0]["filename"]]
     with zipfile.ZipFile(zips[0]["file_path"]) as zip_f:
         names = sorted(zip_f.namelist())
-    assert len(names) == 7 and all(n.startswith("es_") for n in names)
+    assert len(names) == 8 and all(n.startswith("es_") for n in names)
     assert "Scanning your index." in task.lines
     assert "Compress files to zip archive." in task.lines
 
@@ -160,7 +160,6 @@ def test_round_trip_keeps_rules_and_episode_numbers(backup_dir):
     # pylint: disable=unused-argument,import-outside-toplevel
     from datetime import date
 
-    from download.models import DownloadRule
     from emby.models import EpisodeNumber
 
     channel = Channel.save_doc(channel_doc())
@@ -187,6 +186,52 @@ def test_round_trip_keeps_rules_and_episode_numbers(backup_dir):
     assert DownloadRule.objects.get(channel=None).vid_types == ["videos"]
     number = EpisodeNumber.objects.get()
     assert (number.season, number.episode) == (2025, 7)
+
+
+def test_round_trip_keeps_playlist_rules_overrides_and_origin(backup_dir):
+    """what the queue and the rules know beyond the API documents"""
+    # pylint: disable=unused-argument
+    Channel.save_doc(channel_doc())
+    Playlist.save_doc(playlist_doc("PL1", []))
+    DownloadRule.objects.create(playlist_id="PL1", min_duration=60)
+    DownloadRule.objects.create(max_duration=900)
+    VideoOverride.objects.create(
+        youtube_id="v1", override="ignore", note="seen it"
+    )
+    VideoOverride.objects.update(
+        created_at=datetime(2026, 1, 2, tzinfo=timezone.utc)
+    )
+    Download.upsert_doc(
+        download_doc(
+            status="ignore",
+            ignore_reason="too short",
+            ignore_reason_key="min_duration",
+            found_by_kind="playlist_check",
+            found_by_job=7,
+            found_playlist_id="PL1",
+        )
+    )
+    models = (DownloadRule, VideoOverride, Download)
+
+    def state():
+        return [
+            [
+                {k: v for k, v in row.items() if k != "id"}
+                for row in model.objects.order_by("pk").values()
+            ]
+            for model in models
+        ]
+
+    before = state()
+    handler = DatabaseBackup(reason="manual")
+    handler.backup_all_indexes()
+    filename = handler.get_all_backup_files()[0]["filename"]
+    # added after the backup
+    VideoOverride.objects.create(youtube_id="v2", override="ignore")
+
+    handler.restore(filename)
+
+    assert state() == before
 
 
 def test_restore_failed_verification_rolls_back(
@@ -279,6 +324,8 @@ def test_get_all_backup_files_filters_and_sorts(backup_dir):
         ".ta_backup-hidden.zip",
         "other.zip",
         "ta_backup-20260401-auto.json",
+        # a copy someone made by hand
+        "ta_backup-20260401-auto-copy-2.zip",
     ]:
         (backup_dir / name).write_bytes(b"zip")
 
@@ -452,3 +499,32 @@ def test_video_documents_load_playlists_per_chunk(monkeypatch):
         q for q in context.captured_queries if "playlistentry" in q["sql"]
     ]
     assert len(entry_queries) == 3
+
+
+def test_restore_of_an_older_backup_keeps_the_overrides(backup_dir, task):
+    """it can't bring them back, so they aren't deleted either"""
+    backup_dir.mkdir()
+    rule = {"channel_id": "UCgone", "min_duration": 60}
+    action = {"index": {"_index": "ta_download_rule", "_id": "1"}}
+    with zipfile.ZipFile(backup_dir / "ta_backup-1-auto.zip", "w") as zip_f:
+        zip_f.writestr(
+            "es_download_rule-1-0.json",
+            f"{json.dumps(action)}\n{json.dumps(rule)}\n",
+        )
+    VideoOverride.objects.create(youtube_id="v1", override="ignore")
+
+    DatabaseBackup(task=task).restore("ta_backup-1-auto.zip")
+
+    assert VideoOverride.objects.get().youtube_id == "v1"
+    assert task.lines[-1] == "Restore completed. 1 entries were skipped."
+
+
+def test_restore_of_a_backup_without_overrides_removes_them(backup_dir):
+    handler = DatabaseBackup(reason="manual")
+    handler.backup_all_indexes()
+    filename = handler.get_all_backup_files()[0]["filename"]
+    VideoOverride.objects.create(youtube_id="v1", override="ignore")
+
+    handler.restore(filename)
+
+    assert not VideoOverride.objects.exists()

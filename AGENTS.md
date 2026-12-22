@@ -13,6 +13,5 @@ Rules:
   before touching `backend/storage/` or `backend/emby/`.
 - Tests run against throwaway services only: `docker compose -f
   docker-compose.dev-pg.yml up -d` (Postgres on 127.0.0.1:55432, Redis on 56379).
-- Never point tests or tools at production media
-  (`/mnt/wd12tb/media/tubearchivist`), production ES or production Emby. Use a
-  read-only sample and a scratch output root.
+- Never point tests or tools at production media,
+  production ES or production Emby. Use a read-only sample and a scratch output root.

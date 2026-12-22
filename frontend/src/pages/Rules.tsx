@@ -1,26 +1,25 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   clearVideoOverride,
   listRules,
   listVideoOverrides,
-  notBuilt,
   RuleBody,
   RuleRow,
   RuleScope,
   toRuleBody,
-  VideoOverride,
 } from '../api/ux/client';
 import loadAllChannels from '../api/loader/loadAllChannels';
-import loadDefaultDownloadRule from '../api/loader/loadDownloadRule';
 import Routes from '../configuration/routes/RouteList';
-import { ChannelType } from './Channels';
 import { describeRuleParts } from '../functions/describeRule';
+import attempt from '../functions/attempt';
 import { ago } from '../functions/timeText';
+import useLoad from '../functions/useLoad';
 import DataTable, { Column } from '../components/ux/DataTable';
 import Modal from '../components/ux/Modal';
 import RuleEditor from '../components/rules/RuleEditor';
 import ScrollToTopOnNavigate from '../components/ScrollToTop';
+import LoadError from '../components/LoadError';
 import LoadingIndicator from '../components/LoadingIndicator';
 
 type Editing = { scope: RuleScope; targetId?: string; title: string; rule: RuleBody | null };
@@ -34,63 +33,20 @@ const SCOPE_LABEL: Record<RuleScope, string> = {
 const summary = (row: RuleRow) =>
   row.rule.summary || describeRuleParts(toRuleBody(row.rule)!).join(' · ') || 'All videos';
 
-/** rows from the old API: the default rule plus each channel's own rule */
-const legacyRows = async (): Promise<RuleRow[]> => {
-  const [defaultRule, channels] = await Promise.all([
-    loadDefaultDownloadRule(),
-    loadAllChannels({ filter: 'has_rule' }),
-  ]);
-  const rows: RuleRow[] = [];
-  if (defaultRule.data) {
-    rows.push({
-      scope: 'default',
-      target_id: '',
-      target_title: 'Default rule',
-      target_subscribed: true,
-      rule: { ...defaultRule.data, summary: describeRuleParts(defaultRule.data).join(' · ') },
-    });
-  }
-  for (const channel of channels) {
-    if (!channel.download_rule) continue;
-    rows.push({
-      scope: 'channel',
-      target_id: channel.channel_id,
-      target_title: channel.channel_name,
-      target_subscribed: channel.channel_subscribed,
-      rule: {
-        ...channel.download_rule,
-        summary: describeRuleParts(channel.download_rule).join(' · '),
-      },
-    });
-  }
-  return rows;
-};
+const loadRules = async () => (await listRules()).data?.data ?? [];
+const loadOverrides = async () => (await listVideoOverrides()).data?.data ?? [];
+const loadChannels = () => loadAllChannels();
 
 const Rules = () => {
-  const [rows, setRows] = useState<RuleRow[]>();
-  const [overrides, setOverrides] = useState<VideoOverride[]>([]);
+  const { data: rows, error, reload } = useLoad(loadRules);
+  const {
+    data: overrides,
+    error: overridesError,
+    reload: reloadOverrides,
+  } = useLoad(loadOverrides);
+  const { data: channels, error: channelsError, reload: reloadChannels } = useLoad(loadChannels);
   const [editing, setEditing] = useState<Editing | null>(null);
-  const [channels, setChannels] = useState<ChannelType[]>([]);
   const [newChannel, setNewChannel] = useState('');
-
-  const reload = useCallback(async () => {
-    const response = await listRules();
-    if (notBuilt(response)) {
-      setRows(await legacyRows());
-    } else {
-      setRows(response.data?.data ?? []);
-      const videos = await listVideoOverrides();
-      setOverrides(videos.data?.data ?? []);
-    }
-  }, []);
-
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    reload();
-    (async () => {
-      setChannels(await loadAllChannels());
-    })();
-  }, [reload]);
 
   const hasDefault = rows?.some(row => row.scope === 'default');
   const ruled = new Set(rows?.map(row => row.target_id));
@@ -168,7 +124,7 @@ const Rules = () => {
         </div>
 
         <div className="ux-toolbar">
-          {!hasDefault && (
+          {rows && !hasDefault && (
             <button
               type="button"
               onClick={() => setEditing({ scope: 'default', title: 'Default rule', rule: null })}
@@ -181,7 +137,7 @@ const Rules = () => {
             <select value={newChannel} onChange={event => setNewChannel(event.target.value)}>
               <option value="">choose a channel…</option>
               {channels
-                .filter(channel => !ruled.has(channel.channel_id))
+                ?.filter(channel => !ruled.has(channel.channel_id))
                 .map(channel => (
                   <option key={channel.channel_id} value={channel.channel_id}>
                     {channel.channel_name}
@@ -193,7 +149,7 @@ const Rules = () => {
             type="button"
             disabled={!newChannel}
             onClick={() => {
-              const channel = channels.find(item => item.channel_id === newChannel);
+              const channel = channels?.find(item => item.channel_id === newChannel);
               setEditing({
                 scope: 'channel',
                 targetId: newChannel,
@@ -207,8 +163,10 @@ const Rules = () => {
           </button>
         </div>
 
+        <LoadError error={channelsError} retry={reloadChannels} />
+        <LoadError error={error} retry={reload} />
         {rows === undefined ? (
-          <LoadingIndicator />
+          !error && <LoadingIndicator />
         ) : (
           <DataTable
             caption="Download rules"
@@ -225,9 +183,9 @@ const Rules = () => {
             Made with “Download anyway” or “Always ignore” on Found videos or a video’s page. They
             beat every rule.
           </p>
-          {overrides.length === 0 ? (
-            <p className="ux-muted">None yet.</p>
-          ) : (
+          <LoadError error={overridesError} retry={reloadOverrides} />
+          {overrides?.length === 0 && <p className="ux-muted">None yet.</p>}
+          {overrides && overrides.length > 0 && (
             <table className="ux-table ux-compact">
               <caption className="sr-only">Per-video choices</caption>
               <thead>
@@ -255,10 +213,12 @@ const Rules = () => {
                         type="button"
                         className="ux-row-button"
                         aria-label={`Forget the choice for ${item.title ?? item.youtube_id}`}
-                        onClick={async () => {
-                          await clearVideoOverride(item.youtube_id);
-                          reload();
-                        }}
+                        onClick={() =>
+                          attempt(async () => {
+                            await clearVideoOverride(item.youtube_id);
+                            reloadOverrides();
+                          })
+                        }
                       >
                         Let the rules decide
                       </button>

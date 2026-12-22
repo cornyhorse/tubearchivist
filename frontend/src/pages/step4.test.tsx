@@ -2,26 +2,19 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clientMock, resetClientMock } from '../test/mockClient';
-import { found, job, ok, previewItem, verdict } from '../test/fixtures';
+import { failure, found, job, ok, previewItem, verdict } from '../test/fixtures';
 import FoundVideos from './FoundVideos';
 import Queue from './Queue';
 import Rules from './Rules';
 import AddDialog from '../components/AddDialog';
 import QueueIndicator from '../components/QueueIndicator';
 import MediaServerSettings from '../components/settings/MediaServerSettings';
-import useQueueAvailable, { resetQueueAvailable } from '../functions/useQueueAvailable';
+import { useNoticeStore } from '../stores/NoticeStore';
 import { useUserAccountStore } from '../stores/UserAccountStore';
 
 vi.mock('../api/ux/client', async importOriginal => ({
   ...(await importOriginal<object>()),
   ...(await import('../test/mockClient')).clientMock,
-}));
-vi.mock('./Download', () => ({ default: () => <p>old downloads page</p> }));
-const task = vi.fn();
-vi.mock('../api/actions/updateTaskByName', () => ({ default: (name: string) => task(name) }));
-const legacyAdd = vi.fn();
-vi.mock('../api/actions/updateDownloadQueue', () => ({
-  default: (args: unknown) => legacyAdd(args),
 }));
 const channelList = vi.fn();
 vi.mock('../api/loader/loadChannelList', () => ({ default: (args: unknown) => channelList(args) }));
@@ -43,9 +36,6 @@ window.scrollTo = vi.fn() as never;
 
 beforeEach(() => {
   resetClientMock();
-  resetQueueAvailable();
-  task.mockReset();
-  legacyAdd.mockReset().mockResolvedValue({});
   channelList.mockReset().mockResolvedValue({ data: { data: [] } });
   defaultRule.mockReset().mockResolvedValue({ data: null });
   admin();
@@ -66,9 +56,65 @@ const foundPage = (
   });
 
 describe('FoundVideos', () => {
-  it('falls back to the old page on an older server', async () => {
+  it('says when the list can’t be loaded, and tries again', async () => {
+    clientMock.listFound.mockRejectedValueOnce(failure(500)).mockResolvedValue(foundPage());
     wrap(<FoundVideos />);
-    await waitFor(() => expect(screen.getByText('old downloads page')).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('boom'));
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.getByText('Video a')).toBeTruthy());
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('never shows the rows of the tab before under a new tab', async () => {
+    let answerIgnored: (answer: unknown) => void = () => {};
+    clientMock.listFound.mockImplementation(({ tab }: { tab: string }) =>
+      tab === 'ignored'
+        ? new Promise(resolve => (answerIgnored = resolve))
+        : Promise.resolve(foundPage([found(tab === 'failed' ? 'f' : 'a')])),
+    );
+    wrap(<FoundVideos />);
+    await waitFor(() => expect(screen.getByText('Video a')).toBeTruthy());
+    fireEvent.click(screen.getByRole('tab', { name: /Ignored/ }));
+    expect(screen.queryByText('Video a')).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: /Failed/ }));
+    await waitFor(() => expect(screen.getByText('Video f')).toBeTruthy());
+    await act(async () => answerIgnored(foundPage([found('i')])));
+    expect(screen.queryByText('Video i')).toBeNull();
+    expect(screen.getByText('Video f')).toBeTruthy();
+  });
+
+  it('goes to the page before when the last page empties', async () => {
+    clientMock.listFound.mockImplementation(async ({ page }: { page: number }) =>
+      page === 2
+        ? ok({
+            ...foundPage([]).data,
+            paginate: { current_page: 2, total_hits: 100, last_page: 1 },
+          })
+        : foundPage(),
+    );
+    wrap(<FoundVideos />);
+    await waitFor(() => expect(screen.getByText('Video a')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    await waitFor(() =>
+      expect(clientMock.listFound).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1 })),
+    );
+    await waitFor(() => expect(screen.getByText('Video a')).toBeTruthy());
+  });
+
+  it('says when a row action or a check fails, and lets you try again', async () => {
+    clientMock.listFound.mockResolvedValue(foundPage());
+    wrap(<FoundVideos />);
+    await waitFor(() => expect(screen.getByText('Video a')).toBeTruthy());
+    clientMock.foundAction.mockRejectedValue(failure(500, 'no row'));
+    fireEvent.click(screen.getByRole('button', { name: 'Ignore: Video a' }));
+    await waitFor(() => expect(useNoticeStore.getState().notice).toContain('no row'));
+    const check = screen.getByRole('button', {
+      name: /Check channels for new videos/,
+    }) as HTMLButtonElement;
+    clientMock.createJob.mockRejectedValue(failure(500, 'no check'));
+    fireEvent.click(check);
+    await waitFor(() => expect(useNoticeStore.getState().notice).toContain('no check'));
+    expect(check.disabled).toBe(false);
   });
 
   it('shows tabs with counts, rows with verdicts and status', async () => {
@@ -203,7 +249,9 @@ describe('FoundVideos', () => {
         found('h', { state: 'ignored' }),
       ]),
     );
-    clientMock.createJob.mockResolvedValueOnce(ok({ job: job(1), merged: true }));
+    clientMock.createJob
+      .mockResolvedValueOnce(ok({ job: job(1), merged: true }))
+      .mockResolvedValue(ok({ job: job(1), merged: false }));
     clientMock.foundAction.mockResolvedValue(ok({ matched: 5, changed: 5, job_ids: [] }));
     wrap(<FoundVideos />);
     await waitFor(() => expect(screen.getByText(/403 Forbidden/)).toBeTruthy());
@@ -214,7 +262,7 @@ describe('FoundVideos', () => {
     fireEvent.click(screen.getByRole('button', { name: /Check channels for new videos/ }));
     await waitFor(() => expect(screen.getByText(/already waiting; it moved up/)).toBeTruthy());
     fireEvent.click(screen.getByRole('button', { name: /Check channels for new videos/ }));
-    await waitFor(() => expect(task).toHaveBeenCalledWith('update_subscribed'));
+    await waitFor(() => expect(screen.getByText(/Channel check queued/)).toBeTruthy());
 
     fireEvent.click(screen.getByRole('button', { name: /Download all allowed/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Download 250 videos' }));
@@ -353,23 +401,36 @@ describe('AddDialog', () => {
     await waitFor(() => expect(screen.getByText(/None of those links could be read/)).toBeTruthy());
   });
 
-  it('uses the old add form on an older server', async () => {
-    const onClose = vi.fn();
-    wrap(<AddDialog onClose={onClose} />);
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'abc' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
-    await waitFor(() => expect(screen.getByText(/can’t preview links yet/)).toBeTruthy());
-    fireEvent.click(screen.getByRole('checkbox', { name: /Add quickly/ }));
-    fireEvent.click(screen.getByRole('checkbox', { name: /Download again/ }));
-    fireEvent.click(screen.getByRole('checkbox', { name: /Start downloading now/ }));
+  it('previews with the rules in force until the rule is changed here', async () => {
+    clientMock.previewAdd.mockResolvedValue(ok({ items: [previewItem()], errors: [] }));
+    wrap(<AddDialog onClose={() => {}} initialUrls="x" />);
+    await waitFor(() => expect(clientMock.previewAdd).toHaveBeenCalled());
+    // null would mean: as if there were no rule at all
+    expect(clientMock.previewAdd.mock.lastCall![0].rule).toBeUndefined();
+    await act(async () => {});
+  });
+
+  it('downloads single videos once, also of a subscribed channel', async () => {
+    clientMock.previewAdd.mockResolvedValue(
+      ok({
+        items: [previewItem({ kind: 'video', subscribed: true })],
+        errors: [],
+      }),
+    );
+    clientMock.addUrls.mockResolvedValue(ok({ jobs: [job(1)], errors: [] }));
+    wrap(<AddDialog onClose={() => {}} initialUrls="v1" />);
+    await waitFor(() => expect(screen.getByText('Subscribed')).toBeTruthy());
     fireEvent.click(screen.getByRole('button', { name: 'Add' }));
-    await waitFor(() => expect(onClose).toHaveBeenCalled());
-    expect(legacyAdd).toHaveBeenCalledWith({
-      youtubeIdStrings: 'abc',
-      autostart: false,
-      flat: true,
-      force: true,
-    });
+    await waitFor(() => expect(screen.getByRole('dialog', { name: 'Added' })).toBeTruthy());
+    expect(clientMock.addUrls.mock.lastCall![0]).toMatchObject({ mode: 'once' });
+  });
+
+  it('says when the rule to change can’t be read', async () => {
+    clientMock.previewAdd.mockResolvedValue(ok({ items: [previewItem()], errors: [] }));
+    wrap(<AddDialog onClose={() => {}} initialUrls="x" />);
+    const change = await screen.findByRole('button', { name: 'Change the rule for this add…' });
+    fireEvent.click(change);
+    await waitFor(() => expect(screen.getByText(/Could not read the rule/)).toBeTruthy());
   });
 });
 
@@ -515,9 +576,64 @@ describe('Queue', () => {
     }
   };
 
-  it('says when the server has no queue', async () => {
+  it('says when it can’t be loaded instead of "Nothing is running"', async () => {
     wrap(<Queue />);
-    await waitFor(() => expect(screen.getByText(/doesn’t have the work queue yet/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('not mocked'));
+    expect(screen.queryByText('Nothing is running.')).toBeNull();
+    expect(screen.queryByText('The queue is empty.')).toBeNull();
+    setup();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  });
+
+  it('says why a queued job waits, and offers only what the server allows', async () => {
+    setup();
+    clientMock.listJobs.mockImplementation(async ({ status }: { status: string }) =>
+      ok({
+        data:
+          status === 'running'
+            ? [job(1, { status: 'running', actions: [] })]
+            : status === 'history'
+              ? []
+              : [
+                  job(2, {
+                    actions: ['cancel'],
+                    progress: {
+                      fraction: null,
+                      message: 'waiting for YouTube, retry in 60 minutes',
+                      speed: null,
+                      eta_seconds: null,
+                      current: null,
+                      total: null,
+                    },
+                  }),
+                ],
+      }),
+    );
+    wrap(<Queue />);
+    await waitFor(() =>
+      expect(screen.getByText(/waiting for YouTube, retry in 60 minutes/)).toBeTruthy(),
+    );
+    expect(screen.queryByRole('button', { name: /^Stop:/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Pause: Download/ })).toBeNull();
+    expect(screen.getByRole('button', { name: /^Cancel:/ })).toBeTruthy();
+  });
+
+  it('drops an answer for another lane', async () => {
+    setup();
+    let answerAll: (answer: unknown) => void = () => {};
+    clientMock.listJobs.mockImplementation(
+      ({ status, lane }: { status: string; lane?: string }) => {
+        if (status !== 'running') return Promise.resolve(ok({ data: [] }));
+        if (!lane) return new Promise(resolve => (answerAll = resolve));
+        return Promise.resolve(ok({ data: [job(8, { status: 'running' })] }));
+      },
+    );
+    wrap(<Queue />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Downloading' }));
+    await waitFor(() => expect(screen.getByText(/Video 8/)).toBeTruthy());
+    await act(async () => answerAll(ok({ data: [job(9, { status: 'running' })] })));
+    expect(screen.queryByText(/Video 9/)).toBeNull();
   });
 
   it('shows running, up next, scheduled and history, with controls', async () => {
@@ -590,9 +706,11 @@ describe('Queue', () => {
     });
     expect(screen.getByText('Nothing is running.')).toBeTruthy();
     const calls = clientMock.listJobs.mock.calls.length;
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(10500);
-    });
+    for (let step = 0; step < 5; step++) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2100);
+      });
+    }
     expect(clientMock.listJobs.mock.calls.length).toBeGreaterThan(calls + 4);
     fireEvent.click(screen.getByRole('button', { name: 'Show all 60' }));
     expect(screen.getByRole('button', { name: 'Show fewer' })).toBeTruthy();
@@ -600,8 +718,8 @@ describe('Queue', () => {
   });
 });
 
-describe('QueueIndicator and useQueueAvailable', () => {
-  it('hides on an older server', async () => {
+describe('QueueIndicator', () => {
+  it('hides without an answer', async () => {
     const { container } = wrap(<QueueIndicator />);
     await waitFor(() => expect(clientMock.getQueueSummary).toHaveBeenCalled());
     expect(container.textContent).toBe('');
@@ -627,25 +745,6 @@ describe('QueueIndicator and useQueueAvailable', () => {
     });
     expect(screen.getByRole('link').textContent).toContain('Idle');
     vi.useRealTimers();
-  });
-
-  it('caches whether the queue exists', async () => {
-    clientMock.getQueueSummary.mockResolvedValue(
-      ok({ running: 0, queued: 0, paused: 0, failed_24h: 0, lanes: [] }),
-    );
-    const Probe = () => <p>{useQueueAvailable() ? 'yes' : 'no'}</p>;
-    render(<Probe />);
-    await waitFor(() => expect(screen.getByText('yes')).toBeTruthy());
-    cleanup();
-    render(<Probe />);
-    await waitFor(() => expect(screen.getByText('yes')).toBeTruthy());
-    expect(clientMock.getQueueSummary).toHaveBeenCalledTimes(1);
-    resetQueueAvailable();
-    clientMock.getQueueSummary.mockRejectedValue(new Error('x'));
-    cleanup();
-    render(<Probe />);
-    await act(async () => {});
-    expect(screen.getByText('no')).toBeTruthy();
   });
 });
 
@@ -754,29 +853,17 @@ describe('Rules', () => {
     expect(clientMock.saveRule).toHaveBeenCalledWith('channel', 'UC2', expect.anything());
   });
 
-  it('builds the list from the old API on an older server', async () => {
-    defaultRule.mockResolvedValue({ data: { ...rule, vid_types: ['videos'] } });
-    channelList.mockResolvedValue({
-      data: {
-        data: [
-          {
-            channel_id: 'UC1',
-            channel_name: 'Trains',
-            channel_subscribed: true,
-            download_rule: rule,
-          },
-          { channel_id: 'UC2', channel_name: 'None', download_rule: null },
-        ],
-      },
-    });
+  it('says when the rules can’t be loaded', async () => {
     wrap(<Rules />);
-    await waitFor(() => expect(screen.getByText('Only Videos · > 10 min')).toBeTruthy());
-    expect(screen.getAllByRole('row')).toHaveLength(3);
-    expect(screen.getByText('None yet.')).toBeTruthy();
+    await waitFor(() => expect(screen.getAllByRole('alert').length).toBeGreaterThan(0));
+    expect(screen.queryByText('No rules: every video found is downloaded.')).toBeNull();
+    expect(screen.queryByText('None yet.')).toBeNull();
   });
 
   it('offers a default rule when there is none', async () => {
     channelList.mockResolvedValue({ data: {} });
+    clientMock.listRules.mockResolvedValue(ok({ data: [] }));
+    clientMock.listVideoOverrides.mockResolvedValue(ok({ data: [] }));
     wrap(<Rules />);
     await waitFor(() =>
       expect(screen.getByText('No rules: every video found is downloaded.')).toBeTruthy(),
@@ -806,42 +893,38 @@ describe('MediaServerSettings', () => {
     },
   };
 
-  it('explains when the server is too old', async () => {
-    render(
-      <MemoryRouter>
-        <MediaServerSettings />
-      </MemoryRouter>,
-    );
-    await waitFor(() => expect(screen.getByText(/comes with a newer server/)).toBeTruthy());
+  it('says when it can’t be loaded', async () => {
+    wrap(<MediaServerSettings />);
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('not mocked'));
   });
 
   it('saves the Emby tags to offer as a clean list', async () => {
-    clientMock.getMediaServer.mockResolvedValue(ok({ ...server, known_tags: ['David'] }));
+    clientMock.getMediaServer.mockResolvedValue(ok({ ...server, known_tags: ['Kids'] }));
     clientMock.listLibraries.mockResolvedValue(ok({ data: [] }));
-    clientMock.saveMediaServer.mockResolvedValue(ok({ ...server, known_tags: ['David', 'Ann'] }));
+    clientMock.saveMediaServer.mockResolvedValue(ok({ ...server, known_tags: ['Kids', 'Ann'] }));
     wrap(<MediaServerSettings />);
     const field = (await screen.findByLabelText('Emby tags to offer')) as HTMLInputElement;
-    expect(field.value).toBe('David');
+    expect(field.value).toBe('Kids');
 
-    fireEvent.change(field, { target: { value: ' David, Ann ,, David' } });
+    fireEvent.change(field, { target: { value: ' Kids, Ann ,, Kids' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() => expect(screen.getByText('Saved')).toBeTruthy());
     expect(clientMock.saveMediaServer).toHaveBeenCalledWith(
-      expect.objectContaining({ known_tags: ['David', 'Ann'] }),
+      expect.objectContaining({ known_tags: ['Kids', 'Ann'] }),
     );
     expect((screen.getByLabelText('Emby tags to offer') as HTMLInputElement).value).toBe(
-      'David, Ann',
+      'Kids, Ann',
     );
   });
 
   it('saves the Emby playlist sync switch and default users, only for Emby', async () => {
     clientMock.getMediaServer.mockResolvedValue(
-      ok({ ...server, playlists_enabled: false, playlist_default_users: ['Matt'] }),
+      ok({ ...server, playlists_enabled: false, playlist_default_users: ['Living room'] }),
     );
     clientMock.listLibraries.mockResolvedValue(ok({ data: [] }));
     clientMock.saveMediaServer.mockResolvedValue(
-      ok({ ...server, playlists_enabled: true, playlist_default_users: ['Matt', 'Ann'] }),
+      ok({ ...server, playlists_enabled: true, playlist_default_users: ['Living room', 'Ann'] }),
     );
     wrap(<MediaServerSettings />);
     const sync = (await screen.findByRole('switch', {
@@ -849,20 +932,23 @@ describe('MediaServerSettings', () => {
     })) as HTMLInputElement;
     expect(sync.checked).toBe(false);
     const users = screen.getByLabelText('Emby users who get every playlist') as HTMLInputElement;
-    expect(users.value).toBe('Matt');
+    expect(users.value).toBe('Living room');
     expect(screen.getByText(/one copy per user/)).toBeTruthy();
 
     fireEvent.click(sync);
-    fireEvent.change(users, { target: { value: ' Matt, Ann ,, Matt' } });
+    fireEvent.change(users, { target: { value: ' Living room, Ann ,, Living room' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() => expect(screen.getByText('Saved')).toBeTruthy());
     expect(clientMock.saveMediaServer).toHaveBeenCalledWith(
-      expect.objectContaining({ playlists_enabled: true, playlist_default_users: ['Matt', 'Ann'] }),
+      expect.objectContaining({
+        playlists_enabled: true,
+        playlist_default_users: ['Living room', 'Ann'],
+      }),
     );
     expect(
       (screen.getByLabelText('Emby users who get every playlist') as HTMLInputElement).value,
-    ).toBe('Matt, Ann');
+    ).toBe('Living room, Ann');
 
     fireEvent.change(screen.getByLabelText('Media server'), { target: { value: 'jellyfin' } });
     expect(screen.queryByRole('switch', { name: 'Sync Emby playlists' })).toBeNull();
@@ -954,7 +1040,7 @@ describe('MediaServerSettings', () => {
         last_notify: { ...server.last_notify, error: 'timeout' },
       }),
     );
-    clientMock.listLibraries.mockResolvedValueOnce({ status: 409 });
+    clientMock.listLibraries.mockRejectedValueOnce(failure(409));
     wrap(<MediaServerSettings />);
     await waitFor(() => expect(screen.getByText('Save the connection first.')).toBeTruthy());
     expect((screen.getByLabelText('API key') as HTMLInputElement).disabled).toBe(true);
@@ -966,16 +1052,13 @@ describe('MediaServerSettings', () => {
 
   it('shows server errors from the library list', async () => {
     clientMock.getMediaServer.mockResolvedValue(ok({ ...server, last_notify: null }));
-    clientMock.listLibraries.mockResolvedValueOnce({
-      status: 502,
-      error: { error: 'Emby is down' },
-    });
+    clientMock.listLibraries.mockRejectedValueOnce(failure(502, 'Emby is down'));
     wrap(<MediaServerSettings />);
-    await waitFor(() => expect(screen.getByText('Emby is down')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/Emby is down/)).toBeTruthy());
     expect(screen.getByText('No updates sent yet.')).toBeTruthy();
     cleanup();
     clientMock.listLibraries.mockRejectedValueOnce({ message: 'offline' });
     wrap(<MediaServerSettings />);
-    await waitFor(() => expect(screen.getByText('offline')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/offline/)).toBeTruthy());
   });
 });

@@ -1,6 +1,6 @@
 import { ReactNode } from 'react';
 
-export interface ButtonProps {
+interface ButtonProps {
   id?: string;
   name?: string;
   className?: string;

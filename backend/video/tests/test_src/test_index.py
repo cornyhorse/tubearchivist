@@ -1,6 +1,7 @@
 """test indexing a single video"""
 
 import json
+import os
 from types import SimpleNamespace
 from unittest import mock
 
@@ -9,9 +10,8 @@ import requests
 from channel.models import Channel
 from common.tests.docs import playlist_doc, subtitle_doc, video_doc
 from download.src.thumbnails import ThumbManager
-from mutagen.mp4 import MP4, MP4MetadataError
+from mutagen.mp4 import MP4
 from playlist.models import Playlist
-from user.models import UserConfig as UserConfigModel
 from video.models import SubtitleLine, Video
 from video.src import index
 from video.src.comments import Comments
@@ -43,29 +43,20 @@ def _response(status_code=200, payload=None):
     return SimpleNamespace(
         ok=status_code < 400,
         status_code=status_code,
-        json=lambda: payload,
+        json=mock.Mock(
+            return_value=payload,
+            side_effect=(
+                None if payload else requests.JSONDecodeError("", "", 0)
+            ),
+        ),
+        raise_for_status=mock.Mock(
+            side_effect=requests.HTTPError() if status_code >= 400 else None
+        ),
     )
 
 
 class TestSponsorBlock:
     """sponsorblock api client"""
-
-    def test_get_sb_id(self, django_user_model):
-        with pytest.raises(ValueError):
-            SponsorBlock().get_sb_id()
-
-        user = django_user_model.objects.create(name="sb", password="x")
-        sb_id = SponsorBlock(user.id).get_sb_id()
-        assert len(sb_id) == 32
-        assert SponsorBlock(user.id).get_sb_id() == sb_id
-        stored = UserConfigModel.objects.get(user_id=user.id).config
-        assert stored["sponsorblock_id"] == sb_id
-
-    def test_post_and_vote(self, django_user_model):
-        user = django_user_model.objects.create(name="sb", password="x")
-        sponsor = SponsorBlock(user.id)
-        assert sponsor.post_timestamps("v1", 1, 2) == ({"success": True}, 200)
-        assert sponsor.vote_on_segment("uuid", 1) == ({"success": True}, 200)
 
     @pytest.mark.parametrize(
         "error", [requests.ReadTimeout, requests.ConnectionError]
@@ -77,6 +68,9 @@ class TestSponsorBlock:
     def test_get_timestamps_unavailable(self):
         with mock.patch("video.src.index.requests.get") as get:
             get.return_value = _response(503)
+            assert SponsorBlock().get_timestamps("v1") is False
+            # an error page
+            get.return_value = _response(200)
             assert SponsorBlock().get_timestamps("v1") is False
 
     def test_get_timestamps_not_found(self):
@@ -339,9 +333,20 @@ class TestDelete:
 
     def test_delete_missing_file_comments_off(self, app_config, video, dirs):
         del app_config, dirs
-        with mock.patch.object(Comments, "delete_comments") as delete:
-            YoutubeVideo(video.youtube_id).delete_media_file()
-        delete.assert_not_called()
+        YoutubeVideo(video.youtube_id).delete_media_file()
+        assert not Video.objects.exists()
+
+    def test_drop_from_index_keeps_files(self, app_config, video, dirs):
+        del app_config
+        media = dirs["media"] / video.media_url
+        media.parent.mkdir()
+        media.write_bytes(b"")
+        dropped = YoutubeVideo(video.youtube_id)
+        dropped.get_from_db()
+
+        dropped.drop_from_index()
+
+        assert media.exists()
         assert not Video.objects.exists()
 
 
@@ -376,6 +381,7 @@ def test_sponsorblock_unavailable(app_config):
     with mock.patch.object(SponsorBlock, "get_timestamps", return_value=False):
         video._get_sponsorblock()  # pylint: disable=W0212
     assert "sponsorblock" not in video.json_data
+    assert video.sponsorblock_failed
 
 
 class TestCheckSubtitles:
@@ -441,21 +447,40 @@ class TestEmbed:
         YoutubeVideo(video.youtube_id).embed_metadata()
         assert not MP4(path).tags
 
-    def test_file_missing(self, app_config, video, dirs):
+    def test_file_missing(self, app_config, video, dirs, capsys):
         del app_config, dirs
         set_config(add_metadata=True)
-        with mock.patch.object(ThumbManager, "embed_video_art") as art:
-            YoutubeVideo(video.youtube_id).embed_metadata()
-        art.assert_called_once()
+        YoutubeVideo(video.youtube_id).embed_metadata()
+        assert "file not found" in capsys.readouterr().out
 
-    def test_mp4_error(self, app_config, video, dirs):
+    def test_error_keeps_file(self, app_config, video, dirs):
+        """the original is untouched if a write dies, the run goes on"""
         del app_config
         set_config(add_metadata=True)
-        tiny_mp4(dirs["media"] / video.media_url)
-        with mock.patch(
-            "video.src.index.MP4", side_effect=MP4MetadataError("broken")
-        ):
+        path = tiny_mp4(dirs["media"] / video.media_url)
+        with open(path, "rb") as file:
+            before = file.read()
+
+        with mock.patch.object(MP4, "save", side_effect=OSError("gone")):
             YoutubeVideo(video.youtube_id).embed_metadata()
+
+        with open(path, "rb") as file:
+            assert file.read() == before
+        assert os.listdir(os.path.dirname(path)) == [os.path.basename(path)]
+
+    def test_embed_again_is_skipped(self, app_config, video, dirs):
+        """a refresh that found nothing new doesn't rewrite the file"""
+        del app_config
+        set_config(add_metadata=True)
+        path = tiny_mp4(dirs["media"] / video.media_url)
+        YoutubeVideo(video.youtube_id).embed_metadata()
+        before = os.stat(path)
+        Video.objects.update(view_count=5555, last_refresh=video.published)
+
+        YoutubeVideo(video.youtube_id).embed_metadata()
+
+        assert os.stat(path).st_ino == before.st_ino
+        assert os.stat(path).st_mtime_ns == before.st_mtime_ns
 
     def test_embed(self, app_config, video, dirs):
         del app_config
@@ -511,6 +536,13 @@ class TestIndexNewVideo:
         reindex.return_value.reindex_single_video.assert_called_once_with(
             youtube_id=video.youtube_id, from_download=True
         )
+
+    def test_existing_without_metadata(self, app_config, video):
+        del app_config
+        with mock.patch("appsettings.src.reindex.Reindex") as reindex:
+            reindex.return_value.reindex_single_video.return_value = None
+            with pytest.raises(ValueError, match="failed to get metadata"):
+                index_new_video(video.youtube_id)
 
     def test_no_metadata(self, app_config):
         del app_config

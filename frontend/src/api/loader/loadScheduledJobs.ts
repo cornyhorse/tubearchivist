@@ -1,7 +1,7 @@
 import APIClient from '../../functions/APIClient';
 
 /** GET /api/queue/scheduled/ (docs/ux-api-contract.md §1); 501 until the jobs engine lands */
-export type ScheduledJobType = {
+type ScheduledJobType = {
   name: string;
   label: string;
   job_type: string;

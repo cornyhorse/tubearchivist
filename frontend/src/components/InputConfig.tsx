@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import errorText from '../functions/errorText';
 
 type Value = string | number | null;
 
@@ -35,7 +36,7 @@ const InputConfig = ({
       setStatus('Saved');
       setTimeout(() => setStatus(''), 3000);
     } catch (error) {
-      setStatus(`Not saved: ${(error as { message?: string })?.message ?? 'something went wrong'}`);
+      setStatus(`Not saved: ${errorText(error)}`);
     }
   };
 

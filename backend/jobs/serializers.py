@@ -10,7 +10,6 @@ from rest_framework import serializers
 
 LANES = ["scan", "download", "postprocess", "maintenance"]
 JOB_STATUSES = ["queued", "running", "paused", "done", "failed", "cancelled"]
-ACTIVE_STATUSES = ["queued", "running", "paused"]
 CREATED_BY = ["schedule", "user", "rule", "agent", "system"]
 JOB_TYPES = [
     # scan lane

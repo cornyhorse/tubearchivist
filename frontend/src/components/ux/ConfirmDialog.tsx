@@ -1,8 +1,8 @@
 import { ReactNode, useState } from 'react';
-import apiFailure from '../../functions/apiFailure';
+import errorText from '../../functions/errorText';
 import Modal from './Modal';
 
-export type ConfirmChoice = {
+type ConfirmChoice = {
   /** names the action, e.g. "Delete 12 videos"; never just "OK" */
   label: string;
   danger?: boolean;
@@ -26,16 +26,12 @@ const ConfirmDialog = ({ title, children, choices, onClose }: ConfirmDialogProps
     setBusy(true);
     setError('');
     try {
-      const problem = apiFailure(await choice.run());
-      if (problem === null) {
-        onClose();
-        return;
-      }
-      setError(problem);
+      await choice.run();
+      onClose();
     } catch (thrown) {
-      setError((thrown as { message?: string })?.message ?? 'Something went wrong.');
+      setError(errorText(thrown));
+      setBusy(false);
     }
-    setBusy(false);
   };
 
   return (

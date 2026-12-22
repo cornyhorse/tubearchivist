@@ -55,9 +55,16 @@ class Lane(models.Model):
     concurrency = models.IntegerField(default=1)
     min_interval_seconds = models.IntegerField(default=0)
     last_started_at = models.DateTimeField(null=True, blank=True)
+    # nothing starts before this, e.g. while YouTube blocks us
+    held_until = models.DateTimeField(null=True, blank=True)
+    held_reason = models.TextField(blank=True, default="")
 
     def __str__(self):
         return self.name
+
+
+# order a lane runs its queued jobs in
+RUN_ORDER = ["-priority", "rank", "id"]
 
 
 class JobQuerySet(models.QuerySet):
@@ -65,7 +72,7 @@ class JobQuerySet(models.QuerySet):
 
     def run_order(self):
         """order a lane runs its queued jobs in"""
-        return self.order_by("-priority", "rank", "id")
+        return self.order_by(*RUN_ORDER)
 
 
 class Job(models.Model):
@@ -87,6 +94,8 @@ class Job(models.Model):
     )
     attempts = models.IntegerField(default=0)
     max_attempts = models.IntegerField(default=1)
+    # how often a restart of the container interrupted it
+    restarts = models.IntegerField(default=0)
     progress = models.JSONField(null=True, blank=True)
     error = models.TextField(null=True, blank=True)
     result = models.JSONField(null=True, blank=True)

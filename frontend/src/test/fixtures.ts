@@ -88,4 +88,5 @@ export const previewItem = (changes: Partial<PreviewItem> = {}): PreviewItem => 
 
 /** an ApiResponseType */
 export const ok = <T>(data: T, status = 200) => ({ data, status });
-export const notYet = { status: 501, error: { error: 'not built yet: jobs engine' } };
+/** what APIClient throws */
+export const failure = (status: number, message = 'boom') => ({ status, message });

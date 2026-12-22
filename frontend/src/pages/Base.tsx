@@ -4,6 +4,7 @@ import ThemeSync from '../configuration/theme/ThemeSync';
 import { UserConfigType } from '../api/actions/updateUserConfig';
 import { useCallback, useEffect } from 'react';
 import Navigation from '../components/Navigation';
+import Notice from '../components/Notice';
 import { useAuthStore } from '../stores/AuthDataStore';
 import { useUserConfigStore } from '../stores/UserConfigStore';
 import { useUserAccountStore } from '../stores/UserAccountStore';
@@ -24,9 +25,9 @@ export type AuthenticationType = {
 };
 
 type BaseLoaderData = {
-  userConfig: UserConfigType;
-  userAccount: UserAccountType;
-  appSettings: AppSettingsConfigType;
+  userConfig?: UserConfigType;
+  userAccount?: UserAccountType;
+  appSettings?: AppSettingsConfigType;
   auth: AuthenticationType;
 };
 
@@ -39,7 +40,7 @@ const Base = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const { setAuth } = useAuthStore();
   const { setUserConfig } = useUserConfigStore();
-  const { setUserAccount } = useUserAccountStore();
+  const { setUserAccount, setAccountFailed } = useUserAccountStore();
   const { setAppSettingsConfig } = useAppSettingsStore();
 
   const { userConfig, userAccount, appSettings, auth } = useLoaderData() as BaseLoaderData;
@@ -51,6 +52,7 @@ const Base = () => {
     // what the server couldn't send keeps its default, so the page still works
     if (userConfig) setUserConfig(userConfig);
     if (userAccount) setUserAccount(userAccount);
+    else setAccountFailed(true);
     if (appSettings) setAppSettingsConfig(appSettings);
 
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -80,6 +82,7 @@ const Base = () => {
         <Outlet context={{ currentPage, setCurrentPage }} />
       </main>
       <Footer />
+      <Notice />
     </>
   );
 };

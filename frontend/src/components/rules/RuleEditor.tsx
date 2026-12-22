@@ -2,7 +2,6 @@ import { useEffect, useId, useState } from 'react';
 import {
   deleteRule,
   listRulePresets,
-  notBuilt,
   previewRule,
   RuleBody,
   RulePreset,
@@ -10,9 +9,10 @@ import {
   RuleScope,
   saveRule,
 } from '../../api/ux/client';
-import updateDownloadRule from '../../api/actions/updateDownloadRule';
 import { describeRuleParts } from '../../functions/describeRule';
 import { EMPTY_RULE, FALLBACK_PRESETS } from './ruleDefaults';
+import { ApiError } from '../../functions/APIClient';
+import errorText from '../../functions/errorText';
 import { duration } from '../../functions/timeText';
 
 const TYPES: { value: RuleBody['vid_types'][number]; label: string }[] = [
@@ -45,6 +45,9 @@ type RuleEditorProps = {
   mode?: 'save' | 'draft';
   onChange?: (rule: RuleBody) => void;
   onSaved?: () => void;
+  /** save somewhere else than on the scope, e.g. on several channels */
+  saveTo?: (rule: RuleBody) => Promise<unknown>;
+  saveLabel?: string;
   /** wait this long after a change before previewing */
   previewDelay?: number;
 };
@@ -57,6 +60,8 @@ const RuleEditor = ({
   mode = 'save',
   onChange,
   onSaved,
+  saveTo,
+  saveLabel = 'Save rule',
   previewDelay = 400,
 }: RuleEditorProps) => {
   const id = useId();
@@ -64,31 +69,48 @@ const RuleEditor = ({
   const [presets, setPresets] = useState<RulePreset[]>(FALLBACK_PRESETS);
   const [askValue, setAskValue] = useState<RulePreset | null>(null);
   const [value, setValue] = useState('');
-  const [preview, setPreview] = useState<RulePreview | null>();
+  const [preview, setPreview] = useState<RulePreview>();
+  const [previewError, setPreviewError] = useState('');
   const [status, setStatus] = useState('');
 
   useEffect(() => {
     (async () => {
       try {
         const response = await listRulePresets();
-        if (!notBuilt(response) && Array.isArray(response.data)) setPresets(response.data);
+        if (Array.isArray(response.data)) setPresets(response.data);
       } catch {
         // keep the built-in presets
       }
     })();
   }, []);
 
+  /** several channels at once have no preview */
+  const canPreview = scope === 'default' || Boolean(targetId);
+
   useEffect(() => {
+    if (!canPreview) return;
+    let current = true;
     const timer = setTimeout(async () => {
       try {
-        const response = await previewRule({ scope, target_id: targetId, rule: draft, limit: 50 });
-        setPreview(notBuilt(response) ? null : (response.data ?? null));
-      } catch {
-        setPreview(null);
+        const { data } = await previewRule({ scope, target_id: targetId, rule: draft, limit: 50 });
+        if (!current) return;
+        setPreview(data);
+        setPreviewError('');
+      } catch (error) {
+        if (!current) return;
+        setPreview(undefined);
+        setPreviewError(
+          (error as ApiError).status === 404
+            ? 'There’s nothing to preview: TA doesn’t have any videos from here yet.'
+            : `No preview: ${errorText(error)}`,
+        );
       }
     }, previewDelay);
-    return () => clearTimeout(timer);
-  }, [draft, scope, targetId, previewDelay]);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [draft, scope, targetId, canPreview, previewDelay]);
 
   const update = (changes: Partial<RuleBody>) => {
     const next = { ...draft, ...changes };
@@ -108,27 +130,27 @@ const RuleEditor = ({
   const save = async () => {
     setStatus('Saving…');
     try {
-      let response: { status: number; error?: unknown } = await saveRule(scope, targetId, draft);
-      if (notBuilt(response) && scope !== 'playlist') {
-        response = await updateDownloadRule(scope === 'default' ? undefined : targetId, draft);
-      }
-      if (response.status >= 400) throw response.error;
+      await (saveTo ? saveTo(draft) : saveRule(scope, targetId, draft));
       setStatus('Saved');
       onSaved?.();
     } catch (error) {
-      setStatus(`Not saved: ${(error as { error?: string })?.error ?? 'something went wrong'}`);
+      setStatus(`Not saved: ${errorText(error)}`);
     }
   };
 
   const remove = async () => {
     setStatus('Removing…');
-    let response: { status: number } = await deleteRule(scope, targetId);
-    if (notBuilt(response) && scope !== 'playlist') {
-      response = await updateDownloadRule(scope === 'default' ? undefined : targetId, null);
+    try {
+      await deleteRule(scope, targetId);
+      setStatus('Removed');
+      onSaved?.();
+    } catch (error) {
+      setStatus(`Not removed: ${errorText(error)}`);
     }
-    setStatus(response.status >= 400 ? 'Not removed' : 'Removed');
-    if (response.status < 400) onSaved?.();
   };
+
+  /** no types means all of them, so the last one can't be unticked */
+  const types = draft.vid_types.length ? draft.vid_types : TYPES.map(type => type.value);
 
   const parts = describeRuleParts(draft);
 
@@ -196,14 +218,12 @@ const RuleEditor = ({
             <label key={type.value}>
               <input
                 type="checkbox"
-                checked={draft.vid_types.length === 0 || draft.vid_types.includes(type.value)}
+                checked={types.includes(type.value)}
+                disabled={types.length === 1 && types[0] === type.value}
                 onChange={event => {
-                  const current = draft.vid_types.length
-                    ? draft.vid_types
-                    : TYPES.map(t => t.value);
                   const next = event.target.checked
-                    ? [...current, type.value]
-                    : current.filter(item => item !== type.value);
+                    ? [...types, type.value]
+                    : types.filter(item => item !== type.value);
                   update({ vid_types: next.length === TYPES.length ? [] : next });
                 }}
               />{' '}
@@ -263,39 +283,41 @@ const RuleEditor = ({
         </select>
       </div>
 
-      <section className="ux-rule-preview" aria-live="polite" aria-label="Preview">
-        {preview === undefined && <p className="ux-muted">Working out what this rule does…</p>}
-        {preview === null && (
-          <p className="ux-muted">The preview needs a newer server; the rule still saves.</p>
-        )}
-        {preview && (
-          <>
-            <p>
-              <strong>
-                Of the last {preview.total} videos: {preview.download} download, {preview.skipped}{' '}
-                skipped
-              </strong>
-              {preview.reasons.length > 0 &&
-                ` (${preview.reasons.map(reason => `${reason.label} ${reason.count}`).join(', ')})`}
-            </p>
-            <ul className="ux-preview-list">
-              {preview.videos.slice(0, 8).map(video => (
-                <li key={video.youtube_id}>
-                  <span className={`ux-verdict ${video.verdict.allowed ? 'allowed' : 'skipped'}`}>
-                    {video.verdict.allowed ? 'download' : `skip: ${video.verdict.reason}`}
-                  </span>{' '}
-                  {video.title} <span className="ux-muted">{duration(video.duration_seconds)}</span>
-                </li>
-              ))}
-            </ul>
-          </>
-        )}
-      </section>
+      {canPreview && (
+        <section className="ux-rule-preview" aria-live="polite" aria-label="Preview">
+          {!preview && (
+            <p className="ux-muted">{previewError || 'Working out what this rule does…'}</p>
+          )}
+          {preview && (
+            <>
+              <p>
+                <strong>
+                  Of the last {preview.total} videos: {preview.download} download, {preview.skipped}{' '}
+                  skipped
+                </strong>
+                {preview.reasons.length > 0 &&
+                  ` (${preview.reasons.map(reason => `${reason.label} ${reason.count}`).join(', ')})`}
+              </p>
+              <ul className="ux-preview-list">
+                {preview.videos.slice(0, 8).map(video => (
+                  <li key={video.youtube_id}>
+                    <span className={`ux-verdict ${video.verdict.allowed ? 'allowed' : 'skipped'}`}>
+                      {video.verdict.allowed ? 'download' : `skip: ${video.verdict.reason}`}
+                    </span>{' '}
+                    {video.title}{' '}
+                    <span className="ux-muted">{duration(video.duration_seconds)}</span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </section>
+      )}
 
       {mode === 'save' && (
         <div className="button-box">
           <button type="button" onClick={save}>
-            Save rule
+            {saveLabel}
           </button>
           {rule && (
             <button type="button" className="ux-link-button" onClick={remove}>

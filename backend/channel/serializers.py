@@ -15,7 +15,10 @@ class ChannelOverwriteSerializer(
     """serialize channel overwrites"""
 
     download_format = serializers.CharField(required=False, allow_null=True)
-    autodelete_days = serializers.IntegerField(required=False, allow_null=True)
+    # 0: never, null: as set for all channels
+    autodelete_days = serializers.IntegerField(
+        required=False, allow_null=True, min_value=0
+    )
     index_playlists = serializers.BooleanField(required=False, allow_null=True)
     integrate_sponsorblock = serializers.BooleanField(
         required=False, allow_null=True
@@ -157,6 +160,19 @@ class ChannelListQuerySerializer(serializers.Serializer):
     page_size = serializers.IntegerField(
         required=False, min_value=1, max_value=100
     )
+
+
+class ChannelSubscribeItemSerializer(serializers.Serializer):
+    """subscribe or unsubscribe one channel"""
+
+    channel_id = serializers.CharField()
+    channel_subscribed = serializers.BooleanField()
+
+
+class ChannelBulkSubscribeSerializer(serializers.Serializer):
+    """subscribe or unsubscribe a list of channels"""
+
+    data = ChannelSubscribeItemSerializer(many=True)
 
 
 class ChannelUpdateSerializer(serializers.Serializer):

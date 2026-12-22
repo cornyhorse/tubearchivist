@@ -112,37 +112,39 @@ class Comments:
             print(f"{self.youtube_id}: Failed to extract text, {comment}")
             return False
 
-        time_text_datetime = datetime.fromtimestamp(
-            comment["timestamp"], tz=timezone.utc
-        )
-
-        if time_text_datetime.hour == 0 and time_text_datetime.minute == 0:
-            format_string = "%Y-%m-%d"
-        else:
-            format_string = "%Y-%m-%d %H:%M"
-
-        time_text = time_text_datetime.strftime(format_string)
-
-        if not comment.get("author"):
-            comment["author"] = comment.get("author_id", "Unknown")
+        author_id = comment.get("author_id")
+        author = comment.get("author") or author_id or "Unknown"
+        timestamp = comment.get("timestamp")
 
         is_uploader = comment.get("author_is_uploader", False)
 
         cleaned_comment = {
-            "comment_author": comment["author"],
-            "comment_author_id": comment["author_id"],
+            "comment_author": author,
+            "comment_author_id": author_id,
             "comment_author_is_uploader": is_uploader,
-            "comment_author_thumbnail": comment["author_thumbnail"],
+            "comment_author_thumbnail": comment.get("author_thumbnail"),
             "comment_id": comment["id"],
             "comment_is_favorited": comment.get("is_favorited", False),
             "comment_likecount": comment.get("like_count", None),
-            "comment_parent": comment["parent"],
+            "comment_parent": comment.get("parent"),
             "comment_text": comment["text"].replace("\xa0", ""),
-            "comment_time_text": time_text,
-            "comment_timestamp": comment["timestamp"],
+            "comment_time_text": self._get_time_text(timestamp),
+            "comment_timestamp": timestamp,
         }
 
         return cleaned_comment
+
+    @staticmethod
+    def _get_time_text(timestamp: int | None) -> str | None:
+        """date, and time if there is one; YouTube can leave out both"""
+        if timestamp is None:
+            return None
+
+        date_time = datetime.fromtimestamp(timestamp, tz=timezone.utc)
+        if date_time.hour == 0 and date_time.minute == 0:
+            return date_time.strftime("%Y-%m-%d")
+
+        return date_time.strftime("%Y-%m-%d %H:%M")
 
     def upload_comments(self):
         """replace the stored comments of the video with json_data"""
@@ -170,15 +172,6 @@ class Comments:
             Video.objects.filter(youtube_id=self.youtube_id).update(
                 comment_count=len(comments)
             )
-
-    def delete_comments(self):
-        """delete stored comments of the video"""
-        # pylint: disable=import-outside-toplevel
-        from video.models import Comment, CommentRefresh
-
-        print(f"{self.youtube_id}: delete comments")
-        Comment.objects.filter(video_id=self.youtube_id).delete()
-        CommentRefresh.objects.filter(video_id=self.youtube_id).delete()
 
     def get_comments(self) -> dict | bool:
         """legacy comment document of the video, False if never fetched"""
@@ -247,12 +240,30 @@ class CommentList:
             if self.task:
                 self.notify(idx, total)
 
-            comment = Comments(youtube_id, config=self.config)
-            comment.build_json()
-            if comment.json_data:
-                comment.upload_comments()
+            try:
+                self._index_single(youtube_id)
+            except ConnectionError:
+                # no connection or blocked: the rest waits for the next run
+                queue.add(youtube_id)
+                raise
+            except Exception as err:  # pylint: disable=broad-except
+                print(f"{youtube_id}: failed to index comments: {err}")
 
-            rand_sleep(self.config)
+    def _index_single(self, youtube_id: str) -> None:
+        """get and store comments of one video"""
+        # pylint: disable=import-outside-toplevel
+        from video.models import Video
+
+        if not Video.objects.filter(youtube_id=youtube_id).exists():
+            print(f"{youtube_id}: skip comments, video not indexed")
+            return
+
+        comment = Comments(youtube_id, config=self.config)
+        comment.build_json()
+        if comment.json_data:
+            comment.upload_comments()
+
+        rand_sleep(self.config)
 
     def notify(self, idx, total_videos):
         """send notification on task"""

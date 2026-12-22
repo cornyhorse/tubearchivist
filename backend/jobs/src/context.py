@@ -23,14 +23,17 @@ class JobContext:
     def __init__(self, job: Job, legacy_name: str | None = None):
         self.job = job
         self.legacy_name = legacy_name
+        # job parameters; a check that answers several requests goes
+        # through them one by one
+        self.params: dict = job.params
         self._last_write = 0.0
         self._last_stop_check = 0.0
         self._stopped = job.stop_requested
 
     @property
-    def params(self) -> dict:
-        """job parameters"""
-        return self.job.params
+    def stopped(self) -> bool:
+        """the handler was told to stop, as far as it knows"""
+        return self._stopped
 
     def send_progress(
         self,

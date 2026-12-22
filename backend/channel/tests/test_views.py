@@ -96,7 +96,17 @@ def test_list_post_missing_data(client):
     response = client.post("/api/channel/", {}, format="json")
 
     assert response.status_code == 400
-    assert response.data == {"message": "missing expected data key"}
+    assert "data" in response.data
+
+
+@pytest.mark.parametrize(
+    "item", [{"channel_id": "UCx"}, {"channel_subscribed": True}, "UCx"]
+)
+def test_list_post_bad_item(client, delays, item):
+    response = client.post("/api/channel/", {"data": [item]}, format="json")
+
+    assert response.status_code == 400
+    assert not delays["subscribe_to"].calls
 
 
 def test_list_post_subscribe_and_unsubscribe(client, delays):
@@ -234,6 +244,18 @@ def test_update_all(client, delays):
     rule = DownloadRule.objects.get(channel_id=CH)
     assert (rule.max_duration, rule.action) == (600, "ignore")
     assert delays["index_channel_playlists"].calls == [((CH,), {})]
+
+
+@pytest.mark.parametrize("days, status, stored", [(0, 200, 0), (-1, 400, 2)])
+def test_update_autodelete_days(client, days, status, stored):
+    """0 is kept, it means never; less makes no sense"""
+    Channel.save_doc(channel_doc(channel_overwrites={"autodelete_days": 2}))
+    data = {"channel_overwrites": {"autodelete_days": days}}
+
+    response = client.post(URL, data, format="json")
+
+    assert response.status_code == status
+    assert Channel.objects.get().autodelete_days == stored
 
 
 def test_update_overwrites_without_playlists(client, delays):
@@ -490,12 +512,12 @@ def test_emby_tags_read_update_filter(client):
     assert client.get(URL).data["emby_tags"] == []
 
     response = client.post(
-        URL, {"emby_tags": ["david ", "David", "", "Kids"]}, format="json"
+        URL, {"emby_tags": ["Alex ", "alex", "", "Kids"]}, format="json"
     )
 
     assert response.status_code == 200
-    assert Channel.objects.get(pk=CH).emby_tags == ["David", "Kids"]
-    assert client.get(URL).data["emby_tags"] == ["David", "Kids"]
+    assert Channel.objects.get(pk=CH).emby_tags == ["Alex", "Kids"]
+    assert client.get(URL).data["emby_tags"] == ["Alex", "Kids"]
     tagged = table(client, emby_tag="kids")
     assert [row["channel_id"] for row in tagged] == [CH]
 

@@ -2,65 +2,55 @@ import * as React from 'react';
 import * as ReactDOM from 'react-dom/client';
 import { createBrowserRouter, redirect, RouterProvider } from 'react-router-dom';
 import Routes from './configuration/routes/RouteList';
+import rootLoader, { rootShouldRevalidate } from './configuration/routes/rootLoader';
 import './themes.css';
 import './style.css';
 import './ux.css';
 import Base from './pages/Base';
-import About from './pages/About';
-import Channels from './pages/Channels';
 import ErrorPage from './pages/ErrorPage';
-import Home from './pages/Home';
-import Playlist from './pages/Playlist';
-import Playlists from './pages/Playlists';
-import Search from './pages/Search';
-import SettingsDashboard from './pages/SettingsDashboard';
-import Video from './pages/Video';
 import Login from './pages/Login';
-import SettingsMaintenance from './pages/SettingsMaintenance';
-import SettingsDownload from './pages/SettingsDownload';
-import SettingsWhen from './pages/SettingsWhen';
-import SettingsMediaServer from './pages/SettingsMediaServer';
-import SettingsYouTube from './pages/SettingsYouTube';
-import SettingsNotifications from './pages/SettingsNotifications';
-import SettingsUser from './pages/SettingsUser';
-import loadUserMeConfig from './api/loader/loadUserConfig';
-import loadAuth from './api/loader/loadAuth';
-import ChannelBase from './pages/ChannelBase';
-import ChannelVideo from './pages/ChannelVideo';
-import ChannelPlaylist from './pages/ChannelPlaylist';
-import ChannelAbout from './pages/ChannelAbout';
-import FoundVideos from './pages/FoundVideos';
-import Queue from './pages/Queue';
-import Rules from './pages/Rules';
-import loadUserAccount from './api/loader/loadUserAccount';
-import loadAppsettingsConfig from './api/loader/loadAppsettingsConfig';
 import AdminPages from './components/AdminPages';
+import lazyPage from './components/lazyPage';
 import NotFound from './pages/NotFound';
+
+const Home = lazyPage('Home', () => import('./pages/Home'));
+const Video = lazyPage('Video', () => import('./pages/Video'));
+const Channels = lazyPage('Channels', () => import('./pages/Channels'));
+const ChannelBase = lazyPage('ChannelBase', () => import('./pages/ChannelBase'));
+const ChannelVideo = lazyPage('ChannelVideo', () => import('./pages/ChannelVideo'));
+const ChannelPlaylist = lazyPage('ChannelPlaylist', () => import('./pages/ChannelPlaylist'));
+const ChannelAbout = lazyPage('ChannelAbout', () => import('./pages/ChannelAbout'));
+const Playlists = lazyPage('Playlists', () => import('./pages/Playlists'));
+const Playlist = lazyPage('Playlist', () => import('./pages/Playlist'));
+const FoundVideos = lazyPage('FoundVideos', () => import('./pages/FoundVideos'));
+const Queue = lazyPage('Queue', () => import('./pages/Queue'));
+const Rules = lazyPage('Rules', () => import('./pages/Rules'));
+const SettingsDownload = lazyPage('SettingsDownload', () => import('./pages/SettingsDownload'));
+const SettingsWhen = lazyPage('SettingsWhen', () => import('./pages/SettingsWhen'));
+const SettingsMediaServer = lazyPage(
+  'SettingsMediaServer',
+  () => import('./pages/SettingsMediaServer'),
+);
+const SettingsYouTube = lazyPage('SettingsYouTube', () => import('./pages/SettingsYouTube'));
+const SettingsNotifications = lazyPage(
+  'SettingsNotifications',
+  () => import('./pages/SettingsNotifications'),
+);
+const SettingsMaintenance = lazyPage(
+  'SettingsMaintenance',
+  () => import('./pages/SettingsMaintenance'),
+);
+const Search = lazyPage('Search', () => import('./pages/Search'));
+const SettingsDashboard = lazyPage('SettingsDashboard', () => import('./pages/SettingsDashboard'));
+const SettingsUser = lazyPage('SettingsUser', () => import('./pages/SettingsUser'));
+const About = lazyPage('About', () => import('./pages/About'));
 
 const router = createBrowserRouter(
   [
     {
       path: Routes.Home,
-      loader: async () => {
-        let authData = null;
-
-        try {
-          const auth = await loadAuth();
-          if (auth.status === 403) {
-            return redirect(Routes.Login);
-          }
-
-          authData = await auth.json();
-        } catch (error) {
-          console.error('could not reach the server', error);
-          return redirect(Routes.Login);
-        }
-
-        const [{ data: userConfig }, { data: userAccount }, { data: appSettings }] =
-          await Promise.all([loadUserMeConfig(), loadUserAccount(), loadAppsettingsConfig()]);
-
-        return { userConfig, userAccount, appSettings, auth: authData };
-      },
+      loader: rootLoader,
+      shouldRevalidate: rootShouldRevalidate,
       element: <Base />,
       errorElement: <ErrorPage />,
       children: [

@@ -5,11 +5,19 @@ Functionality:
 """
 
 from typing import Literal, NotRequired, TypedDict
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from common.src.ta_redis import RedisArchivist
 from download.src.yt_dlp_base import YtWrap
 from video.src.constants import VideoTypeEnum
+
+YOUTUBE_HOSTS = {
+    "youtube.com",
+    "www.youtube.com",
+    "m.youtube.com",
+    "music.youtube.com",
+}
+SHORT_HOSTS = {"youtu.be", "www.youtu.be"}
 
 
 class ParsedURLType(TypedDict):
@@ -52,14 +60,16 @@ class Parser:
 
     def process_url(self, parsed):
         """process as url"""
-        if parsed.netloc == "youtu.be":
-            # shortened
+        # the whole netloc, so no lookalike, login or port gets through
+        host = parsed.netloc.lower()
+        if parsed.scheme not in ("http", "https") or (
+            host not in YOUTUBE_HOSTS | SHORT_HOSTS
+        ):
+            raise ValueError(f"invalid domain: {parsed.netloc}")
+
+        if host in SHORT_HOSTS:
             youtube_id = parsed.path.strip("/")
             return self._validate_expected(youtube_id, "video")
-
-        if "youtube.com" not in parsed.netloc:
-            message = f"invalid domain: {parsed.netloc}"
-            raise ValueError(message)
 
         query_parsed = parse_qs(parsed.query)
         if "v" in query_parsed:
@@ -72,22 +82,26 @@ class Parser:
             youtube_id = query_parsed["list"][0]
             return self._validate_expected(youtube_id, "playlist")
 
-        all_paths = parsed.path.strip("/").split("/")
-        if all_paths[0] == "shorts":
-            # is shorts video
-            item = self._validate_expected(all_paths[1], "video")
+        return self._process_path(parsed.path.strip("/"))
+
+    def _process_path(self, path):
+        """identify by the path of a youtube.com url"""
+        first, _, rest = path.partition("/")
+        item_id = rest.split("/")[0]
+        if first == "shorts":
+            item = self._validate_expected(item_id, "video")
             item.update({"vid_type": VideoTypeEnum.SHORTS.value})
             return item
 
-        if all_paths[0] == "channel":
-            return self._validate_expected(all_paths[1], "channel")
+        if first == "channel":
+            return self._validate_expected(item_id, "channel")
 
-        if all_paths[0] == "live":
-            return self._validate_expected(all_paths[1], "video")
+        if first == "live":
+            return self._validate_expected(item_id, "video")
 
-        # detect channel
-        channel_id = self._extract_channel_name(parsed.geturl())
-        return {"type": "channel", "url": channel_id}
+        # detect channel, only ever ask youtube itself
+        url = f"https://www.youtube.com/{quote(unquote(path), safe='/@')}"
+        return {"type": "channel", "url": self._extract_channel_name(url)}
 
     def _validate_expected(self, youtube_id, expected_type):
         """raise value error if not matching"""
@@ -105,7 +119,8 @@ class Parser:
             return {"type": "playlist", "url": id_str}
 
         if id_str.startswith("@"):
-            url = f"https://www.youtube.com/{id_str}"
+            handle = quote(unquote(id_str), safe="/@")
+            url = f"https://www.youtube.com/{handle}"
             channel_id = self._extract_channel_name(url)
             return {"type": "channel", "url": channel_id}
 

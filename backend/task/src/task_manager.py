@@ -1,7 +1,6 @@
 """
 functionality:
 - interact with in redis stored task results
-- handle threads and locks
 """
 
 from common.src.ta_redis import TaskRedis
@@ -31,40 +30,6 @@ class TaskManager:
     def get_task(self, task_id):
         """get single task"""
         return TaskRedis().get_single(task_id)
-
-    def is_pending(self, task):
-        """check if task_name is pending, pass task object"""
-        tasks = self.get_tasks_by_name(task.name)
-        if not tasks:
-            return False
-
-        return bool([i for i in tasks if i.get("status") == "PENDING"])
-
-    def is_stopped(self, task_id):
-        """check if task_id has received STOP command"""
-        task = self.get_task(task_id)
-
-        return task.get("command") == "STOP"
-
-    def get_pending(self, task_name):
-        """get all pending tasks of task_name"""
-        tasks = self.get_tasks_by_name(task_name)
-        if not tasks:
-            return False
-
-        return [i for i in tasks if i.get("status") == "PENDING"]
-
-    def init(self, task):
-        """pass task object from bind task to set initial pending message"""
-        message = {
-            "status": "PENDING",
-            "result": None,
-            "traceback": None,
-            "date_done": False,
-            "name": task.name,
-            "task_id": task.request.id,
-        }
-        TaskRedis().set_key(task.request.id, message)
 
     def fail_pending(self):
         """

@@ -4,6 +4,7 @@ import os
 from datetime import datetime, timedelta, timezone
 
 import pytest
+import yt_dlp
 from channel.models import Channel
 from common.src.env_settings import EnvironmentSettings
 from common.src.ta_redis import RedisQueue
@@ -250,30 +251,20 @@ class FakeYoutubeVideo:
 
     deleted: list = []
     embedded: list = []
+    broken: set = set()
 
     def __init__(self, youtube_id):
         self.youtube_id = youtube_id
 
     def delete_media_file(self):
-        """record"""
+        """record, fail for broken ones"""
+        if self.youtube_id in self.broken:
+            raise PermissionError("read only")
         self.deleted.append(self.youtube_id)
 
     def embed_metadata(self):
         """record"""
         self.embedded.append(self.youtube_id)
-
-
-class FakePendingList:
-    """records ignore list additions"""
-
-    calls: list = []
-
-    def __init__(self, youtube_ids):
-        self.youtube_ids = youtube_ids
-
-    def parse_url_list(self, status):
-        """record"""
-        self.calls.append((self.youtube_ids, status))
 
 
 class FakePlaylist:
@@ -350,14 +341,13 @@ def fixture_post(monkeypatch, app_config, redis_ns):  # pylint: disable=W0613
     """fake remote calls of the post processing"""
     FakeYoutubeVideo.deleted = []
     FakeYoutubeVideo.embedded = []
-    FakePendingList.calls = []
+    FakeYoutubeVideo.broken = set()
     FakePlaylist.data = {}
     FakePlaylist.matched = []
     FakePlaylist.updated = []
     FakeChannel.data = {}
     FakeCommentList.calls = []
     monkeypatch.setattr(yt_dlp_handler, "YoutubeVideo", FakeYoutubeVideo)
-    monkeypatch.setattr(yt_dlp_handler, "PendingList", FakePendingList)
     monkeypatch.setattr(yt_dlp_handler, "YoutubePlaylist", FakePlaylist)
     monkeypatch.setattr(yt_dlp_handler, "YoutubeChannel", FakeChannel)
     monkeypatch.setattr(yt_dlp_handler, "CommentList", FakeCommentList)
@@ -398,18 +388,10 @@ def test_auto_delete_all(post):
     DownloadPostProcess().auto_delete_all()
 
     assert FakeYoutubeVideo.deleted == ["old"]
-    assert FakePendingList.calls == [
-        (
-            [
-                {
-                    "type": "video",
-                    "url": "old",
-                    "vid_type": VideoTypeEnum.SHORTS,
-                }
-            ],
-            "ignore",
-        )
-    ]
+    ignored = Download.objects.get()
+    assert (ignored.youtube_id, ignored.status) == ("old", "ignore")
+    assert (ignored.vid_type, ignored.channel_id) == ("shorts", CHANNEL_ID)
+    assert ignored.duration_seconds == 100
 
 
 def test_auto_delete_overwrites(post):
@@ -440,7 +422,53 @@ def test_auto_delete_overwrites_nothing_old(post):
     watched_video("recent", 1, channel=own)
 
     DownloadPostProcess().auto_delete_overwrites()
-    assert not FakePendingList.calls
+    assert not FakeYoutubeVideo.deleted
+    assert not Download.objects.exists()
+
+
+@pytest.mark.parametrize("days", [0, -1])
+def test_auto_delete_overwrite_zero_is_never(post, days):
+    """0 is off, as in the global setting, and wins over that"""
+    own = channel_doc(
+        channel_id="UCown", channel_overwrites={"autodelete_days": days}
+    )
+    Channel.save_doc(own)
+    watched_video("old", 50, channel=own)
+    set_config(downloads={"autodelete_days": 5})
+
+    DownloadPostProcess().auto_delete_overwrites()
+    DownloadPostProcess().auto_delete_all()
+
+    assert not FakeYoutubeVideo.deleted
+
+
+def test_auto_delete_keeps_archived(post):
+    """an archived video can't be downloaded again"""
+    Channel.save_doc(channel_doc())
+    watched_video("arch", 50)
+    Video.objects.update(source="archive")
+    set_config(downloads={"autodelete_days": 5})
+
+    DownloadPostProcess().auto_delete_all()
+
+    assert not FakeYoutubeVideo.deleted
+
+
+def test_auto_delete_one_fails(post):
+    """the others are still deleted"""
+    Channel.save_doc(channel_doc())
+    watched_video("bad", 10)
+    watched_video("good", 8)
+    set_config(downloads={"autodelete_days": 5})
+    FakeYoutubeVideo.broken = {"bad"}
+    task = FakeTask()
+
+    process = DownloadPostProcess(task=task)
+    process.auto_delete_all()
+
+    assert FakeYoutubeVideo.deleted == ["good"]
+    assert process.failed == ["bad: auto delete failed: read only"]
+    assert "bad: auto delete failed" in task.lines
 
 
 @pytest.mark.parametrize("with_task", [True, False])
@@ -527,7 +555,7 @@ def test_embed_metadata(post, with_task):
     DownloadPostProcess(task=task).embed_metadata()
     assert FakeYoutubeVideo.embedded == ["vid1", "vid2"]
     if with_task:
-        assert task.lines[-1] == "Embed metadata: - 1/2"
+        assert task.lines[-1] == "Embed metadata: - 2/2"
 
 
 def test_run(post):
@@ -537,3 +565,63 @@ def test_run(post):
 
     assert FakeCommentList.calls == [["vid1"]]
     assert not RedisQueue(DownloaderBase.VIDEO_QUEUE).get_all()
+
+
+def test_run_keeps_videos_added_meanwhile(post, monkeypatch):
+    """a video that finishes during the run waits for the next one"""
+    queue = RedisQueue(DownloaderBase.VIDEO_QUEUE)
+    queue.add("vid1")
+    process = DownloadPostProcess()
+    monkeypatch.setattr(process, "match_videos", lambda: queue.add("late"))
+    set_config(downloads={"add_metadata": True})
+    process.config["downloads"]["add_metadata"] = True
+
+    process.run()
+
+    assert FakeYoutubeVideo.embedded == ["vid1"]
+    assert queue.get_all() == ["late"]
+
+
+def test_run_without_videos(post):
+    """nothing downloaded, nothing to clear"""
+    DownloadPostProcess().run()
+    assert FakeCommentList.calls == [[]]
+
+
+def test_run_one_step_fails(post, monkeypatch):
+    """the later steps run, then the failure is raised"""
+    RedisQueue(DownloaderBase.VIDEO_QUEUE).add("vid1")
+    process = DownloadPostProcess()
+
+    def fail():
+        raise OSError("disk gone")
+
+    fail.__name__ = "refresh_playlist"
+    monkeypatch.setattr(process, "refresh_playlist", fail)
+
+    with pytest.raises(RuntimeError, match="refresh_playlist failed: disk"):
+        process.run()
+
+    assert FakeCommentList.calls == [["vid1"]]
+    assert not RedisQueue(DownloaderBase.VIDEO_QUEUE).get_all()
+
+
+def test_playlists_wait_without_connection(post):
+    """an outage doesn't lose what is queued"""
+    queue = RedisQueue(DownloaderBase.PLAYLIST_QUEUE)
+    queue.add_list(["PL1", "PL2"])
+    FakePlaylist.data = {"PL1": ConnectionError("lost the internet")}
+
+    with pytest.raises(ConnectionError):
+        DownloadPostProcess().refresh_playlist()
+
+    assert sorted(queue.get_all()) == ["PL1", "PL2"]
+
+
+def test_progress_hook_stops(app_config):
+    """a stopped job ends the running download"""
+    task = FakeTask(stop_after=0)
+    task.send_progress(["started"])
+    with pytest.raises(yt_dlp.utils.DownloadCancelled):
+        VideoDownloader(task=task)._progress_hook({"info_dict": {}})
+    assert task.lines == ["started"]

@@ -48,28 +48,6 @@ def test_roots_absolute_and_relative():
     assert settings.get_media_root() == "/media/youtube"
 
 
-def test_print_all_masks_passwords(capsys):
-    EnvironmentSettings().print_all()
-    out = capsys.readouterr().out
-
-    for name in (
-        "HOST_UID",
-        "MEDIA_DIR",
-        "REDIS_NAME_SPACE",
-        "TA_DB_HOST",
-        "TA_DB_USER",
-    ):
-        assert f"{name}: " in out
-    assert "TA_PASSWORD: *****" in out
-    assert "TA_DB_PASSWORD: *****" in out
-    for secret in (
-        EnvironmentSettings.TA_PASSWORD,
-        EnvironmentSettings.TA_DB_PASSWORD,
-    ):
-        if secret:
-            assert secret not in out
-
-
 def test_import_without_dotenv(monkeypatch, capsys):
     """settings load from the plain environment when dotenv is missing"""
     monkeypatch.setitem(sys.modules, "dotenv", None)

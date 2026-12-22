@@ -4,17 +4,19 @@ import loadNotifications, {
   NotificationResponseType,
 } from '../api/loader/loadNotifications';
 import stopTaskByName from '../api/actions/stopTaskByName';
-import { ApiResponseType } from '../functions/APIClient';
+import attempt from '../functions/attempt';
 
 type NotificationsProps = {
   pageName: NotificationPages;
   includeReindex?: boolean;
   update?: boolean;
+  /** called with false now and then while something runs, and with true when it's done */
   setShouldRefresh?: (isDone: boolean) => void;
 };
 
 const BUSY_POLL = 1000;
 const IDLE_POLL = 15000;
+const REFRESH_WHILE_BUSY = 10000;
 
 const Notifications = ({
   pageName,
@@ -22,12 +24,10 @@ const Notifications = ({
   update,
   setShouldRefresh,
 }: NotificationsProps) => {
-  const [notificationResponse, setNotificationResponse] =
-    useState<ApiResponseType<NotificationResponseType>>();
+  const [notifications, setNotifications] = useState<NotificationResponseType>();
 
-  const wasBusy = useRef(true);
-
-  const { data: notificationResponseData } = notificationResponse ?? {};
+  const wasBusy = useRef(false);
+  const lastRefresh = useRef(0);
 
   // the caller's callback changes every render; it must not restart the polling
   const onAnswer = useRef(setShouldRefresh);
@@ -41,25 +41,34 @@ const Notifications = ({
 
     // every second while something runs; when idle, slowly, so tasks started elsewhere show up too
     const poll = async () => {
-      let idle = true;
+      if (document.visibilityState === 'hidden') {
+        timer = setTimeout(poll, BUSY_POLL);
+        return;
+      }
+      let wait = IDLE_POLL;
       try {
-        const notifications = await loadNotifications(pageName, includeReindex);
+        const { data = [] } = await loadNotifications(pageName, includeReindex);
         if (stopped) return;
-        idle = notifications.data?.length === 0;
-        setNotificationResponse(notifications);
-        if (idle) {
-          if (wasBusy.current) onAnswer.current?.(true);
-        } else {
-          onAnswer.current?.(false);
+        setNotifications(data);
+        const busy = data.length > 0;
+        if (busy) {
+          wait = BUSY_POLL;
+          if (Date.now() - lastRefresh.current >= REFRESH_WHILE_BUSY) {
+            lastRefresh.current = Date.now();
+            onAnswer.current?.(false);
+          }
+        } else if (wasBusy.current) {
+          onAnswer.current?.(true);
         }
-        wasBusy.current = !idle;
+        wasBusy.current = busy;
       } catch (error) {
         console.error('could not load the notifications', error);
       }
-      if (!stopped) timer = setTimeout(poll, idle ? IDLE_POLL : BUSY_POLL);
+      if (!stopped) timer = setTimeout(poll, wait);
     };
 
-    wasBusy.current = true;
+    // the caller just started something, which may be done before the first answer
+    if (update) wasBusy.current = true;
     timer = setTimeout(poll, BUSY_POLL);
 
     return () => {
@@ -70,7 +79,7 @@ const Notifications = ({
 
   return (
     <>
-      {notificationResponseData?.map(notification => (
+      {notifications?.map(notification => (
         <div
           id={notification.id}
           className={`notification ${notification.level}`}
@@ -92,9 +101,7 @@ const Notifications = ({
             <button
               type="button"
               title={`Stop ${notification.title}`}
-              onClick={async () => {
-                await stopTaskByName(notification.id);
-              }}
+              onClick={() => attempt(() => stopTaskByName(notification.id))}
             >
               Stop
             </button>

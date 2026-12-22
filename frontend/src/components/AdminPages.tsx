@@ -1,17 +1,38 @@
 import { Link, Outlet } from 'react-router-dom';
+import { useState } from 'react';
 import Routes from '../configuration/routes/RouteList';
+import loadUserAccount from '../api/loader/loadUserAccount';
+import errorText from '../functions/errorText';
 import useIsAdmin from '../functions/useIsAdmin';
 import { useUserAccountStore } from '../stores/UserAccountStore';
+import LoadError from './LoadError';
 
 // The server refuses these pages' requests for everyone else, so a typed or
 // shared address says so instead of showing forms that can't be saved.
 const AdminPages = () => {
   const isAdmin = useIsAdmin();
-  const { userAccount } = useUserAccountStore();
+  const { userAccount, setUserAccount, accountFailed } = useUserAccountStore();
+  const [problem, setProblem] = useState('the server didn’t say who you are.');
 
   if (isAdmin) return <Outlet />;
   // not known yet on the first render
-  if (!userAccount) return null;
+  if (!userAccount && !accountFailed) return null;
+
+  if (!userAccount) {
+    const retry = async () => {
+      try {
+        const { data } = await loadUserAccount();
+        if (data) setUserAccount(data);
+      } catch (error) {
+        setProblem(errorText(error));
+      }
+    };
+    return (
+      <div className="boxed-content">
+        <LoadError error={{ message: problem }} retry={retry} />
+      </div>
+    );
+  }
 
   return (
     <>

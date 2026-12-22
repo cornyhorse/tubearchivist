@@ -6,7 +6,9 @@ Functionality:
 """
 
 from datetime import timedelta
+from functools import wraps
 
+import yt_dlp
 from appsettings.src.backup import DatabaseBackup
 from appsettings.src.config import AppConfig, ReleaseVersion
 from appsettings.src.filesystem import Scanner
@@ -24,12 +26,14 @@ from download.src.auto_download import (
     waiting_from_other_source,
 )
 from download.src.queue import PendingList
+from download.src.queue_interact import promote
 from download.src.rules import RuleSet, set_rule
 from download.src.subscriptions import (
     ChannelSubscription,
     SubscriptionHandler,
 )
 from download.src.thumbnails import ThumbValidator
+from download.src.yt_dlp_base import YtWrap
 from download.src.yt_dlp_handler import DownloadPostProcess, VideoDownloader
 from emby.src.health import check_emby_health
 from emby.src.playlist_sync import media_paths, record_run, sync_playlists
@@ -37,10 +41,16 @@ from emby.src.sync import EmbyLayoutOutdated, paths_from_env, sync_all
 from emby.src.tag_import import tag_drift
 from emby.src.tags import known_tags
 from emby.src.writer import EmbyRootError, Manifest
-from jobs.models import ACTIVE, CreatedBy, Job, Priority
+from jobs.models import CreatedBy, Job, JobStatus, Lane, Priority
 from jobs.src.context import JobContext
-from jobs.src.engine import enqueue
+from jobs.src.engine import enqueue, prune_jobs
 from jobs.src.locks import LockBusy, emby_lock, playlist_lock
+from jobs.src.merge import (
+    merge_checks,
+    merge_reindex,
+    params_of,
+    requests_of,
+)
 from jobs.src.registry import Defer, JobError, register
 from mediaserver.src import settings as media_settings
 from mediaserver.src.client import MediaServerClient, MediaServerError
@@ -54,6 +64,7 @@ from playlist.src.index import YoutubePlaylist
 from video.models import Video
 from video.src.archive import is_archive_id
 from video.src.archive_import import ArchiveImporter, ArchiveImportError
+from video.src.constants import VideoTypeEnum
 from video.src.meta_embed import MetadataEmbed
 
 # another Emby writer holds the lock: check again after this long
@@ -62,6 +73,9 @@ LOCK_RECHECK = 60
 POST_DOWNLOAD_DELAY = 60
 # while downloads are queued, check again after this long
 POST_DOWNLOAD_RECHECK = 120
+# hold the downloads this long when YouTube can't be reached or blocks
+OUTAGE_HOLD = 5 * 60
+BOT_HOLD = 60 * 60
 FOUND_BY_CREATOR = {"user": "user", "agent": "agent"}
 
 
@@ -76,6 +90,60 @@ def _child(ctx: JobContext, job_type: str, target_id=None, **kwargs):
         parent=job,
         **kwargs,
     )
+
+
+def each_request(handler):
+    """
+    run a check once per request that was merged into the job; the counts
+    of the runs are added up
+    one that fails doesn't stop the others, and the job keeps only the
+    requests that aren't done for its next attempt
+    """
+
+    @wraps(handler)
+    def run(ctx: JobContext) -> dict:
+        total: dict = {}
+        failed: list = []
+        errors: list[Exception] = []
+        todo = requests_of(ctx.params)
+        try:
+            while todo and not ctx.is_stopped():
+                ctx.params = todo[0]
+                try:
+                    _add_counts(total, handler(ctx))
+                except (ConnectionError, Defer):
+                    # the others would fail the same way now
+                    raise
+                except Exception as err:  # pylint: disable=broad-except
+                    failed.append(todo.pop(0))
+                    errors.append(err)
+                    continue
+                if ctx.stopped:
+                    # told to stop within this one
+                    break
+                todo.pop(0)
+        finally:
+            if failed or todo:
+                ctx.job.params = params_of(failed + todo)
+        if errors and not ctx.stopped:
+            raise _joined(errors)
+        return total
+
+    return run
+
+
+def _add_counts(total: dict, counts: dict) -> None:
+    for key, value in counts.items():
+        if type(value) is int:  # not the bool of auto_download
+            value += total.get(key, 0)
+        total[key] = value
+
+
+def _joined(errors: list[Exception]) -> Exception:
+    """one error for all"""
+    if len(errors) == 1:
+        return errors[0]
+    return JobError("; ".join(str(err) for err in errors))
 
 
 def _rule_fields(data: dict | None) -> dict | None:
@@ -217,6 +285,7 @@ def scan_summary(counts: dict) -> str:
     "scan",
     "Check channels for new videos",
     legacy_name="update_subscribed",
+    merge=merge_checks,
 )
 def check_subscriptions(ctx: JobContext) -> dict:
     """one check job per subscribed channel and playlist"""
@@ -256,7 +325,10 @@ def check_subscriptions(ctx: JobContext) -> dict:
     max_attempts=2,
     legacy_name="update_subscribed",
     notify=False,
+    stoppable=True,
+    merge=merge_checks,
 )
+@each_request
 def check_channel(ctx: JobContext) -> dict:
     """find new videos of one channel"""
     if skipped := _archived(ctx):
@@ -264,11 +336,10 @@ def check_channel(ctx: JobContext) -> dict:
     channel_id = ctx.job.target_id
     newest_n = ctx.params.get("newest_n")
     prepare_channel(ctx)
-    doc = Channel.load_doc(channel_id)
     if ctx.params.get("entries"):
         entries = ctx.params["entries"]
-    elif doc and doc.get("channel_tabs") and not newest_n:
-        entries = ChannelSubscription().channel_urls([doc])
+    elif not newest_n:
+        entries = configured_entries(channel_id)
     else:
         entries = [
             {
@@ -281,6 +352,17 @@ def check_channel(ctx: JobContext) -> dict:
     return scan(ctx, entries, "channel_check", source=("channel", channel_id))
 
 
+def configured_entries(channel_id: str) -> list:
+    """
+    the tabs of a channel, each up to its configured size; every type of
+    video if the tabs aren't known
+    """
+    doc = Channel.load_doc(channel_id) or {"channel_id": channel_id}
+    if not doc.get("channel_tabs"):
+        doc["channel_tabs"] = [i.value for i in VideoTypeEnum.known()]
+    return ChannelSubscription().channel_urls([doc])
+
+
 @register(
     "check_playlist",
     "scan",
@@ -289,7 +371,10 @@ def check_channel(ctx: JobContext) -> dict:
     max_attempts=2,
     legacy_name="update_subscribed",
     notify=False,
+    stoppable=True,
+    merge=merge_checks,
 )
+@each_request
 def check_playlist(ctx: JobContext) -> dict:
     """find new videos of one playlist"""
     playlist_id = ctx.job.target_id
@@ -342,7 +427,9 @@ def check_playlist(ctx: JobContext) -> dict:
     max_attempts=2,
     legacy_name="extract_download",
     notify=False,
+    merge=merge_checks,
 )
+@each_request
 def fetch_video(ctx: JobContext) -> dict:
     """add one video to the found videos"""
     if skipped := _archived(ctx):
@@ -355,6 +442,10 @@ def fetch_video(ctx: JobContext) -> dict:
     if ctx.params.get("subscribe"):
         ctx.send_progress(["Subscribing to the video's channel."])
         SubscriptionHandler(ctx.job.target_id).subscribe()
+    if ctx.params.get("download_now") and promote([ctx.job.target_id]):
+        # found before, waiting, failed or ignored: the user wants it now
+        _child(ctx, "download_video", ctx.job.target_id)
+        return {"found": 0, "allowed": 0, "ignored": 0, "queued_downloads": 1}
     return scan(ctx, [entry], "user")
 
 
@@ -366,9 +457,14 @@ def fetch_video(ctx: JobContext) -> dict:
     max_attempts=3,
     legacy_name="download_pending",
     notify=False,
+    stoppable=True,
 )
 def download_video(ctx: JobContext) -> dict:
-    """download one found video"""
+    """
+    download one found video; when YouTube can't be reached or takes us for
+    a bot, this and every other queued download waits without losing an
+    attempt
+    """
     youtube_id = ctx.job.target_id
     item = Download.objects.filter(youtube_id=youtube_id).first()
     if not item:
@@ -381,7 +477,13 @@ def download_video(ctx: JobContext) -> dict:
     if item.message:
         Download.objects.filter(pk=youtube_id).update(message=None)
         item.message = None
-    if not VideoDownloader(task=ctx).download_one(item.to_doc()):
+    try:
+        downloaded = VideoDownloader(task=ctx).download_one(item.to_doc())
+    except yt_dlp.utils.DownloadCancelled:
+        return {"stopped": youtube_id}
+    except ConnectionError as err:
+        raise _outage(err) from err
+    if not downloaded:
         item.refresh_from_db()
         raise JobError(item.message or "download failed")
 
@@ -394,6 +496,30 @@ def download_video(ctx: JobContext) -> dict:
     return {"downloaded": youtube_id}
 
 
+def _outage(err: ConnectionError) -> Defer:
+    """hold the download lane, for longer if YouTube blocks us"""
+    if str(err) == YtWrap.BOT_ERROR_LOG:
+        seconds, reason = BOT_HOLD, "YouTube asks for proof of not being a bot"
+    else:
+        seconds, reason = OUTAGE_HOLD, "YouTube can't be reached"
+    message = f"{reason}, downloads wait {seconds // 60} minutes"
+    return Defer(seconds, message, hold_lane=True)
+
+
+def _downloads_busy() -> bool:
+    """a download runs or is about to; not one that is paused or held"""
+    downloads = Job.objects.filter(type="download_video")
+    if downloads.filter(status=JobStatus.RUNNING).exists():
+        return True
+    if Lane.objects.filter(name="download", paused=True).exists():
+        return False
+    return (
+        downloads.filter(status=JobStatus.QUEUED)
+        .exclude(not_before__gt=timezone.now())
+        .exists()
+    )
+
+
 @register(
     "post_download",
     "postprocess",
@@ -402,11 +528,13 @@ def download_video(ctx: JobContext) -> dict:
 )
 def post_download(ctx: JobContext) -> dict:
     """the batch work after downloads, once the download lane is idle"""
-    busy = Job.objects.filter(type="download_video", status__in=ACTIVE)
-    if busy.exists():
+    if _downloads_busy():
         raise Defer(POST_DOWNLOAD_RECHECK, "waiting for downloads to finish")
-    DownloadPostProcess(task=ctx).run()
-    queue_emby_write(ctx)
+    try:
+        DownloadPostProcess(task=ctx).run()
+    finally:
+        # the videos are there, whatever step failed
+        queue_emby_write(ctx)
     return {"done": True}
 
 
@@ -592,6 +720,7 @@ def emby_health(ctx: JobContext) -> dict:
     "maintenance",
     "Refresh metadata from YouTube",
     legacy_name="check_reindex",
+    merge=merge_reindex,
 )
 def reindex(ctx: JobContext) -> dict:
     """refresh queued, recent and outdated items"""
@@ -603,8 +732,11 @@ def reindex(ctx: JobContext) -> dict:
         ctx.send_progress(["Add outdated documents to the reindex Queue."])
         populate.add_outdated()
     handler = Reindex(task=ctx)
-    handler.reindex_all()
-    queue_emby_write(ctx)
+    try:
+        handler.reindex_all()
+    finally:
+        # what was refreshed before an error is kept
+        queue_emby_write(ctx)
     return {"message": handler.build_message()}
 
 
@@ -641,10 +773,15 @@ def filesystem_rescan(ctx: JobContext) -> dict:
         task=ctx,
         ignore_error=ctx.params.get("ignore_error", False),
         prefer_local=ctx.params.get("prefer_local", False),
+        allow_large_removal=ctx.params.get("allow_large_removal", False),
     )
     handler.scan()
-    handler.apply()
-    _child(ctx, "thumbnail_check")
+    try:
+        handler.apply()
+    finally:
+        # what was changed before an error stays changed
+        _child(ctx, "thumbnail_check")
+        queue_emby_write(ctx)
     return {"done": True}
 
 
@@ -653,6 +790,7 @@ def filesystem_rescan(ctx: JobContext) -> dict:
     "maintenance",
     "Import an archived channel from a folder",
     notify=False,
+    stoppable=True,
 )
 def archive_import(ctx: JobContext) -> dict:
     """index a folder of media files without YouTube metadata"""
@@ -699,7 +837,11 @@ def thumbnail_check(ctx: JobContext) -> dict:
 )
 def resync_metadata(ctx: JobContext) -> dict:
     """embed metadata"""
-    MetadataEmbed(task=ctx).embed()
+    try:
+        MetadataEmbed(task=ctx).embed()
+    finally:
+        # the written files are new ones, the library links to them
+        queue_emby_write(ctx)
     return {"done": True}
 
 
@@ -752,8 +894,9 @@ def subscribe(ctx: JobContext) -> dict:
     "version_check", "maintenance", "Look for a new version", notify=False
 )
 def version_check(ctx: JobContext) -> dict:
-    """check for updates"""
+    """daily: check for updates, forget old jobs"""
     del ctx
+    prune_jobs()
     ReleaseVersion().check()
     return {"done": True}
 

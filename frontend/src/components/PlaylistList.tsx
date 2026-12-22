@@ -5,6 +5,7 @@ import PlaylistThumbnail from './PlaylistThumbnail';
 import LoadingIndicator from './LoadingIndicator';
 import { useUserConfigStore } from '../stores/UserConfigStore';
 import { PlaylistType } from '../api/loader/loadPlaylistById';
+import attempt from '../functions/attempt';
 import useIsAdmin from '../functions/useIsAdmin';
 
 type PlaylistListProps = {
@@ -70,13 +71,15 @@ const PlaylistList = ({ playlistList, setRefresh }: PlaylistListProps) => {
                 type="button"
                 className={playlist.playlist_subscribed ? '' : 'primary'}
                 aria-label={`${playlist.playlist_subscribed ? 'Unsubscribe from' : 'Subscribe to'} ${playlist.playlist_name}`}
-                onClick={async () => {
-                  await updatePlaylistSubscription(
-                    playlist.playlist_id,
-                    !playlist.playlist_subscribed,
-                  );
-                  setRefresh(true);
-                }}
+                onClick={() =>
+                  attempt(async () => {
+                    await updatePlaylistSubscription(
+                      playlist.playlist_id,
+                      !playlist.playlist_subscribed,
+                    );
+                    setRefresh(true);
+                  })
+                }
               >
                 {playlist.playlist_subscribed ? 'Unsubscribe' : 'Subscribe'}
               </button>
