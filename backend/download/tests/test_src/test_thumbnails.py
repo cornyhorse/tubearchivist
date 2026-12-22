@@ -15,7 +15,6 @@ from common.tests.docs import (
 from download.models import Download
 from download.src import thumbnails
 from download.src.thumbnails import (
-    ThumbFilesystem,
     ThumbManager,
     ThumbValidator,
     _progress,
@@ -24,8 +23,6 @@ from download.tests.helpers import FakeTask
 from PIL import Image
 from playlist.models import Playlist
 from video.models import Video
-
-CHANNEL_ID = channel_doc()["channel_id"]
 
 
 def jpeg_bytes(size=(64, 36), color="red") -> bytes:
@@ -221,79 +218,54 @@ def test_playlist_thumb_from_cache_and_skip(cache_dir, http):
     assert not http.urls
 
 
-class FakeMP4(dict):
-    """mutagen MP4 stand in, records saves"""
-
-    instances: list = []
-
-    def __init__(self, file_path):
-        super().__init__()
-        self.file_path = file_path
-        self.saved = False
-        FakeMP4.instances.append(self)
-
-    def save(self):
-        """record save"""
-        self.saved = True
-
-
-@pytest.fixture(name="fake_mp4")
-def fixture_fake_mp4(monkeypatch):
-    """replace mutagen MP4"""
-    FakeMP4.instances = []
-    monkeypatch.setattr(thumbnails, "MP4", FakeMP4)
-    return FakeMP4
-
-
-def test_embed_video_art_missing_file(cache_dir, fake_mp4):
-    """no media file, nothing to embed"""
-    ThumbManager("abc").embed_video_art(
-        {"media_url": "UC/abc.mp4", "channel": {"channel_id": "UC"}}
-    )
-    assert not fake_mp4.instances
-
-
-def test_embed_video_art(cache_dir, fake_mp4):
-    """thumb, channel art and playlist art that exist are embedded"""
-    media = cache_dir.parent / "media"
-    (media / "UC").mkdir()
-    (media / "UC" / "abc.mp4").write_bytes(b"mp4")
+def test_get_art_tags(cache_dir):
+    """thumb, channel art and playlist art that exist"""
     handler = ThumbManager("abc")
+    json_data = {"channel": {"channel_id": "UC"}, "playlist": ["PL1", "PL2"]}
+    assert not handler.get_art_tags(json_data)
+
     handler.vid_thumb_path(create_folder=True)
     with open(handler.vid_thumb_path(absolute=True), "wb") as f:
         f.write(b"thumb")
     (cache_dir / "channels" / "UC_banner.jpg").write_bytes(b"banner")
     (cache_dir / "playlists" / "PL1.jpg").write_bytes(b"pl1")
 
-    handler.embed_video_art(
-        {
-            "media_url": "UC/abc.mp4",
-            "channel": {"channel_id": "UC"},
-            "playlist": ["PL1", "PL2"],
-        }
-    )
+    tags = handler.get_art_tags(json_data)
 
-    video = fake_mp4.instances[0]
-    assert video.saved
-    assert bytes(video["covr"][0]) == b"thumb"
-    assert sorted(video.keys()) == [
-        "----:com.tubearchivist:channel_banner",
-        "----:com.tubearchivist:playlist_PL1",
-        "covr",
+    assert {key: bytes(value[0]) for key, value in tags.items()} == {
+        "covr": b"thumb",
+        "----:com.tubearchivist:channel_banner": b"banner",
+        "----:com.tubearchivist:playlist_PL1": b"pl1",
+    }
+
+
+def test_failed_download_keeps_existing(cache_dir, app_dir, http):
+    """a placeholder doesn't replace good artwork"""
+    http.default = FakeResponse(500)
+    video = ThumbManager("vid1")
+    channel = ThumbManager("UCchan", item_type="channel")
+    playlist = ThumbManager("PLlist", item_type="playlist")
+    video.vid_thumb_path(create_folder=True)
+    paths = [
+        cache_dir / "videos/v/vid1.jpg",
+        cache_dir / "channels/UCchan_thumb.jpg",
+        cache_dir / "channels/UCchan_banner.jpg",
+        cache_dir / "channels/UCchan_tvart.jpg",
+        cache_dir / "playlists/PLlist.jpg",
     ]
+    for path in paths:
+        path.write_bytes(b"good")
 
+    video.download("https://v")
+    channel.download(("https://t", "https://b", "https://tv"))
+    playlist.download("https://p")
 
-def test_embed_video_art_no_thumb(cache_dir, fake_mp4):
-    """no cached thumb and no art, saved without covers"""
-    media = cache_dir.parent / "media"
-    (media / "UC").mkdir()
-    (media / "UC" / "abc.mp4").write_bytes(b"mp4")
+    assert [path.read_bytes() for path in paths] == [b"good"] * 5
 
-    ThumbManager("abc").embed_video_art(
-        {"media_url": "UC/abc.mp4", "channel": {"channel_id": "UC"}}
-    )
-    assert fake_mp4.instances[0].saved
-    assert not fake_mp4.instances[0]
+    # nothing there yet: the placeholder is better than nothing
+    paths[0].unlink()
+    video.download("https://v")
+    assert Image.open(paths[0]).size[0] == 32
 
 
 def test_progress():
@@ -375,25 +347,6 @@ def test_clean_up_nothing_to_delete(cache_dir):
     """empty cache folders"""
     ThumbValidator().clean_up()
     assert not os.listdir(cache_dir / "videos")
-
-
-@pytest.mark.django_db
-def test_embed_all(cache_dir, fake_mp4):
-    """every indexed video, missing media files are skipped"""
-    Channel.save_doc(channel_doc())
-    Video.save_doc(video_doc(youtube_id="vid1"))
-    Video.save_doc(video_doc(youtube_id="vid2"))
-    media = cache_dir.parent / "media" / CHANNEL_ID
-    media.mkdir()
-    (media / "vid1.mp4").write_bytes(b"mp4")
-    task = FakeTask()
-
-    ThumbFilesystem(task=task).embed()
-
-    assert [i.file_path for i in fake_mp4.instances] == [
-        str(media / "vid1.mp4")
-    ]
-    assert task.lines == ["Processing Videos 2/2"]
 
 
 def test_playlist_thumb_cropped(cache_dir, http):

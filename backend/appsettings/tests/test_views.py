@@ -2,6 +2,7 @@
 
 import json
 import zipfile
+from datetime import timedelta
 
 import pytest
 from appsettings import views, views_mb
@@ -12,6 +13,9 @@ from appsettings.src.membership import Membership
 from appsettings.src.snapshot import DbSnapshot
 from common.src.ta_redis import RedisArchivist
 from django.urls import reverse
+from django.utils import timezone
+from jobs.models import Lane
+from jobs.src.engine import ensure_lanes
 from requests.exceptions import JSONDecodeError
 from rest_framework import serializers
 from rest_framework.authtoken.models import Token
@@ -237,6 +241,19 @@ def test_cookie_put_valid(admin, cookie, settings):
     assert cookie["calls"] == [("set", "# Netscape"), ("validate",)]
 
 
+@pytest.mark.parametrize("valid", [True, False])
+def test_valid_cookie_ends_the_hold_of_the_downloads(admin, cookie, valid):
+    cookie["valid"] = valid
+    ensure_lanes()
+    until = timezone.now() + timedelta(hours=1)
+    Lane.objects.filter(pk="download").update(held_until=until)
+
+    admin.put(reverse("api-cookie"), {"cookie": "# Netscape"}, format="json")
+
+    held = Lane.objects.get(pk="download").held_until
+    assert held == (None if valid else until)
+
+
 def test_cookie_put_invalid(admin, cookie):
     cookie["valid"] = False
 
@@ -321,13 +338,17 @@ def test_snapshot_views(admin, snapshots):
 
 
 @pytest.mark.parametrize(
-    "url_name, task_name",
+    "url_name, task_name, extra",
     [
-        ("api-rescan-filesystem", "rescan_filesystem"),
-        ("api-manual-import", "manual_import"),
+        (
+            "api-rescan-filesystem",
+            "rescan_filesystem",
+            {"allow_large_removal": False},
+        ),
+        ("api-manual-import", "manual_import", {}),
     ],
 )
-def test_task_views(admin, started, url_name, task_name):
+def test_task_views(admin, started, url_name, task_name, extra):
     body = {"ignore_error": True, "prefer_local": False}
 
     response = admin.post(reverse(url_name), body, format="json")
@@ -336,7 +357,7 @@ def test_task_views(admin, started, url_name, task_name):
         "task_id": "t-1",
         "status": "PENDING",
     }
-    assert started == [(task_name, body)]
+    assert started == [(task_name, {**body, **extra})]
     assert admin.post(reverse(url_name), {}, format="json").status_code == 400
 
 

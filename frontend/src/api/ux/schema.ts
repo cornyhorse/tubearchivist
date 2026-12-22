@@ -1733,6 +1733,10 @@ export interface components {
       value: number;
       value_str?: string;
     };
+    /** @description subscribe or unsubscribe a list of channels */
+    ChannelBulkSubscribe: {
+      data: components['schemas']['ChannelSubscribeItem'][];
+    };
     /** @description videos of a channel by state */
     ChannelCounts: {
       downloaded: number;
@@ -1824,6 +1828,11 @@ export interface components {
       active_false: number | null;
       subscribed_true: number | null;
       subscribed_false: number | null;
+    };
+    /** @description subscribe or unsubscribe one channel */
+    ChannelSubscribeItem: {
+      channel_id: string;
+      channel_subscribed: boolean;
     };
     /**
      * @description * `videos` - videos
@@ -2564,11 +2573,11 @@ export interface components {
       refresh_batch_size?: number;
       /** @description pause between runs of item refreshes */
       refresh_pause_seconds?: number;
-      /** @description Emby tags offered in the UI, e.g. ['David'] */
+      /** @description Emby tags offered in the UI, e.g. ['Alex'] */
       known_tags?: string[];
       /** @description keep Emby playlists in step with the TA playlists (Emby) */
       playlists_enabled?: boolean;
-      /** @description Emby users who get every playlist, e.g. ['Matt']; users named by a playlist's tags get it too */
+      /** @description Emby users who get every playlist, e.g. ['Sam']; users named by a playlist's tags get it too */
       playlist_default_users?: string[];
       readonly last_notify: components['schemas']['LastNotify'] | null;
     };
@@ -2859,6 +2868,8 @@ export interface components {
       /** @description videos on YouTube, 1 for a video */
       video_count: number | null;
       subscribed: boolean;
+      /** @description what applies after subscribing without auto_download */
+      auto_download: boolean;
       known: components['schemas']['KnownCounts'];
       /** @description effective rule, null: everything */
       rule: components['schemas']['RuleRef'] | null;
@@ -2994,6 +3005,11 @@ export interface components {
     RescanFileSystemConfig: {
       ignore_error: boolean;
       prefer_local: boolean;
+      /**
+       * @description go on when an unusual number of videos is missing on disk
+       * @default false
+       */
+      allow_large_removal: boolean;
     };
     /**
      * @description * `pong` - pong
@@ -4396,14 +4412,21 @@ export interface operations {
       path?: never;
       cookie?: never;
     };
-    requestBody?: never;
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ChannelBulkSubscribe'];
+        'application/x-www-form-urlencoded': components['schemas']['ChannelBulkSubscribe'];
+        'multipart/form-data': components['schemas']['ChannelBulkSubscribe'];
+      };
+    };
     responses: {
-      /** @description No response body */
       200: {
         headers: {
           [name: string]: unknown;
         };
-        content?: never;
+        content: {
+          'application/json': components['schemas']['ChannelBulkSubscribe'];
+        };
       };
     };
   };
@@ -7201,6 +7224,24 @@ export interface operations {
         };
         content?: never;
       };
+      /** @description Invalid credentials */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Too many failures */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
     };
   };
   user_logout_create: {
@@ -7559,6 +7600,15 @@ export interface operations {
       };
       /** @description Bad request */
       400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Item not found */
+      404: {
         headers: {
           [name: string]: unknown;
         };

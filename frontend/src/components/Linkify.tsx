@@ -1,80 +1,42 @@
-import DOMPurify from 'dompurify';
+import { Fragment } from 'react';
+import linkifyText from '../functions/linkifyText';
 
 type LinkifyProps = {
   children: string;
-  ignoreLineBreak?: boolean;
   onTimestampClick?: (seconds: number) => void;
 };
 
-// source: https://www.js-craft.io/blog/react-detect-url-text-convert-link/
-const Linkify = ({ children, ignoreLineBreak = false, onTimestampClick }: LinkifyProps) => {
-  const isUrl = (word: string) => {
-    const urlPattern = /(https?:\/\/[^\s]+)/g;
-    return word.match(urlPattern);
-  };
-
-  const isTimestamp = (word: string) => {
-    const timestampPattern = /^(\d{1,}:)?(\d{1,2}):(\d{1,2})$/;
-    return word.match(timestampPattern);
-  };
-
-  const parseTimestamp = (timestamp: string): number => {
-    const parts = timestamp.split(':').map(part => parseInt(part, 10));
-
-    if (parts.length === 2) {
-      // MM:SS format
-      const [minutes, seconds] = parts;
-      return minutes * 60 + seconds;
-    }
-
-    if (parts.length === 3) {
-      // HH:MM:SS format
-      const [hours, minutes, seconds] = parts;
-      return hours * 3600 + minutes * 60 + seconds;
-    }
-
-    return 0;
-  };
-
-  const addMarkup = (word: string) => {
-    if (isUrl(word)) {
-      return `<a href="${word}" rel="noopener noreferrer" target="_blank">${word}</a>`;
-    }
-
-    if (isTimestamp(word) && onTimestampClick) {
-      const seconds = parseTimestamp(word);
-      return `<button type="button" class="timestamp-link" data-timestamp="${seconds}">${word}</button>`;
-    }
-
-    return word;
-  };
-
-  const handleClick = (event: React.MouseEvent<HTMLSpanElement>) => {
-    const target = event.target as HTMLElement;
-    if (target.classList.contains('timestamp-link') && onTimestampClick) {
-      const timestamp = target.getAttribute('data-timestamp');
-      if (timestamp) {
-        const seconds = parseInt(timestamp, 10);
-        onTimestampClick(seconds);
+/** plain text from YouTube with its links, timestamps and line breaks; never read as HTML */
+const Linkify = ({ children, onTimestampClick }: LinkifyProps) => (
+  <span>
+    {linkifyText(children).map((part, index) => {
+      if (part.kind === 'link') {
+        return (
+          <a key={index} href={part.text} rel="noopener noreferrer" target="_blank">
+            {part.text}
+          </a>
+        );
       }
-    }
-  };
-
-  let workingText = children;
-
-  if (!ignoreLineBreak) {
-    workingText = workingText.replaceAll('\n', ' <br/> ');
-  }
-
-  const words = workingText.split(' ');
-
-  const formatedWords = words.map(w => addMarkup(w));
-
-  const html = DOMPurify.sanitize(formatedWords.join(' '), {
-    ADD_ATTR: ['target'],
-  });
-
-  return <span dangerouslySetInnerHTML={{ __html: html }} onClick={handleClick} />;
-};
+      if (part.kind === 'timestamp' && onTimestampClick) {
+        return (
+          <button
+            key={index}
+            type="button"
+            className="timestamp-link"
+            onClick={() => onTimestampClick(part.seconds)}
+          >
+            {part.text}
+          </button>
+        );
+      }
+      return part.text.split('\n').map((line, row) => (
+        <Fragment key={`${index}-${row}`}>
+          {row > 0 && <br />}
+          {line}
+        </Fragment>
+      ));
+    })}
+  </span>
+);
 
 export default Linkify;

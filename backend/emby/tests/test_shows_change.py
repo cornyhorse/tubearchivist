@@ -81,7 +81,7 @@ class PagedHttp(FakeHttp):
         path = url.split("8096", 1)[1]
         params = kwargs.get("params") or {}
         if path == "/Users":
-            body = [{"Id": "d1", "Name": "David"}, {"Id": "m1", "Name": "M"}]
+            body = [{"Id": "d1", "Name": "Alex"}, {"Id": "m1", "Name": "M"}]
         else:
             user = path.split("/")[2]
             wanted = (
@@ -123,7 +123,7 @@ def test_watch_history_at_risk(server, monkeypatch):
 
     assert error is None
     assert at_risk == {
-        "David": [
+        "Alex": [
             "channels/Gone [UC1]/Season 2023/a.mkv",
             "playlists/PL [PL1]/Season 1/e.mp4",
         ]
@@ -157,7 +157,7 @@ CMD = "config.management.commands.ta_emby_migrate_layout."
 @pytest.mark.parametrize(
     "history, expected",
     [
-        (({"David": ["playlists/x.mp4"]}, None), "lost for David: 1 items"),
+        (({"Alex": ["playlists/x.mp4"]}, None), "lost for Alex: 1 items"),
         (({}, "can't reach"), "watch history not read: can't reach"),
         (({}, None), "no watch history on removed items"),
     ],
@@ -194,14 +194,14 @@ def test_migration_dry_run_compares_visibility(
     )
     monkeypatch.setattr(
         CMD + "before_state",
-        lambda client, tags, files: {"David": ({"v1"}, 2)},
+        lambda client, tags, files: {"Alex": ({"v1"}, 2)},
     )
     monkeypatch.setattr(CMD + "hand_set_metadata", lambda client: (0, []))
 
     output = run_dry("--dry-run")
 
     assert (
-        "[dry-run] visible to David: 1 videos now, 0 after, lost 1, gained 0, "
+        "[dry-run] visible to Alex: 1 videos now, 0 after, lost 1, gained 0, "
         "2 Emby items outside" in output
     )
     assert "[dry-run]   LOST v1" in output
@@ -238,7 +238,7 @@ def test_migration_lists_watch_history_on_renamed_files(
 
     def history(media):
         calls.append(media)
-        return ({"David": ["c/A/S1/old.mp4"]}, None) if media else ({}, None)
+        return ({"Alex": ["c/A/S1/old.mp4"]}, None) if media else ({}, None)
 
     monkeypatch.setattr(CMD + "watch_history_at_risk", history)
 
@@ -246,7 +246,7 @@ def test_migration_lists_watch_history_on_renamed_files(
 
     assert calls[-1] == ["c/A/S1/old.mp4"]
     assert "renamed files with watch history" in output
-    assert "[dry-run]   David: 1 items" in output
+    assert "[dry-run]   Alex: 1 items" in output
     assert "no watch history on removed items" in output
 
     # unreadable server: the renamed section stays out
@@ -272,7 +272,7 @@ def test_migration_tells_the_media_server(
     sync_all(library)
     from channel.models import Channel  # pylint: disable=C0415
 
-    Channel.objects.update(emby_tags=["David"])
+    Channel.objects.update(emby_tags=["Alex"])
     ConfigDocument.objects.filter(key=LAYOUT_KEY).update(value={"version": 2})
     monkeypatch.setattr(CMD + "before_state", lambda c, t, f: None)
     monkeypatch.setattr(CMD + "hand_set_metadata", lambda client: (0, []))
@@ -309,14 +309,14 @@ def fixture_layout2(server, library, settings_env, monkeypatch):
     return monkeypatch
 
 
-def lose_david(monkeypatch):
+def lose_alex(monkeypatch):
     monkeypatch.setattr(
-        CMD + "before_state", lambda c, t, f: {"David": ({"v1"}, 0)}
+        CMD + "before_state", lambda c, t, f: {"Alex": ({"v1"}, 0)}
     )
 
 
 def test_a_real_run_refuses_when_someone_would_lose_access(layout2):
-    lose_david(layout2)
+    lose_alex(layout2)
 
     with pytest.raises(CommandError, match="1 videos would lose access"):
         run_dry()
@@ -328,7 +328,7 @@ def test_a_real_run_refuses_when_someone_would_lose_access(layout2):
 
 
 def test_the_dry_run_says_a_real_run_would_refuse(layout2):
-    lose_david(layout2)
+    lose_alex(layout2)
 
     output = run_dry("--dry-run")
 
@@ -378,9 +378,7 @@ def test_hand_set_metadata_is_listed(layout2):
 
 
 def test_a_real_run_goes_on_when_nobody_loses_access(layout2):
-    layout2.setattr(
-        CMD + "before_state", lambda c, t, f: {"David": (set(), 0)}
-    )
+    layout2.setattr(CMD + "before_state", lambda c, t, f: {"Alex": (set(), 0)})
 
     run_dry()
 

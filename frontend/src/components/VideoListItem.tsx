@@ -4,8 +4,9 @@ import { VideoType } from '../pages/Home';
 import updateWatchedState from '../api/actions/updateWatchedState';
 import updateCustomPlaylist from '../api/actions/updateCustomPlaylist';
 import deleteVideoProgressById from '../api/actions/deleteVideoProgressById';
+import attempt from '../functions/attempt';
 import formatDate from '../functions/formatDates';
-import VideoThumbnail from './VideoThumbail';
+import VideoThumbnail from './VideoThumbnail';
 import { ViewStylesType } from '../configuration/constants/ViewStyle';
 import { useVideoSelectionStore } from '../stores/VideoSelectionStore';
 import Icon from './ux/Icon';
@@ -59,6 +60,13 @@ const VideoListItem = ({
     });
   };
 
+  /** a menu item: do it, then show the list as it is now */
+  const change = (action: () => Promise<unknown>) =>
+    attempt(async () => {
+      await action();
+      refreshVideoList(true);
+    });
+
   return (
     <article className={`video-item ${viewStyle} ${watched ? 'watched' : ''}`}>
       <div className="video-thumb">
@@ -106,10 +114,9 @@ const VideoListItem = ({
           <>
             <MenuItem
               icon="check"
-              onClick={async () => {
+              onClick={() => {
                 close();
-                await updateWatchedState({ id: video.youtube_id, is_watched: !watched });
-                refreshVideoList(true);
+                change(() => updateWatchedState({ id: video.youtube_id, is_watched: !watched }));
               }}
             >
               {watched ? 'Mark as not watched' : 'Mark as watched'}
@@ -117,10 +124,9 @@ const VideoListItem = ({
             {Number(progress) > 0 && (
               <MenuItem
                 icon="close"
-                onClick={async () => {
+                onClick={() => {
                   close();
-                  await deleteVideoProgressById(video.youtube_id);
-                  refreshVideoList(true);
+                  change(() => deleteVideoProgressById(video.youtube_id));
                 }}
               >
                 Forget where I stopped
@@ -131,10 +137,9 @@ const VideoListItem = ({
               MOVES.map(([action, label]) => (
                 <MenuItem
                   key={action}
-                  onClick={async () => {
+                  onClick={() => {
                     close();
-                    await updateCustomPlaylist(action, playlistId, video.youtube_id);
-                    refreshVideoList(true);
+                    change(() => updateCustomPlaylist(action, playlistId, video.youtube_id));
                   }}
                 >
                   {label}

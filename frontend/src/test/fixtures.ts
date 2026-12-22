@@ -69,6 +69,7 @@ export const previewItem = (changes: Partial<PreviewItem> = {}): PreviewItem => 
   thumb_url: null,
   video_count: 142,
   subscribed: false,
+  auto_download: false,
   known: { downloaded: 0, waiting: 0, ignored: 0 },
   rule: { scope: 'default', target_id: '', summary: 'No Shorts' },
   numbering: { scheme: 'date', source: 'channel' },
@@ -88,4 +89,5 @@ export const previewItem = (changes: Partial<PreviewItem> = {}): PreviewItem => 
 
 /** an ApiResponseType */
 export const ok = <T>(data: T, status = 200) => ({ data, status });
-export const notYet = { status: 501, error: { error: 'not built yet: jobs engine' } };
+/** what APIClient throws */
+export const failure = (status: number, message = 'boom') => ({ status, message });

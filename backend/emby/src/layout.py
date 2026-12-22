@@ -90,10 +90,8 @@ def episode_basename(
     return prefix + title
 
 
-def _read(path: Path | None) -> bytes | None:
-    if path and path.is_file():
-        return path.read_bytes()
-    return None
+def _has_image(path: Path | None) -> bool:
+    return bool(path and path.is_file() and path.stat().st_size)
 
 
 def plan_series(
@@ -128,9 +126,11 @@ def plan_series(
         ("fanart", series.fanart),
         ("banner", series.banner),
     ):
-        if data := _read(path):
+        if _has_image(path):
             desired.append(
-                DesiredFile(f"{base}/{role}.jpg", "data", sid, role, data=data)
+                DesiredFile(
+                    f"{base}/{role}.jpg", "data", sid, role, source=path
+                )
             )
         elif path:
             warnings.append(f"{sid}: no cached {role} at {path}")
@@ -154,10 +154,14 @@ def plan_series(
                 f"{stem}.nfo", "data", owner, "nfo", data=render_episode(info)
             )
         )
-        if thumb := _read(episode.thumb):
+        if _has_image(episode.thumb):
             desired.append(
                 DesiredFile(
-                    f"{stem}-thumb.jpg", "data", owner, "thumb", data=thumb
+                    f"{stem}-thumb.jpg",
+                    "data",
+                    owner,
+                    "thumb",
+                    source=episode.thumb,
                 )
             )
         else:

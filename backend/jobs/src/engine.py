@@ -8,6 +8,7 @@ Functionality:
 
 import traceback
 from datetime import datetime, timedelta
+from functools import partial
 
 from common.src.ta_redis import RedisBase
 from django.db import IntegrityError, transaction
@@ -23,11 +24,19 @@ from jobs.models import (
     Lane,
     Priority,
 )
+from jobs.src.background import repeat
 from jobs.src.context import JobContext
 from jobs.src.registry import LANES, Defer, JobError, get_spec
 
 # a running job without a sign of life for this long is presumed lost
-STALE_AFTER = timedelta(minutes=60)
+STALE_AFTER = timedelta(minutes=15)
+HEARTBEAT_INTERVAL = 30  # seconds
+# a job that was running at this many starts of the container isn't started
+# again: it may be what kills the container
+MAX_RESTARTS = 3
+# finished jobs are deleted after this long, failed ones later
+KEEP_FINISHED = timedelta(days=30)
+KEEP_FAILED = timedelta(days=90)
 RETRY_BACKOFF = 30  # seconds, doubled per attempt
 NEXT_PUMP_KEY = "jobs:next_pump"
 
@@ -64,8 +73,9 @@ def enqueue(
 ) -> tuple[Job, bool]:
     """
     queue a job, returns (job, merged)
-    a waiting job with the same key takes the higher priority and the newer
-    params instead of a second job being created; nothing is ever dropped
+    a waiting job with the same key takes the higher priority and the merged
+    params (see JobSpec.merge) instead of a second job being created;
+    nothing is ever dropped
     """
     spec = get_spec(job_type)
     key = dedupe_key or f"{job_type}:{target_id or ''}"
@@ -112,7 +122,8 @@ def _merge_or_create(key: str, fields: dict) -> tuple[Job, bool]:
         return Job.objects.create(dedupe_key=key, **fields), False
 
     existing.priority = max(existing.priority, fields["priority"])
-    existing.params = {**existing.params, **fields["params"]}
+    merge = get_spec(existing.type).merge
+    existing.params = merge(existing.params, fields["params"])
     if fields["target_title"]:
         existing.target_title = fields["target_title"]
     if fields["not_before"] is None:
@@ -125,7 +136,7 @@ def _merge_or_create(key: str, fields: dict) -> tuple[Job, bool]:
 def pump() -> list[int]:
     """start what can start in every lane; returns started job ids"""
     ensure_lanes()
-    _fail_stale()
+    _recover_lost()
     _cancel_orphans()
     started = []
     for name in Lane.objects.order_by("name").values_list("name", flat=True):
@@ -139,6 +150,9 @@ def _pump_lane(name: str) -> list[int]:
     with transaction.atomic():
         lane = Lane.objects.select_for_update().get(name=name)
         if lane.paused:
+            return []
+        if lane.held_until and lane.held_until > now:
+            _hold_queued(lane)
             return []
         running = Job.objects.filter(lane=name, status=JobStatus.RUNNING)
         free = lane.concurrency - running.count()
@@ -168,6 +182,7 @@ def _pump_lane(name: str) -> list[int]:
             job.started_at = now
             job.heartbeat_at = now
             job.finished_at = None
+            job.progress = None
             job.attempts += 1
             job.stop_requested = False
             job.stop_to = None
@@ -175,18 +190,50 @@ def _pump_lane(name: str) -> list[int]:
         if jobs:
             lane.last_started_at = now
             lane.save()
-        ids = [job.pk for job in jobs]
-        transaction.on_commit(lambda: _send(ids))
+        claims = {job.pk: _claim(job) for job in jobs}
+        transaction.on_commit(lambda: _send(claims))
 
-    return ids
+    return list(claims)
 
 
-def _send(ids: list[int]) -> None:
+def _hold_queued(lane: Lane) -> None:
+    """queued jobs of a held lane wait as long, and say why"""
+    Job.objects.filter(lane=lane.name, status=JobStatus.QUEUED).filter(
+        Q(not_before__isnull=True) | Q(not_before__lt=lane.held_until)
+    ).update(
+        not_before=lane.held_until, progress={"message": lane.held_reason}
+    )
+
+
+def release_lane(name: str) -> None:
+    """end a hold early: its reason is gone, or the user says so"""
+    with transaction.atomic():
+        lane = Lane.objects.select_for_update().filter(pk=name).first()
+        if not lane or not lane.held_until:
+            return
+        Job.objects.filter(
+            lane=name, status__in=WAITING, not_before=lane.held_until
+        ).update(not_before=None, progress=None)
+        lane.held_until = None
+        lane.held_reason = ""
+        lane.save()
+        transaction.on_commit(pump)
+
+
+def _claim(job: Job) -> float | None:
+    """
+    names one start of a job, so a message that was left in the broker
+    can't run a job that was started again since
+    """
+    return job.started_at.timestamp() if job.started_at else None
+
+
+def _send(claims: dict[int, float | None]) -> None:
     # pylint: disable=import-outside-toplevel
     from jobs.tasks import run_job
 
-    for job_id in ids:
-        run_job.delay(job_id)
+    for job_id, claim in claims.items():
+        run_job.delay(job_id, claim)
 
 
 def _schedule_next_pump() -> None:
@@ -225,16 +272,44 @@ def clear_next_pump() -> None:
     RedisBase().conn.delete(RedisBase.NAME_SPACE + NEXT_PUMP_KEY)
 
 
-def _fail_stale() -> None:
-    """running jobs whose worker vanished"""
-    cutoff = timezone.now() - STALE_AFTER
-    Job.objects.filter(
-        status=JobStatus.RUNNING, heartbeat_at__lt=cutoff
-    ).update(
-        status=JobStatus.FAILED,
-        error="worker lost: no sign of life for 60 minutes",
-        finished_at=timezone.now(),
+def _beat(job_id: int) -> None:
+    """sign of life of a running job"""
+    Job.objects.filter(pk=job_id, status=JobStatus.RUNNING).update(
+        heartbeat_at=timezone.now()
     )
+
+
+def _recover_lost() -> None:
+    """running jobs whose worker vanished: again, if attempts are left"""
+    minutes = int(STALE_AFTER.total_seconds() // 60)
+    with transaction.atomic():
+        lost = Job.objects.filter(
+            status=JobStatus.RUNNING,
+            heartbeat_at__lt=timezone.now() - STALE_AFTER,
+        ).select_for_update(skip_locked=True)
+        for job in lost:
+            _interrupted(
+                job,
+                job.attempts < job.max_attempts,
+                f"worker lost: no sign of life for {minutes} minutes",
+            )
+
+
+def _interrupted(job: Job, again: bool, reason: str) -> bool:
+    """
+    a job that ended without an outcome goes back to the queue if it may
+    run again, else it failed; True if requeued
+    """
+    if job.stop_requested:
+        _finished(job, None, stopped=True)
+        return False
+    job.error = reason
+    if again:
+        return _set_waiting(job, JobStatus.QUEUED)
+    job.status = JobStatus.FAILED
+    job.finished_at = timezone.now()
+    job.save()
+    return False
 
 
 def _cancel_orphans() -> None:
@@ -253,55 +328,122 @@ def recover_after_restart() -> int:
     """
     at startup, no job can be running: put them back in the queue
     returns the number of jobs requeued
+    a restart is not the job's fault and uses up no attempt; they have a
+    limit of their own, else a job that kills the container would do so for
+    ever
     """
     requeued = 0
     for job in Job.objects.filter(status=JobStatus.RUNNING):
         job.attempts = max(job.attempts - 1, 0)
-        if not _set_waiting(job, JobStatus.QUEUED):
-            continue
-        requeued += 1
+        job.restarts += 1
+        requeued += _interrupted(
+            job,
+            job.restarts < MAX_RESTARTS,
+            f"interrupted by {job.restarts} restarts",
+        )
     return requeued
 
 
-def execute(job_id: int) -> str | None:
-    """run a job claimed by pump, in a worker; returns the final status"""
+def prune_jobs() -> int:
+    """
+    delete old finished jobs, returns how many; a job that a remaining one
+    names as its parent or dependency stays with it
+    """
+    now = timezone.now()
+    old = Job.objects.filter(
+        Q(
+            status__in=[JobStatus.DONE, JobStatus.CANCELLED],
+            finished_at__lt=now - KEEP_FINISHED,
+        )
+        | Q(status=JobStatus.FAILED, finished_at__lt=now - KEEP_FAILED)
+    )
+    drop = set(old.values_list("pk", flat=True))
+    links = {
+        pk: named
+        for pk, *named in Job.objects.exclude(
+            parent__isnull=True, depends_on__isnull=True
+        ).values_list("pk", "parent_id", "depends_on_id")
+    }
+    staying = [pk for pk in links if pk not in drop]
+    while staying:
+        needed = drop.intersection(links.get(staying.pop(), []))
+        drop -= needed
+        staying.extend(needed)
+    old.filter(pk__in=drop).delete()
+    return len(drop)
+
+
+def execute(job_id: int, claim: float | None = None) -> str | None:
+    """
+    run a job claimed by pump, in a worker; returns the final status, None
+    if the job isn't (or no longer) this worker's to run
+    """
     job = Job.objects.filter(pk=job_id).first()
     if not job or job.status != JobStatus.RUNNING:
+        return None
+    if claim is not None and claim != _claim(job):
         return None
 
     spec = get_spec(job.type)
     ctx = JobContext(job, legacy_name=spec.legacy_name)
     try:
-        result = spec.handler(ctx)
+        with repeat(partial(_beat, job.pk), HEARTBEAT_INTERVAL):
+            result = spec.handler(ctx)
     except Defer as defer:
-        job.attempts -= 1
-        job.not_before = timezone.now() + timedelta(seconds=defer.seconds)
-        job.progress = {"message": str(defer)}
-        _set_waiting(job, JobStatus.QUEUED)
-        status = JobStatus.QUEUED
+        end = partial(_deferred, job, defer)
     except Exception as err:  # pylint: disable=broad-exception-caught
         if not isinstance(err, JobError):
             traceback.print_exc()
-        status = _failed(job, f"{err}" or err.__class__.__name__)
+        end = partial(_failed, job, f"{err}" or err.__class__.__name__)
     else:
-        status = _finished(job, result)
+        end = partial(_finished, job, result, ctx.stopped)
 
+    if not Job.objects.filter(
+        pk=job.pk, status=JobStatus.RUNNING, started_at=job.started_at
+    ).exists():
+        # declared lost meanwhile: the outcome belongs to the next start
+        return None
+    status = end()
     if spec.notify:
         _notify(spec.legacy_name, job)
     pump()
     return status
 
 
-def _finished(job: Job, result) -> str:
+def _deferred(job: Job, defer: Defer) -> str:
+    """back in the queue for later, with its lane if the reason is shared"""
+    job.refresh_from_db(fields=["stop_requested", "stop_to"])
+    if job.stop_requested:
+        return _finished(job, None, stopped=True)
+    until = timezone.now() + timedelta(seconds=defer.seconds)
+    message = {"message": str(defer)}
+    if defer.hold_lane:
+        # the next pump holds the queued jobs, and those added later
+        Lane.objects.filter(pk=job.lane).exclude(held_until__gt=until).update(
+            held_until=until, held_reason=str(defer)
+        )
+    job.attempts -= 1
+    job.not_before = until
+    job.progress = message
+    if _set_waiting(job, JobStatus.QUEUED):
+        return JobStatus.QUEUED
+    return JobStatus.CANCELLED
+
+
+def _finished(job: Job, result, stopped: bool) -> str:
+    """
+    stopped: the handler was told to stop; one that never asked did all
+    its work, whatever was requested meanwhile
+    """
     job.refresh_from_db(fields=["stop_requested", "stop_to"])
     job.result = result
     job.finished_at = timezone.now()
-    if job.stop_requested and job.stop_to == JobStatus.PAUSED:
+    if stopped and job.stop_to == JobStatus.PAUSED:
         job.finished_at = None
         if _set_waiting(job, JobStatus.PAUSED):
             return JobStatus.PAUSED
         return JobStatus.CANCELLED
-    if job.stop_requested:
+    if stopped:
         job.status = JobStatus.CANCELLED
         job.error = "stopped"
     else:
@@ -317,6 +459,7 @@ def _failed(job: Job, error: str) -> str:
     if job.attempts < job.max_attempts and not job.stop_requested:
         delay = RETRY_BACKOFF * 2 ** (job.attempts - 1)
         job.not_before = timezone.now() + timedelta(seconds=delay)
+        job.progress = None
         if _set_waiting(job, JobStatus.QUEUED):
             return JobStatus.QUEUED
         return JobStatus.CANCELLED
@@ -342,6 +485,7 @@ def _set_waiting(job: Job, status: str) -> bool:
     except IntegrityError:
         other = Job.objects.get(dedupe_key=job.dedupe_key, status__in=WAITING)
         other.priority = max(other.priority, job.priority)
+        other.params = get_spec(job.type).merge(job.params, other.params)
         other.merged += 1
         other.save()
         Job.objects.filter(pk=job.pk).update(
@@ -382,6 +526,14 @@ def describe_result(job: Job) -> str:
 # actions
 
 
+def _can_stop(job: Job) -> bool:
+    """its handler looks at a stop while it runs; False for unknown types"""
+    try:
+        return get_spec(job.type).stoppable
+    except KeyError:
+        return False
+
+
 def allowed_actions(job: Job) -> list[str]:
     """actions that apply to the job now"""
     order = ["move_to_top", "move_up", "move_down", "move_to_bottom"]
@@ -393,7 +545,9 @@ def allowed_actions(job: Job) -> list[str]:
         JobStatus.CANCELLED: ["retry"],
         JobStatus.DONE: [],
     }
-    if job.status == JobStatus.RUNNING and job.stop_requested:
+    if job.status == JobStatus.RUNNING and (
+        job.stop_requested or not _can_stop(job)
+    ):
         return []
     return by_status[job.status]
 
@@ -403,13 +557,20 @@ def apply_action(job_id: int, action: str) -> Job:
     with transaction.atomic():
         job = Job.objects.select_for_update().get(pk=job_id)
         if action not in allowed_actions(job):
-            raise ActionNotAllowed(
-                f"can't {action.replace('_', ' ')} a {job.status} job"
-            )
+            raise ActionNotAllowed(_why_not(job, action))
         job = ACTIONS[action](job)
 
     transaction.on_commit(pump)
     return job
+
+
+def _why_not(job: Job, action: str) -> str:
+    words = action.replace("_", " ")
+    if job.status == JobStatus.RUNNING and action in ("stop", "pause"):
+        if job.stop_requested:
+            return "the job is stopping already"
+        return f"can't {words} this job once it runs, it has to end by itself"
+    return f"can't {words} a {job.status} job"
 
 
 def _stop(job: Job, to: str = JobStatus.CANCELLED) -> Job:
@@ -443,6 +604,7 @@ def _resume(job: Job) -> Job:
 
 def _retry(job: Job) -> Job:
     job.attempts = 0
+    job.restarts = 0
     job.error = None
     job.result = None
     job.progress = None

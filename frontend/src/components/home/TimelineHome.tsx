@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom';
 import Routes from '../../configuration/routes/RouteList';
 import { VideoType } from '../../pages/Home';
 import { groupByDay } from '../../functions/groupVideos';
-import VideoThumbnail from '../VideoThumbail';
+import VideoThumbnail from '../VideoThumbnail';
 import { WatchedToggle } from './VideoBits';
 
 /** layout B: downloads by day, then by channel, as compact rows */

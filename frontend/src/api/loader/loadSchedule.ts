@@ -13,7 +13,7 @@ type ScheduleType = {
   };
 };
 
-export type ScheduleResponseType = ScheduleType[];
+type ScheduleResponseType = ScheduleType[];
 
 const loadSchedule = async () => {
   return APIClient<ScheduleResponseType>('/api/task/schedule/');

@@ -18,6 +18,7 @@ from common.src.env_settings import EnvironmentSettings
 from common.src.helper import ta_host_parser
 from common.src.ta_redis import RedisArchivist
 from corsheaders.defaults import default_headers
+from redis.exceptions import RedisError
 
 try:
     from dotenv import load_dotenv
@@ -148,10 +149,9 @@ AUTH_USER_MODEL = "user.Account"
 
 # Configure Authentication Backend Combinations
 _login_auth_mode = (environ.get("TA_LOGIN_AUTH_MODE") or "single").casefold()
+AUTHENTICATION_BACKENDS: tuple = ("django.contrib.auth.backends.ModelBackend",)
 if _login_auth_mode == "local":
-    AUTHENTICATION_BACKENDS: tuple = (
-        "django.contrib.auth.backends.ModelBackend",
-    )
+    pass
 elif _login_auth_mode == "ldap":
     AUTHENTICATION_BACKENDS = ("django_auth_ldap.backend.LDAPBackend",)
     from .ldap_settings import *  # noqa: F403 F401
@@ -179,8 +179,7 @@ elif _login_auth_mode == "forwardauth_local":
     )
     MIDDLEWARE.append("user.src.remote_user_auth.TrustedRemoteUserMiddleware")
 else:
-    # If none of these cases match, AUTHENTICATION_BACKENDS is unset, which
-    # means the ModelBackend should be used by default
+    # If none of these cases match, the ModelBackend above is used
     if bool(environ.get("TA_LDAP")):
         AUTHENTICATION_BACKENDS = ("django_auth_ldap.backend.LDAPBackend",)
         from .ldap_settings import *  # noqa: F403 F401
@@ -191,6 +190,12 @@ else:
             "django.contrib.auth.backends.RemoteUserBackend",
         )
         MIDDLEWARE.append("user.src.remote_user_auth.HttpRemoteUserMiddleware")
+
+# limits failed password logins, must stay the first backend
+AUTHENTICATION_BACKENDS = (
+    "user.src.login_limit.LoginLimitBackend",
+    *AUTHENTICATION_BACKENDS,
+)
 
 # Internationalization
 # https://docs.djangoproject.com/en/3.2/topics/i18n/
@@ -249,8 +254,8 @@ FORK_VERSION = environ.get("TA_FORK_VERSION") or "fork-dev"
 TA_START = None
 try:
     TA_START = RedisArchivist().get_message_str("STARTTIMESTAMP")
-except ValueError:
-    # fails in unittests bootstrap
+except (ValueError, RedisError):
+    # no redis yet: unittests bootstrap, or ta_connection still waits for it
     pass
 
 # API
@@ -305,7 +310,8 @@ LOGGING = {
     "loggers": {
         "apprise": {
             "handlers": ["console"],
-            "level": "DEBUG",
+            # at DEBUG it logs notification urls with their tokens
+            "level": "INFO",
             "propagate": True,
         },
     },

@@ -1,17 +1,10 @@
 """task results in redis and task commands"""
 
-from types import SimpleNamespace
-
 import pytest
 import task.tasks  # noqa: F401 pylint: disable=unused-import
 from common.src.ta_redis import TaskRedis
 from task.celery import app as celery_app
 from task.src.task_manager import TaskCommand, TaskManager
-
-
-def fake_task(name="download_pending", task_id="task-1"):
-    """the parts of a bound task the manager reads"""
-    return SimpleNamespace(name=name, request=SimpleNamespace(id=task_id))
 
 
 def test_empty(redis_ns):
@@ -20,42 +13,30 @@ def test_empty(redis_ns):
 
     assert manager.get_all_results() is False
     assert manager.get_tasks_by_name("download_pending") is False
-    assert manager.is_pending(fake_task()) is False
-    assert manager.get_pending("download_pending") is False
     assert manager.get_task("nope") == {}
     assert manager.fail_pending() is None
 
 
-def test_init_pending_and_fail(redis_ns):
+def test_fail_pending(redis_ns):
     # pylint: disable=unused-argument
     manager = TaskManager()
-    manager.init(fake_task())
-    manager.init(fake_task(name="run_backup", task_id="task-2"))
-    TaskRedis().set_key("task-3", {"status": "SUCCESS", "task_id": "task-3"})
-
-    assert manager.is_pending(fake_task()) is True
-    assert manager.is_pending(fake_task(name="thumbnail_check")) is False
-    assert [i["task_id"] for i in manager.get_pending("run_backup")] == [
-        "task-2"
-    ]
-    assert len(manager.get_all_results()) == 3
+    for task_id, status in [("task-1", "PENDING"), ("task-3", "SUCCESS")]:
+        TaskRedis().set_key(task_id, {"status": status, "task_id": task_id})
+    assert len(manager.get_all_results()) == 2
 
     manager.fail_pending()
 
     assert manager.get_task("task-1")["status"] == "FAILED"
     assert manager.get_task("task-3")["status"] == "SUCCESS"
-    assert manager.is_pending(fake_task()) is False
 
 
 def test_stop_command(redis_ns, capsys):
     # pylint: disable=unused-argument
-    manager = TaskManager()
-    manager.init(fake_task())
-    assert manager.is_stopped("task-1") is False
+    TaskRedis().set_key("task-1", {"status": "PENDING", "task_id": "task-1"})
 
     TaskCommand().stop("task-1")
 
-    assert manager.is_stopped("task-1") is True
+    assert TaskManager().get_task("task-1")["command"] == "STOP"
     assert "received STOP signal" in capsys.readouterr().out
 
 

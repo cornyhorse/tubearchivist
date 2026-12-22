@@ -1,7 +1,10 @@
 """forwardauth_local: the proxy's user header, trusted proxies only"""
 
+import runpy
+from pathlib import Path
+
 import pytest
-from django.contrib.auth import authenticate
+from django.contrib.auth import authenticate, login
 from django.contrib.auth.middleware import AuthenticationMiddleware
 from django.contrib.sessions.middleware import SessionMiddleware
 from django.test import RequestFactory
@@ -15,11 +18,14 @@ from user.src.remote_user_auth import (
 
 pytestmark = pytest.mark.django_db
 
+BACKEND_START = (
+    Path(__file__).resolve().parents[3] / "docker_assets" / "backend_start.py"
+)
 BACKENDS = (
     "user.src.remote_user_auth.TrustedRemoteUserBackend",
     "django.contrib.auth.backends.ModelBackend",
 )
-NAS = "192.168.17.16"
+PROXY = "192.0.2.16"
 
 
 def ok(_request):
@@ -27,7 +33,7 @@ def ok(_request):
 
 
 def make_request(
-    header=None, real_ip=NAS, remote_addr="127.0.0.1", session=None
+    header=None, real_ip=PROXY, remote_addr="127.0.0.1", session=None
 ):
     """a request as TA's nginx forwards it, with session and request.user"""
     meta = {"REMOTE_ADDR": remote_addr}
@@ -49,7 +55,7 @@ def fixture_mode(settings):
     """forwardauth_local settings for every test; tests change them"""
     settings.AUTHENTICATION_BACKENDS = BACKENDS
     settings.TA_AUTH_PROXY_USERNAME_HEADER = "X-Authentik-Username"
-    settings.TA_AUTH_PROXY_TRUSTED_IPS = f"{NAS}/32, 10.0.0.0/8"
+    settings.TA_AUTH_PROXY_TRUSTED_IPS = f"{PROXY}/32, 10.0.0.0/8"
     settings.TA_AUTH_PROXY_CREATE_USERS = False
     return settings
 
@@ -75,10 +81,10 @@ def test_trusted_proxy_header_signs_in(matt):
 @pytest.mark.parametrize(
     "real_ip, remote_addr",
     [
-        ("192.168.17.99", "127.0.0.1"),  # not a trusted proxy
+        ("192.0.2.99", "127.0.0.1"),  # not a trusted proxy
         (None, "127.0.0.1"),  # no X-Real-IP from TA's nginx
         ("not-an-address", "127.0.0.1"),
-        (NAS, "192.168.17.99"),  # straight to Django, not through nginx
+        (PROXY, "192.0.2.99"),  # straight to Django, not through nginx
     ],
 )
 def test_untrusted_header_is_ignored(matt, real_ip, remote_addr):
@@ -126,11 +132,11 @@ def test_same_user_is_left_alone(matt):
 
 
 def test_different_header_user_switches_session(matt):
-    other = Account.objects.create_user("david", "pw")
+    other = Account.objects.create_user("alex", "pw")
     signed_in = run(make_request(header="matt"))
     session = dict(signed_in.session.items())
 
-    request = run(make_request(header="david", session=session))
+    request = run(make_request(header="alex", session=session))
 
     assert request.user == other
 
@@ -170,10 +176,33 @@ def test_meta_key(header, key):
 
 
 def test_parse_networks_and_address_in():
-    networks = parse_networks(" 192.168.17.16 ,, 10.0.0.0/8,::1 ")
+    networks = parse_networks(" 192.0.2.16 ,, 10.0.0.0/8,::1 ")
 
     assert len(networks) == 3
     assert address_in(networks, "10.1.2.3")
     assert address_in(networks, "::1")
-    assert not address_in(networks, "192.168.17.17")
+    assert not address_in(networks, "192.0.2.17")
     assert not address_in(networks, "")
+
+
+def test_unknown_header_user_keeps_the_password_session(matt):
+    """signed in with the form as someone TA knows, header names another"""
+    signed_in = make_request()
+    signed_in.user = matt
+    login(signed_in, matt, backend=BACKENDS[1])
+    session = dict(signed_in.session.items())
+
+    request = run(make_request(header="stranger", session=session))
+
+    assert request.user == matt
+    assert request.session["_auth_user_id"] == str(matt.pk)
+
+
+def test_uvicorn_keeps_nginx_as_remote_address(monkeypatch):
+    """its proxy_headers would replace REMOTE_ADDR with the outer proxy"""
+    calls = []
+    monkeypatch.setattr("uvicorn.run", lambda *_a, **kw: calls.append(kw))
+    runpy.run_path(str(BACKEND_START), run_name="__main__")
+
+    assert calls[0]["proxy_headers"] is False
+    assert calls[0]["host"] == "127.0.0.1"

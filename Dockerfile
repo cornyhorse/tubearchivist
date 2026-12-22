@@ -3,7 +3,7 @@
 
 FROM node:24.14.1-alpine AS npm-builder
 COPY frontend/package.json frontend/package-lock.json /
-RUN npm i
+RUN npm ci
 
 FROM node:24.14.1-alpine AS node-builder
 

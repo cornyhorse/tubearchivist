@@ -1,8 +1,8 @@
 import { Link, useSearchParams } from 'react-router-dom';
 import Routes from '../configuration/routes/RouteList';
 import Icon from './ux/Icon';
-import Linkify from './Linkify';
-import VideoThumbnail from './VideoThumbail';
+import Highlighted from './Highlighted';
+import VideoThumbnail from './VideoThumbnail';
 
 export type SubtitleListType = {
   subtitle_index: number;
@@ -63,7 +63,7 @@ const SubtitleList = ({ subtitleList }: SubtitleListProps) => {
             </Link>
             <div>
               <p className="subtitle-line">
-                <Linkify ignoreLineBreak>{subtitle.subtitle_line}</Linkify>
+                <Highlighted>{subtitle.subtitle_line}</Highlighted>
               </p>
               <p className="video-title">
                 <Link to={moment}>{subtitle.title}</Link>

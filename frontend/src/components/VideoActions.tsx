@@ -8,7 +8,7 @@ import updateWatchedState from '../api/actions/updateWatchedState';
 import { PlaylistType } from '../api/loader/loadPlaylistById';
 import getApiUrl from '../configuration/getApiUrl';
 import Routes from '../configuration/routes/RouteList';
-import apiFailure from '../functions/apiFailure';
+import attempt from '../functions/attempt';
 import useIsAdmin from '../functions/useIsAdmin';
 import { VideoType } from '../pages/Home';
 import ConfirmDialog from './ux/ConfirmDialog';
@@ -57,14 +57,16 @@ const VideoActions = ({ video, customPlaylists, onChanged }: VideoActionsProps) 
                       <input
                         type="checkbox"
                         checked={included}
-                        onChange={async () => {
-                          await updateCustomPlaylist(
-                            included ? 'remove' : 'create',
-                            playlist.playlist_id,
-                            videoId,
-                          );
-                          onChanged();
-                        }}
+                        onChange={() =>
+                          attempt(async () => {
+                            await updateCustomPlaylist(
+                              included ? 'remove' : 'create',
+                              playlist.playlist_id,
+                              videoId,
+                            );
+                            onChanged();
+                          })
+                        }
                       />
                       <span>{playlist.playlist_name}</span>
                     </label>
@@ -105,10 +107,12 @@ const VideoActions = ({ video, customPlaylists, onChanged }: VideoActionsProps) 
                 {isAdmin && !archived && (
                   <MenuItem
                     title="Read the title, description and counts from YouTube again"
-                    onClick={async () => {
+                    onClick={() => {
                       close();
-                      await queueReindex([videoId], 'video');
-                      setMessage('Refreshing the metadata from YouTube.');
+                      attempt(async () => {
+                        await queueReindex([videoId], 'video');
+                        setMessage('Refreshing the metadata from YouTube.');
+                      });
                     }}
                   >
                     Refresh metadata
@@ -150,9 +154,8 @@ const VideoActions = ({ video, customPlaylists, onChanged }: VideoActionsProps) 
               label: 'Delete video',
               danger: true,
               run: async () => {
-                const result = await deleteVideo(videoId);
-                if (apiFailure(result) === null) toChannel();
-                return result;
+                await deleteVideo(videoId);
+                toChannel();
               },
             },
             {
@@ -160,13 +163,10 @@ const VideoActions = ({ video, customPlaylists, onChanged }: VideoActionsProps) 
               danger: true,
               run: async () => {
                 // deleted first: a video that is still in the archive can't be ignored
-                const result = await deleteVideo(videoId);
-                if (apiFailure(result) !== null) return result;
-                const problem = await updateDownloadQueueStatusById(videoId, 'ignore-force').then(
-                  apiFailure,
-                  () => 'it couldn’t be reached',
-                );
-                if (problem !== null) {
+                await deleteVideo(videoId);
+                try {
+                  await updateDownloadQueueStatusById(videoId, 'ignore-force');
+                } catch {
                   setDeletedNotIgnored(true);
                   return;
                 }

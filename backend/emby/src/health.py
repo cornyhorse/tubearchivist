@@ -1,6 +1,6 @@
 """
 Functionality:
-- periodic health check of the Emby sync (review E1, Matt 2026-10-11):
+- periodic health check of the Emby sync (review E1):
   detect a sync that is stuck or failing, repair what is safe to repair,
   and report the rest so it can be notified
 - detects: no successful sync_all for max_age_hours while runs keep
@@ -123,7 +123,6 @@ def _stale_success(state: dict, max_age_hours: float) -> str | None:
     run since then did not succeed and it is older than max_age_hours,
     else None. A sync only runs when something changed (downloads, edits,
     a schedule), so a quiet day with no runs is healthy, not stale
-    (Matt 2026-11-25: alarms every hour after six quiet hours)
     """
     last = state.get("last_success")
     if not last:

@@ -71,18 +71,18 @@ describe('PlaylistTable', () => {
   it('shows who sees each playlist and saves a tag switch', async () => {
     saveEmbyTags.mockResolvedValue({ status: 200 });
     const onChanged = vi.fn();
-    renderTable({ embyTags: ['David'], onChanged });
+    renderTable({ embyTags: ['Kids'], onChanged });
     const [, first, second, custom] = screen.getAllByRole('row');
     expect(screen.getByRole('columnheader', { name: /Visible to/ })).toBeTruthy();
     expect(within(custom).queryByRole('switch', { name: /Visible to/ })).toBeNull();
-    const tagged = within(first).getByRole('switch', { name: 'Visible to David: Rides' });
-    const untagged = within(second).getByRole('switch', { name: 'Visible to David: Old' });
+    const tagged = within(first).getByRole('switch', { name: 'Visible to Kids: Rides' });
+    const untagged = within(second).getByRole('switch', { name: 'Visible to Kids: Old' });
     expect((tagged as HTMLInputElement).checked).toBe(false);
 
     fireEvent.click(untagged);
 
     await waitFor(() => expect(onChanged).toHaveBeenCalled());
-    expect(saveEmbyTags).toHaveBeenCalledWith('playlist', 'PL2', ['David']);
+    expect(saveEmbyTags).toHaveBeenCalledWith('playlist', 'PL2', ['Kids']);
   });
 
   it('shows the Emby playlist switch, on unless off, and saves it', async () => {

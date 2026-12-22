@@ -12,7 +12,7 @@ from download.src.thumbnails import ThumbValidator
 from emby.src.sync import EmbyPaths, sync_all
 from rest_framework.test import APIClient
 from video.models import Video
-from video.src import meta_embed
+from video.src import index, meta_embed
 from video.src.index import YoutubeVideo
 from video.src.meta_embed import MetadataEmbed
 
@@ -135,7 +135,8 @@ def test_delete_removes_our_copy_only(client, archived):
 def test_embed_never_writes_into_archived_files(
     archived, app_config, monkeypatch
 ):
-    del archived
+    _, placed = archived
+    before = placed.read_bytes()
     video = YoutubeVideo(ARCH)
     app_config["downloads"]["add_metadata"] = True
     video.config = app_config
@@ -143,10 +144,11 @@ def test_embed_never_writes_into_archived_files(
     def never(*args):
         raise AssertionError("wrote into an archived file")
 
-    monkeypatch.setattr(video, "_embed_text_data", never)
-    monkeypatch.setattr(video, "_embed_artwork", never)
+    monkeypatch.setattr(index, "write_tags", never)
 
     video.embed_metadata()
+
+    assert placed.read_bytes() == before
 
 
 def test_bulk_embed_skips_archived(archived, monkeypatch):

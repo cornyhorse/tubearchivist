@@ -76,7 +76,7 @@ def ta_visible(tag: str) -> set[str]:
         if any(t.casefold() == folded for t in c.emby_tags)
     ]
     ids = set(
-        Video.objects.filter(active=True, channel_id__in=channels).values_list(
+        Video.objects.filter(channel_id__in=channels).values_list(
             "youtube_id", flat=True
         )
     )
@@ -87,7 +87,7 @@ def ta_visible(tag: str) -> set[str]:
         if any(t.casefold() == folded for t in e.playlist.emby_tags)
     ]
     ids |= set(
-        Video.objects.filter(active=True, youtube_id__in=wanted).values_list(
+        Video.objects.filter(youtube_id__in=wanted).values_list(
             "youtube_id", flat=True
         )
     )

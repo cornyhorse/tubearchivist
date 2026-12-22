@@ -160,7 +160,7 @@ def test_emby_sync_tells_the_media_server(library, monkeypatch):
     assert not Job.objects.filter(type="media_refresh_items").exists()
 
     # a tag taken away rewrites the tvshow.nfo: Emby must be told to read it
-    Channel.objects.update(emby_tags=["David"])
+    Channel.objects.update(emby_tags=["Alex"])
     run("ta_emby_sync", str(out))
     assert Job.objects.filter(type="media_refresh_items").exists()
     refresh = RedisBase().conn.smembers(

@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom';
 import { VideoNavResponseType } from '../api/loader/loadVideoNav';
 import Routes from '../configuration/routes/RouteList';
 import ToggleConfig from './ToggleConfig';
-import VideoThumbnail from './VideoThumbail';
+import VideoThumbnail from './VideoThumbnail';
 
 type PlaylistNavProps = {
   nav: VideoNavResponseType;

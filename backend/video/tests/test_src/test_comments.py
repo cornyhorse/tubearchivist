@@ -3,6 +3,8 @@
 from unittest import mock
 
 import pytest
+from common.src.ta_redis import RedisQueue
+from common.tests.docs import video_doc
 from video.models import Comment, CommentRefresh, Video
 from video.src.comments import CommentList, Comments
 from video.tests.conftest import set_config
@@ -126,19 +128,24 @@ def test_build_json_no_comments(enabled):
     assert comments.json_data["comment_comments"] == []
 
 
-def test_delete_and_get_missing(enabled, video):
-    comments = Comments(video.youtube_id, config=enabled)
-    comments.json_data = {
-        "comment_comments": [{"comment_id": "c1"}],
-        "comment_last_refresh": 1700000000,
-    }
-    comments.upload_comments()
-    assert Comment.objects.exists() and CommentRefresh.objects.exists()
-
-    comments.delete_comments()
-    assert not Comment.objects.exists()
-    assert not CommentRefresh.objects.exists()
+def test_get_missing(app_config, video):
+    comments = Comments(video.youtube_id, config=app_config)
     assert comments.get_comments() is False
+
+
+def test_comment_without_time(enabled, video):
+    """YouTube can leave out most of a comment, that's not an error"""
+    raw = {"id": "c2", "text": "hi"}
+    patcher, _ = _patch_yt({"channel_id": "UC1", "comments": [raw, _raw()]})
+    try:
+        Comments(video.youtube_id, config=enabled).build_json(upload=True)
+    finally:
+        patcher.stop()
+
+    stored = Comment.objects.get(comment_id="c2")
+    assert stored.timestamp is None
+    assert stored.author == "Unknown"
+    assert Comment.objects.count() == 2
 
 
 class TestReindex:
@@ -184,7 +191,6 @@ class TestCommentList:
 
         info = {
             video.youtube_id: {"channel_id": "UC1", "comments": [_raw()]},
-            "missing1234": None,
         }
         with mock.patch("video.src.comments.YtWrap") as yt_wrap:
             yt_wrap.return_value.extract.side_effect = lambda i: (
@@ -200,14 +206,43 @@ class TestCommentList:
             "Add comments for new videos 2/2",
         ]
 
-    def test_index_without_task(self, enabled, redis):
+    def test_index_without_task(self, enabled, video, redis):
         del enabled, redis
         comment_list = CommentList()
-        comment_list.add(["missing1234"])
+        comment_list.add([video.youtube_id])
         with mock.patch("video.src.comments.YtWrap") as yt_wrap:
             yt_wrap.return_value.extract.return_value = (None, None)
             comment_list.index()
         yt_wrap.return_value.extract.assert_called_once()
+
+    def test_index_one_fails(self, enabled, video, redis):
+        """the others are still indexed"""
+        del enabled, redis
+        Video.save_doc(video_doc(youtube_id="vid00000002"))
+        comment_list = CommentList()
+        comment_list.add([video.youtube_id, "vid00000002"])
+        with mock.patch("video.src.comments.YtWrap") as yt_wrap:
+            yt_wrap.return_value.extract.side_effect = [
+                ({"comments": "broken"}, None),
+                ({"channel_id": "UC1", "comments": [_raw()]}, None),
+            ]
+            comment_list.index()
+
+        assert Comment.objects.get().video_id == "vid00000002"
+
+    def test_index_no_connection(self, enabled, video, redis):
+        """what wasn't done stays queued"""
+        del enabled, redis
+        comment_list = CommentList()
+        comment_list.add([video.youtube_id])
+        with mock.patch("video.src.comments.YtWrap") as yt_wrap:
+            yt_wrap.return_value.extract.side_effect = ConnectionError
+            with pytest.raises(ConnectionError):
+                comment_list.index()
+
+        assert RedisQueue(comment_list.COMMENT_QUEUE).get_all() == [
+            video.youtube_id
+        ]
 
 
 def test_upload_drops_duplicate_comment_ids(enabled, video):

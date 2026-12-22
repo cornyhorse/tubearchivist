@@ -274,3 +274,49 @@ def test_cache_only_for_handles():
     assert Parser._get_cached(url) is None
     Parser._set_cache(url, "UCx")
     assert RedisArchivist().list_keys("channel:handlesearch") == []
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://youtube.com@internal/path",
+        "http://www.youtube.com:secret@internal/path",
+        "http://internal/?x=youtube.com",
+        "https://youtube.com.evil.example/@tomscottgo",
+        "https://notyoutube.com/@tomscottgo",
+        "https://www.youtube.com:8443/@tomscottgo",
+        "ftp://www.youtube.com/@tomscottgo",
+        "https://youtu.be@internal/7DKv5H5Frt0",
+    ],
+)
+def test_lookalike_urls_are_never_requested(url, fake_yt):
+    with pytest.raises(ValueError, match="invalid domain"):
+        Parser(url, use_cache=False).parse()
+    assert not fake_yt.calls
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://m.youtube.com/@tomscottgo?next=http://internal/",
+        "https://YouTube.com/@tomscottgo#x",
+        "@tomscottgo",
+    ],
+)
+def test_channel_lookup_always_asks_youtube(url, fake_yt):
+    assert Parser(url, use_cache=False).parse()[0]["type"] == "channel"
+    assert fake_yt.calls == ["https://www.youtube.com/@tomscottgo"]
+
+
+def test_handle_cannot_add_a_query(fake_yt):
+    with pytest.raises(ValueError, match="failed to retrieve"):
+        Parser("@x?q=http://internal/", use_cache=False).parse()
+    assert fake_yt.calls == [
+        "https://www.youtube.com/@x%3Fq%3Dhttp%3A//internal/"
+    ]
+
+
+@pytest.mark.parametrize("path", ["shorts", "channel/", "live/"])
+def test_url_without_an_id(path):
+    with pytest.raises(ValueError, match="not a valid id_str"):
+        Parser(f"https://www.youtube.com/{path}").parse()

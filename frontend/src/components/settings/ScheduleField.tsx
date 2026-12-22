@@ -2,12 +2,12 @@ import { useId, useState } from 'react';
 import {
   describeSchedule,
   formatNextRun,
-  nextRun,
   parseSchedule,
   presetToCron,
   SchedulePreset,
   WEEKDAYS,
 } from '../../functions/cron';
+import errorText from '../../functions/errorText';
 import { SettingRow } from './SettingField';
 
 export type ScheduleExtra = {
@@ -24,7 +24,7 @@ type ScheduleFieldProps = {
   /** what happens while the schedule is off */
   offText: string;
   schedule: string | null | undefined;
-  /** next run as the server computes it, when the server sends one */
+  /** next run as the server computes it: only it knows the time zone of the schedule */
   serverNextRun?: string | null;
   extra?: ScheduleExtra;
   onSave: (schedule: string | null, extra?: Record<string, number>) => Promise<void>;
@@ -79,8 +79,7 @@ const ScheduleField = ({
       setStatus('Saved');
       setTimeout(() => setStatus(''), 2500);
     } catch (error) {
-      const message = (error as { message?: string })?.message;
-      setStatus(`Not saved: ${message ?? 'something went wrong'}`);
+      setStatus(`Not saved: ${errorText(error)}`);
     }
   };
 
@@ -88,7 +87,7 @@ const ScheduleField = ({
   if (current.preset === 'off') {
     effect = offText;
   } else {
-    const next = serverNextRun ? new Date(serverNextRun) : nextRun(schedule, now);
+    const next = serverNextRun ? new Date(serverNextRun) : null;
     effect = `${describeSchedule(schedule)}. ${
       next ? `Next run: ${formatNextRun(next, now)}.` : 'Next run time is set by TA.'
     }`;

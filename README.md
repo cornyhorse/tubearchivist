@@ -81,7 +81,6 @@ Both `TA_PASSWORD` and `TA_DB_PASSWORD` can be suffixed with `_FILE` to allow pa
 | TA_BACKEND_PORT               | Overwrite container internal backend server port | Optional |
 | TA_ENABLE_AUTH_PROXY          | Enables support for forwarding auth in reverse proxies | [Read more](https://docs.tubearchivist.com/configuration/forward-auth/) |
 | TA_AUTH_PROXY_USERNAME_HEADER | Header containing username to log in | Optional |
-| TA_AUTH_PROXY_LOGOUT_URL      | Logout URL for forwarded auth | Optional |
 | HOST_GID                      | Allow TA to own the video files instead of container user | Optional |
 | HOST_UID                      | Allow TA to own the video files instead of container user | Optional |
 | TA_LDAP                       | Configure TA to use LDAP Authentication | [Read more](https://docs.tubearchivist.com/configuration/ldap/) |

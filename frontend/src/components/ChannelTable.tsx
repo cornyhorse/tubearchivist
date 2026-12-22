@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import { ChannelType } from '../pages/Channels';
 import Routes from '../configuration/routes/RouteList';
-import { DownloadRuleType } from '../api/actions/updateDownloadRule';
+import { RuleBody } from '../api/ux/client';
 import formatDate from '../functions/formatDates';
 import ChannelIcon from './ChannelIcon';
 import Menu, { MenuItem } from './ux/Menu';
@@ -13,7 +13,7 @@ import EmbyTagsSelect, { EMBY_TAGS_HELP } from './ux/EmbyTagsSelect';
 
 type ChannelTableProps = {
   channels: ChannelType[];
-  defaultRule: DownloadRuleType | null;
+  defaultRule: RuleBody | null;
   isAdmin?: boolean;
   sort: SortState;
   onSortChange: (sort: SortState) => void;
@@ -21,8 +21,7 @@ type ChannelTableProps = {
   onSelectedChange: (selected: Set<string>) => void;
   onToggleSubscribe: (channel: ChannelType) => void;
   onChanged: () => void;
-  /** set when the server has the work queue */
-  onCheckNow?: (channel: ChannelType) => void;
+  onCheckNow: (channel: ChannelType) => void;
   /** the Emby tags to offer */
   embyTags?: string[];
 };
@@ -212,17 +211,15 @@ const ChannelTable = ({
         <Menu label={`Actions for ${channel.channel_name}`}>
           {close => (
             <>
-              {onCheckNow && (
-                <MenuItem
-                  title="Check this channel for new videos now, at high priority"
-                  onClick={() => {
-                    close();
-                    onCheckNow(channel);
-                  }}
-                >
-                  Check now
-                </MenuItem>
-              )}
+              <MenuItem
+                title="Check this channel for new videos now, at high priority"
+                onClick={() => {
+                  close();
+                  onCheckNow(channel);
+                }}
+              >
+                Check now
+              </MenuItem>
               <MenuItem
                 title={
                   channel.channel_subscribed

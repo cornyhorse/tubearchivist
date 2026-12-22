@@ -1,20 +1,20 @@
-import { useEffect, useId, useState } from 'react';
+import { useCallback, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   getMediaServer,
-  Library,
   listLibraries,
   MediaServer,
   MediaServerTest,
-  notBuilt,
   notifyMediaServer,
   refreshMediaServer,
   saveMediaServer,
   testMediaServer,
 } from '../../api/ux/client';
 import Routes from '../../configuration/routes/RouteList';
-import { ApiError } from '../../functions/APIClient';
+import errorText from '../../functions/errorText';
 import { ago } from '../../functions/timeText';
+import useLoad from '../../functions/useLoad';
+import LoadError from '../LoadError';
 import SettingsSection from './SettingsSection';
 import { SettingRow } from './SettingField';
 
@@ -52,61 +52,42 @@ const fromServer = (server: MediaServer): Draft => ({
   playlistUsers: (server.playlist_default_users ?? []).join(', '),
 });
 
+const loadServer = async () => (await getMediaServer()).data;
+
 /** Emby or Jellyfin connection: URL, write-only key, test, library, notify */
 const MediaServerSettings = () => {
   const id = useId();
-  const [server, setServer] = useState<MediaServer | null>();
-  const [draft, setDraft] = useState<Draft | null>(null);
+  const { data: loaded, error, reload } = useLoad(loadServer);
+  /** as the server answered the last save */
+  const [saved, setSaved] = useState<MediaServer>();
+  const [edited, setEdited] = useState<Draft | null>(null);
   const [test, setTest] = useState<MediaServerTest | 'testing' | null>(null);
-  const [libraries, setLibraries] = useState<Library[] | string>();
   const [status, setStatus] = useState('');
   const [clearKey, setClearKey] = useState(false);
+  const server = saved ?? loaded;
 
-  useEffect(() => {
-    (async () => {
-      const response = await getMediaServer();
-      if (notBuilt(response) || !response.data) {
-        setServer(null);
-        return;
-      }
-      setServer(response.data);
-      setDraft(fromServer(response.data));
-    })();
-  }, []);
+  // again after each save: it may be another server
+  const {
+    data: libraries,
+    error: librariesError,
+    reload: reloadLibraries,
+  } = useLoad(
+    useCallback(
+      async () => (server?.type ? ((await listLibraries()).data?.data ?? []) : undefined),
+      [server],
+    ),
+  );
 
-  const loadLibraries = async () => {
-    try {
-      const response = await listLibraries();
-      if (response.status === 409) {
-        setLibraries('Save the connection first.');
-      } else if (response.status >= 400) {
-        setLibraries(response.error?.error ?? 'The media server didn’t answer.');
-      } else {
-        setLibraries(response.data?.data ?? []);
-      }
-    } catch (error) {
-      setLibraries((error as ApiError).message);
-    }
-  };
-
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    if (server?.type) loadLibraries();
-  }, [server?.type]);
-
-  if (server === undefined) return null;
-  if (server === null || !draft) {
+  if (!server) {
     return (
       <SettingsSection id="media-server" title="Emby or Jellyfin">
-        <p className="ux-muted">
-          Connecting to Emby or Jellyfin comes with a newer server. Until then, Emby notices new
-          files through its own library scans.
-        </p>
+        <LoadError error={error} retry={reload} />
       </SettingsSection>
     );
   }
 
-  const update = (changes: Partial<Draft>) => setDraft({ ...draft, ...changes });
+  const draft = edited ?? fromServer(server);
+  const update = (changes: Partial<Draft>) => setEdited({ ...draft, ...changes });
   const fromEnv = server.api_key_source === 'env';
 
   const save = async () => {
@@ -127,32 +108,40 @@ const MediaServerSettings = () => {
     try {
       const response = await saveMediaServer(body);
       if (response.data) {
-        setServer(response.data);
-        setDraft(fromServer(response.data));
+        setSaved(response.data);
+        setEdited(null);
         setClearKey(false);
       }
       setStatus('Saved');
-    } catch (error) {
-      setStatus(`Not saved: ${(error as ApiError).message}`);
+    } catch (failure) {
+      setStatus(`Not saved: ${errorText(failure)}`);
     }
   };
 
   const runTest = async () => {
     setTest('testing');
-    const response = await testMediaServer({
-      type: draft.type || null,
-      url: draft.url,
-      api_key: draft.apiKey || undefined,
-    });
-    setTest(
-      response.data ?? {
-        ok: false,
-        error: 'No answer',
-        server_name: null,
-        product: null,
-        version: null,
-      },
-    );
+    const failed = (why: string) =>
+      setTest({ ok: false, error: why, server_name: null, product: null, version: null });
+    try {
+      const { data } = await testMediaServer({
+        type: draft.type || null,
+        url: draft.url,
+        api_key: draft.apiKey || undefined,
+      });
+      if (data) setTest(data);
+      else failed('No answer');
+    } catch (failure) {
+      failed(errorText(failure));
+    }
+  };
+
+  const queue = async (action: () => Promise<unknown>, done: string) => {
+    try {
+      await action();
+      setStatus(done);
+    } catch (failure) {
+      setStatus(`Not queued: ${errorText(failure)}`);
+    }
   };
 
   const last = server.last_notify;
@@ -263,8 +252,10 @@ const MediaServerSettings = () => {
             help="The library that shows TA’s videos. TA tells the server about files in it."
             htmlFor={`${id}-library`}
           >
-            {typeof libraries === 'string' ? (
-              <p className="ux-muted">{libraries}</p>
+            {librariesError?.status === 409 ? (
+              <p className="ux-muted">Save the connection first.</p>
+            ) : librariesError ? (
+              <LoadError error={librariesError} retry={reloadLibraries} />
             ) : (
               <select
                 id={`${id}-library`}
@@ -331,14 +322,14 @@ const MediaServerSettings = () => {
 
           <SettingRow
             label="Emby tags to offer"
-            help="Channels and playlists can be tagged with these, comma separated. Emby users limited to tagged shows (like David) only see what is tagged for them."
+            help="Channels and playlists can be tagged with these, comma separated. Emby users limited to tagged shows only see what is tagged for them."
             htmlFor={`${id}-tags`}
           >
             <input
               id={`${id}-tags`}
               type="text"
               className="ux-wide-input"
-              placeholder="David"
+              placeholder="Kids"
               value={draft.knownTags}
               onChange={event => update({ knownTags: event.target.value })}
             />
@@ -371,7 +362,7 @@ const MediaServerSettings = () => {
                   id={`${id}-playlist-users`}
                   type="text"
                   className="ux-wide-input"
-                  placeholder="Matt"
+                  placeholder="Living room"
                   value={draft.playlistUsers}
                   onChange={event => update({ playlistUsers: event.target.value })}
                 />
@@ -398,19 +389,20 @@ const MediaServerSettings = () => {
           <div className="button-box">
             <button
               type="button"
-              onClick={async () => {
-                await notifyMediaServer({ all: true });
-                setStatus('Queued an update for every file.');
-              }}
+              onClick={() =>
+                queue(() => notifyMediaServer({ all: true }), 'Queued an update for every file.')
+              }
             >
               Tell it about every file
             </button>
             <button
               type="button"
-              onClick={async () => {
-                await refreshMediaServer(draft.libraryId || undefined);
-                setStatus('Queued a full library refresh.');
-              }}
+              onClick={() =>
+                queue(
+                  () => refreshMediaServer(draft.libraryId || undefined),
+                  'Queued a full library refresh.',
+                )
+              }
             >
               Full library refresh
             </button>

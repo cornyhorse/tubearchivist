@@ -95,7 +95,6 @@ describe('ux client', () => {
         { override: 'ignore', note: '' },
       ],
       [() => client.clearVideoOverride('v1'), 'DELETE', '/api/rules/videos/v1/'],
-      [() => client.listSchemes(), 'GET', '/api/numbering/schemes/'],
       [
         () => client.previewScheme('channel', 'UC1', 'date'),
         'POST',
@@ -148,12 +147,6 @@ describe('ux client', () => {
       await call();
       expect(lastCall()).toEqual({ method, path, body });
     }
-  });
-
-  it('knows when an endpoint is not built', () => {
-    expect(client.notBuilt({ status: 501 })).toBe(true);
-    expect(client.notBuilt({ status: 404 })).toBe(true);
-    expect(client.notBuilt({ status: 200 })).toBe(false);
   });
 
   it('fills a rule', () => {

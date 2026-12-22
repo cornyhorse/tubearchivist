@@ -1,5 +1,6 @@
 import { HomeLayoutType } from '../api/actions/updateUserConfig';
 import updateUserConfig from '../api/actions/updateUserConfig';
+import attempt from './attempt';
 import { useUserConfigStore } from '../stores/UserConfigStore';
 
 export const HOME_LAYOUT_CACHE_KEY = 'ta-home-layout';
@@ -40,12 +41,10 @@ const useHomeLayout = (): [HomeLayoutType, (layout: HomeLayoutType) => Promise<v
     } catch {
       // storage blocked: the server copy still works
     }
-    try {
+    await attempt(async () => {
       const { data } = await updateUserConfig({ home_layout: next });
       if (data) setUserConfig({ ...data, home_layout: data.home_layout ?? next });
-    } catch (error) {
-      console.error('could not save the home layout', error);
-    }
+    });
   };
 
   return [layout, setLayout];

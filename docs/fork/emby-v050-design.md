@@ -15,17 +15,17 @@ container with a throwaway library and fake episodes, never from production.
 
 ## 2. What testing on the scratch Emby established
 
-1. **Tags on a series reach its episodes; a tag on an episode alone also works** *(tested)*. With David's policy
-   (`AllowTagOrRating`, inclusive `BlockedTags=[David]`, `MaxParentalRating=1`, `BlockUnratedItems=[Series]`) an
-   episode tagged `David` inside an *untagged* show is visible to David (item lists, search) and appears in his
+1. **Tags on a series reach its episodes; a tag on an episode alone also works** *(tested)*. With Alex's policy
+   (`AllowTagOrRating`, inclusive `BlockedTags=[Alex]`, `MaxParentalRating=1`, `BlockUnratedItems=[Series]`) an
+   episode tagged `Alex` inside an *untagged* show is visible to Alex (item lists, search) and appears in his
    playlist, while the show itself stays out of his Shows list. This is what makes the catch-all show possible
    (section 4).
-2. **A playlist belongs to one user** *(tested)*. A playlist created for the admin is not listed for David at all.
+2. **A playlist belongs to one user** *(tested)*. A playlist created for the admin is not listed for Alex at all.
    Emby 4.9.5 has no playlist sharing endpoint (`/Playlists/{id}/Users` and similar all 404). A playlist created
-   with the API key and `UserId=<david>` is owned by David and listed for him. So TA must create **one copy per
+   with the API key and `UserId=<alex>` is owned by Alex and listed for him. So TA must create **one copy per
    owning user**.
 3. **Items inside a playlist are filtered by the viewer's access** *(tested)*: an admin's playlist with items from a
-   tagged and an untagged show shows David only the tagged one. An approved playlist therefore can't leak an
+   tagged and an untagged show shows Alex only the tagged one. An approved playlist therefore can't leak an
    unapproved video, even when its copy is shared by mistake.
 4. **Playlist API that works** *(tested)*: `POST /Playlists?Name&Ids&MediaType=Video&UserId` creates and returns
    the id; `GET /Playlists/{id}/Items?UserId` returns items with `PlaylistItemId`;
@@ -42,9 +42,9 @@ container with a throwaway library and fake episodes, never from production.
 
    | NFO change | `MetadataRefreshMode=Default`, `ReplaceAllMetadata=false` | `FullRefresh` + `ReplaceAllMetadata=true` |
    |---|---|---|
-   | none -> David | David is added | David is added |
-   | David -> none | **David stays** | tags emptied |
-   | David -> Kids | **David stays, Kids is not added** | Kids replaces David |
+   | none -> Alex | Alex is added | Alex is added |
+   | Alex -> none | **Alex stays** | tags emptied |
+   | Alex -> Kids | **Alex stays, Kids is not added** | Kids replaces Alex |
 
    So the follow-up refresh uses `FullRefresh` with `ReplaceAllMetadata=true` and `ReplaceAllImages=false`. On the
    scratch Emby that kept the poster and thumb sidecar images, the play count and resume position, and worked on a
@@ -57,14 +57,14 @@ container with a throwaway library and fake episodes, never from production.
 ## 3. Slice 1: access tags, written by TA (PR 1)
 
 - `Channel.emby_tags` and `Playlist.emby_tags`: text array, default `[]`. **Empty means hidden from tag-restricted
-  users**, which is the allow-list behaviour Matt wants: a new channel is invisible to David until someone ticks
-  "Visible to David".
+  users**, which is the allow-list behaviour Matt wants: a new channel is invisible to Alex until someone ticks
+  "Visible to Alex".
 - `render_tvshow` writes one `<tag>` per tag, sorted, so the file is deterministic and write-if-changed stays quiet.
   The tvshow.nfo of a channel carries the channel's tags.
 - Playlists don't have a show any more, but their tags matter in two places: the Emby playlist owner (section 5) and
   the episode tags in the catch-all (section 4).
 - UI: channel table and channel page get a "Visible to" control. A tag is a free string; the settings page keeps a
-  short list of known tags (default `["David"]`) so the control is a set of switches, not a text box. API:
+  short list of known tags (default `["Alex"]`) so the control is a set of switches, not a text box. API:
   `emby_tags` on the channel and playlist serializers and bulk actions, and the MCP server's channel tools.
 - After a sync that updated `tvshow.nfo` or an episode NFO whose tags changed, the notify job also calls
   `Items/{id}/Refresh` for those items (found by path). A run that would refresh more than 200 items refreshes the
@@ -86,16 +86,16 @@ container with a throwaway library and fake episodes, never from production.
   uploader and its plot starts with "From <channel name>." so the origin is visible.
 - **Options considered**
   - **(a) catch-all show.** One more entry in Matt's Shows list. Access works only through episode tags (finding 1),
-    which is fine because the *show* is never tagged: David never sees it, each episode carries the union of the
+    which is fine because the *show* is never tagged: Alex never sees it, each episode carries the union of the
     tags of the playlists it is in (and of its channel, if tagged).
   - **(b) a show per playlist.** Puts playlist-derived shows back in the Shows list, which Matt ruled out, and a
     video in two playlists would be duplicated.
   - **(c) no show at all.** Emby has no library item without a series/folder; the files have to live somewhere.
-    A hidden folder is a show too, so (c) is (a) with the show kept out of David's lists, which is what the tag
+    A hidden folder is a show too, so (c) is (a) with the show kept out of Alex's lists, which is what the tag
     rules already give us.
-  - **Recommendation: (a).** Matt sees "Other videos"; David sees none of it as a show, and only the episodes he is
+  - **Recommendation: (a).** Matt sees "Other videos"; Alex sees none of it as a show, and only the episodes he is
     cleared for, inside Emby playlists. A video in no playlist (TheVideoKnight) sits there untagged, so it is
-    invisible to David. Emby's Latest and search can still list a tagged catch-all episode for David; that is
+    invisible to Alex. Emby's Latest and search can still list a tagged catch-all episode for Alex; that is
     acceptable because the tag means "approved".
 - Episode NFOs gain `<tag>` only in the catch-all (channel shows rely on the series tag; this keeps NFO churn
   and refresh work small).
@@ -128,7 +128,7 @@ scanned.
   `playlist_default_users` (Emby users who get every synced playlist, e.g. Matt), and the existing URL and key.
   New API calls need the same admin key; no new secret.
 - **Who owns a copy** (finding 2): the default users, plus every Emby user whose name equals (case-insensitive) one
-  of the playlist's `emby_tags`. A playlist tagged `David` is copied for David and for Matt; an untagged one only
+  of the playlist's `emby_tags`. A playlist tagged `Alex` is copied for Alex and for Matt; an untagged one only
   for Matt. Matt's tag names are the user names already, so there is nothing extra to configure.
 - **Which playlists**: `Playlist.emby_playlist` (bool, default true, switch in the table/page). Matt turns it off for
   channel "uploads" playlists, which duplicate a channel show.

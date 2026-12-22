@@ -501,3 +501,22 @@ def test_playlist_entries_contains():
     assert playlist.playlist_entries_contains("vid0000000a") is True
     assert playlist.playlist_entries_contains("vid0000000b") is False
     assert playlist.get_video_index("vid0000000b") == -1
+
+
+def test_build_json_keeps_a_change_made_while_fetching(yt, monkeypatch):
+    """unsubscribed while YouTube was asked"""
+    add_videos()
+    Playlist.save_doc(playlist_doc(PL, [], playlist_subscribed=True))
+    yt.responses[PL_URL] = playlist_meta()
+    fetch = YoutubePlaylist.get_from_youtube
+
+    def slow_fetch(self, **kwargs):
+        fetch(self, **kwargs)
+        Playlist.objects.filter(pk=PL).update(subscribed=False)
+
+    monkeypatch.setattr(YoutubePlaylist, "get_from_youtube", slow_fetch)
+    playlist = YoutubePlaylist(PL)
+    playlist.build_json(scrape=True)
+
+    assert playlist.json_data["playlist_subscribed"] is False
+    assert playlist.json_data["playlist_entries"]

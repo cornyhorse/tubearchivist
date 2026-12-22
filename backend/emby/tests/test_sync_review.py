@@ -181,8 +181,8 @@ def test_failing_series_is_left_and_others_sync(library, monkeypatch):
         raise NumberingError("duplicate positions")
 
     monkeypatch.setattr(sync_module, "other_series", broken)
-    Video.objects.filter(pk="v2").update(active=False)
-    Video.objects.filter(pk="o1").update(active=False)
+    Video.objects.filter(pk="v2").delete()
+    Video.objects.filter(pk="o1").delete()
 
     report = sync_all(library)
 

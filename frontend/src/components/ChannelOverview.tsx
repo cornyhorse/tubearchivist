@@ -3,6 +3,7 @@ import Routes from '../configuration/routes/RouteList';
 import updateChannelSubscription from '../api/actions/updateChannelSubscription';
 import formatNumbers from '../functions/formatNumbers';
 import ChannelIcon from './ChannelIcon';
+import attempt from '../functions/attempt';
 import useIsAdmin from '../functions/useIsAdmin';
 import CheckSourceButton from './CheckSourceButton';
 
@@ -59,10 +60,12 @@ const ChannelOverview = ({
                 ? `Unsubscribe from ${channelname}`
                 : `Check ${channelname} for new videos on the schedule`
             }
-            onClick={async () => {
-              await updateChannelSubscription(channelId, !channelSubscribed);
-              setRefresh(true);
-            }}
+            onClick={() =>
+              attempt(async () => {
+                await updateChannelSubscription(channelId, !channelSubscribed);
+                setRefresh(true);
+              })
+            }
           >
             {channelSubscribed ? 'Unsubscribe' : 'Subscribe'}
           </button>

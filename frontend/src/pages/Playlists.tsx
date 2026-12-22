@@ -1,10 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
 
 import iconAdd from '/img/icon-add.svg';
 
 import { OutletContextType } from './Base';
-import loadPlaylistList, { PlaylistsResponseType } from '../api/loader/loadPlaylistList';
+import loadPlaylistList from '../api/loader/loadPlaylistList';
 import Pagination from '../components/Pagination';
 import PlaylistList from '../components/PlaylistList';
 import updateBulkPlaylistSubscriptions from '../api/actions/updateBulkPlaylistSubscriptions';
@@ -21,7 +21,10 @@ import useIsAdmin from '../functions/useIsAdmin';
 import { useUserConfigStore } from '../stores/UserConfigStore';
 import Notifications from '../components/Notifications';
 import updateUserConfig, { UserConfigType } from '../api/actions/updateUserConfig';
-import { ApiResponseType } from '../functions/APIClient';
+import attempt from '../functions/attempt';
+import forEachId from '../functions/forEachId';
+import useLoad from '../functions/useLoad';
+import LoadError from '../components/LoadError';
 import useEmbyTags from '../functions/useEmbyTags';
 
 type AutoFilter = 'any' | 'on' | 'off';
@@ -36,64 +39,55 @@ const Playlists = () => {
   const [embyTag, setEmbyTag] = useState('');
 
   const [showAddForm, setShowAddForm] = useState(false);
-  const [refresh, setRefresh] = useState(false);
   const [showNotification, setShowNotification] = useState(false);
   const [playlistsToAddText, setPlaylistsToAddText] = useState('');
   const [customPlaylistsToAddText, setCustomPlaylistsToAddText] = useState('');
   const [autoFilter, setAutoFilter] = useState<AutoFilter>('any');
   const [selected, setSelected] = useState<Set<string>>(new Set());
 
-  const [playlistResponse, setPlaylistReponse] = useState<ApiResponseType<PlaylistsResponseType>>();
-
-  const { data: playlistResponseData } = playlistResponse ?? {};
-
-  const playlistList = playlistResponseData?.data;
-  const pagination = playlistResponseData?.paginate;
-
   const viewStyle = userConfig.view_style_playlist;
   const isTable = viewStyle === ViewStylesEnum.Table;
   const showSubedOnly = userConfig.show_subed_only_playlists;
 
-  useEffect(() => {
-    (async () => {
-      const playlist = await loadPlaylistList({
-        page: currentPage,
-        subscribed: showSubedOnly,
-        autoDownload: AUTO_FILTER_VALUE[autoFilter],
-        embyTag,
-      });
-
-      setPlaylistReponse(playlist);
-      setRefresh(false);
-      setShowNotification(false);
-    })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    refresh,
-    userConfig.show_subed_only_playlists,
-    autoFilter,
-    embyTag,
-    currentPage,
-    pagination?.current_page,
-  ]);
+  const {
+    data: playlists,
+    error,
+    reload,
+  } = useLoad(
+    useCallback(
+      async () =>
+        (
+          await loadPlaylistList({
+            page: currentPage,
+            subscribed: showSubedOnly,
+            autoDownload: AUTO_FILTER_VALUE[autoFilter],
+            embyTag,
+          })
+        ).data,
+      [currentPage, showSubedOnly, autoFilter, embyTag],
+    ),
+  );
+  const playlistList = playlists?.data;
+  const pagination = playlists?.paginate;
 
   const selectedIds = Array.from(selected);
 
-  /** one update per selected playlist, then reload */
-  const bulkUpdate = async (update: (id: string) => Promise<unknown>) => {
-    await Promise.all(selectedIds.map(update));
-    setSelected(new Set());
-    setRefresh(true);
-  };
+  /** one update per selected playlist, then reload; if some fail they stay selected */
+  const bulkUpdate = (update: (id: string) => Promise<unknown>) =>
+    attempt(async () => {
+      try {
+        await forEachId(selectedIds, update);
+        setSelected(new Set());
+      } finally {
+        reload();
+      }
+    });
 
-  const handleUserConfigUpdate = async (config: Partial<UserConfigType>) => {
-    const updatedUserConfig = await updateUserConfig(config);
-    const { data: updatedUserConfigData } = updatedUserConfig;
-
-    if (updatedUserConfigData) {
-      setUserConfig(updatedUserConfigData);
-    }
-  };
+  const handleUserConfigUpdate = (config: Partial<UserConfigType>) =>
+    attempt(async () => {
+      const { data } = await updateUserConfig(config);
+      if (data) setUserConfig(data);
+    });
 
   return (
     <>
@@ -134,12 +128,13 @@ const Playlists = () => {
               <Button
                 label="Subscribe"
                 type="submit"
-                onClick={async () => {
-                  if (playlistsToAddText.trim()) {
+                onClick={() => {
+                  if (!playlistsToAddText.trim()) return;
+                  attempt(async () => {
                     await updateBulkPlaylistSubscriptions(playlistsToAddText, true);
                     setShowNotification(true);
                     setShowAddForm(false);
-                  }
+                  });
                 }}
               />
             </div>
@@ -155,12 +150,13 @@ const Playlists = () => {
               <Button
                 label="Create playlist"
                 type="submit"
-                onClick={async () => {
-                  if (customPlaylistsToAddText.trim()) {
+                onClick={() => {
+                  if (!customPlaylistsToAddText.trim()) return;
+                  attempt(async () => {
                     await createCustomPlaylist(customPlaylistsToAddText);
                     setShowAddForm(false);
-                    setRefresh(true);
-                  }
+                    reload();
+                  });
                 }}
               />
             </div>
@@ -171,9 +167,8 @@ const Playlists = () => {
           pageName="all"
           update={showNotification}
           setShouldRefresh={isDone => {
-            if (!isDone) {
-              setRefresh(true);
-            }
+            if (isDone) setShowNotification(false);
+            reload();
           }}
         />
 
@@ -194,7 +189,6 @@ const Playlists = () => {
               handleUserConfigUpdate({
                 show_subed_only_playlists: value === 'all' ? null : value === 'true',
               });
-              setRefresh(true);
             }}
           />
           <FilterChips
@@ -276,6 +270,7 @@ const Playlists = () => {
           </BulkBar>
         )}
 
+        <LoadError error={error} retry={reload} />
         {isTable ? (
           playlistList === undefined ? null : (
             <PlaylistTable
@@ -283,19 +278,23 @@ const Playlists = () => {
               isAdmin={isAdmin}
               selected={selected}
               onSelectedChange={setSelected}
-              onToggleSubscribe={async playlist => {
-                await updatePlaylistSubscription(
-                  playlist.playlist_id,
-                  !playlist.playlist_subscribed,
-                );
-                setRefresh(true);
-              }}
-              onChanged={() => setRefresh(true)}
+              onToggleSubscribe={playlist =>
+                attempt(async () => {
+                  await updatePlaylistSubscription(
+                    playlist.playlist_id,
+                    !playlist.playlist_subscribed,
+                  );
+                  reload();
+                })
+              }
+              onChanged={reload}
               embyTags={embyTags}
             />
           )
         ) : (
-          <PlaylistList playlistList={playlistList} setRefresh={setRefresh} />
+          !(error && !playlistList) && (
+            <PlaylistList playlistList={playlistList} setRefresh={reload} />
+          )
         )}
 
         {pagination && <Pagination pagination={pagination} setPage={setCurrentPage} />}

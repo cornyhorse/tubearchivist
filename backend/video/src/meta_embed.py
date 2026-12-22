@@ -18,12 +18,14 @@ from playlist.serializers import PlaylistSerializer
 from playlist.src.index import YoutubePlaylist
 from video.models import Video
 from video.serializers import (
+    CommentItemSerializer,
     CommentsSerializer,
     SubtitleFragmentSerializer,
     VideoSerializer,
 )
 from video.src.comments import Comments
 from video.src.index import YoutubeVideo
+from video.src.media_write import TA_TAG
 from video.src.subtitle import (
     SubtitleParser,
     YoutubeSubtitle,
@@ -93,7 +95,7 @@ class IndexFromEmbed:
     def _get_embedded(self) -> dict | None:
         """get embedded metadata"""
         video_mutagen = MP4(self.file_path)
-        ta_data = video_mutagen.get("----:com.tubearchivist:ta")
+        ta_data = video_mutagen.get(TA_TAG)
         if not ta_data:
             return None
 
@@ -387,6 +389,13 @@ class IndexFromEmbed:
         comment_data = json_embed.get("comments")
         if not comment_data:
             return
+
+        comments = comment_data.get("comment_comments")
+        if isinstance(comments, list):
+            # YouTube can leave out parts of a comment, e.g. the time
+            comment_data["comment_comments"] = [
+                i for i in comments if CommentItemSerializer(data=i).is_valid()
+            ]
 
         serializer = CommentsSerializer(data=comment_data)
         is_valid = serializer.is_valid()

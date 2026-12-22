@@ -7,11 +7,11 @@ import Routes from '../configuration/routes/RouteList';
 import queueReindex, { ReindexType, ReindexTypeEnum } from '../api/actions/queueReindex';
 import formatDate from '../functions/formatDates';
 import updateChannelOverwrites from '../api/actions/updateChannelOverwrite';
-import apiFailure from '../functions/apiFailure';
+import attempt from '../functions/attempt';
 import useIsAdmin from '../functions/useIsAdmin';
 import InputConfig from '../components/InputConfig';
 import ToggleConfig from '../components/ToggleConfig';
-import DownloadRuleForm from '../components/DownloadRuleForm';
+import RuleEditor from '../components/rules/RuleEditor';
 import EmbyNumberingSelect from '../components/EmbyNumberingSelect';
 import ConfirmDialog from '../components/ux/ConfirmDialog';
 import ExpandableText from '../components/ux/ExpandableText';
@@ -81,11 +81,12 @@ const ChannelAbout = () => {
     reloadChannel();
   };
 
-  const refreshMetadata = async (withVideos: boolean) => {
-    await queueReindex([channelId], ReindexTypeEnum.channel as ReindexType, withVideos);
-    setReindex(true);
-    setStartNotification(true);
-  };
+  const refreshMetadata = (withVideos: boolean) =>
+    attempt(async () => {
+      await queueReindex([channelId], ReindexTypeEnum.channel as ReindexType, withVideos);
+      setReindex(true);
+      setStartNotification(true);
+    });
 
   return (
     <>
@@ -148,7 +149,7 @@ const ChannelAbout = () => {
                   name="index_playlists"
                   label="Keep track of all its playlists"
                   value={overwrites?.index_playlists ?? false}
-                  updateCallback={saveOverwrite}
+                  updateCallback={(name, value) => attempt(() => saveOverwrite(name, value))}
                 />
               </SettingRow>
               <SettingRow
@@ -167,9 +168,11 @@ const ChannelAbout = () => {
                   aria-label="SponsorBlock"
                   value={sponsorBlock === null ? '' : String(sponsorBlock)}
                   onChange={event =>
-                    saveOverwrite(
-                      'integrate_sponsorblock',
-                      event.target.value === '' ? null : event.target.value === 'true',
+                    attempt(() =>
+                      saveOverwrite(
+                        'integrate_sponsorblock',
+                        event.target.value === '' ? null : event.target.value === 'true',
+                      ),
                     )
                   }
                 >
@@ -206,7 +209,7 @@ const ChannelAbout = () => {
                 type="number"
                 name="autodelete_days"
                 label="Delete watched videos after"
-                help="Days after watching until a video and its file are deleted from the archive."
+                help="Days after watching until a video and its file are deleted from the archive. 0 never deletes this channel’s videos."
                 danger
                 saved={overwrites?.autodelete_days ?? null}
                 onSave={saveOverwrite}
@@ -220,9 +223,10 @@ const ChannelAbout = () => {
                 here the default rule applies; save a disabled rule to download everything anyway.
                 Videos you add by link always download.
               </p>
-              <DownloadRuleForm
-                key={JSON.stringify(channel.download_rule ?? null)}
-                channelId={channelId}
+              <RuleEditor
+                key={channelId}
+                scope="channel"
+                targetId={channelId}
                 rule={channel.download_rule ?? null}
                 onSaved={reloadChannel}
               />
@@ -293,9 +297,8 @@ const ChannelAbout = () => {
               label: 'Delete channel and all its videos',
               danger: true,
               run: async () => {
-                const result = await deleteChannel(channelId);
-                if (apiFailure(result) === null) navigate(Routes.Channels);
-                return result;
+                await deleteChannel(channelId);
+                navigate(Routes.Channels);
               },
             },
           ]}

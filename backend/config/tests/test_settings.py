@@ -13,6 +13,7 @@ import django_auth_ldap.backend
 import ldap
 import pytest
 from common.src.ta_redis import RedisArchivist
+from redis.exceptions import ConnectionError as RedisConnectionError
 
 BACKEND = Path(__file__).resolve().parents[2]
 AUTH_ENV = [
@@ -35,6 +36,7 @@ LDAP_ENV = {
     "TA_LDAP_USER_BASE": "ou=users",
     "TA_LDAP_USER_FILTER": "(objectClass=person)",
 }
+LIMIT = "user.src.login_limit.LoginLimitBackend"
 MODEL = "django.contrib.auth.backends.ModelBackend"
 LDAP = "django_auth_ldap.backend.LDAPBackend"
 REMOTE = "django.contrib.auth.backends.RemoteUserBackend"
@@ -95,14 +97,14 @@ def reload_settings(env, **variables):
 def test_auth_modes(env, variables, backends, remote):
     module = reload_settings(env, **variables)
 
-    assert module.AUTHENTICATION_BACKENDS == backends
+    assert module.AUTHENTICATION_BACKENDS == (LIMIT, *backends)
     assert (REMOTE_MIDDLEWARE in module.MIDDLEWARE) is remote
 
 
 def test_forward_auth_local_mode(env):
     module = reload_settings(env, TA_LOGIN_AUTH_MODE="forwardauth_local")
 
-    assert module.AUTHENTICATION_BACKENDS == (TRUSTED, MODEL)
+    assert module.AUTHENTICATION_BACKENDS == (LIMIT, TRUSTED, MODEL)
     assert TRUSTED_MIDDLEWARE in module.MIDDLEWARE
     assert REMOTE_MIDDLEWARE not in module.MIDDLEWARE
     assert module.TA_AUTH_PROXY_TRUSTED_IPS == ""
@@ -113,18 +115,18 @@ def test_forward_auth_local_options(env):
     module = reload_settings(
         env,
         TA_LOGIN_AUTH_MODE="forwardauth_local",
-        TA_AUTH_PROXY_TRUSTED_IPS="192.168.17.16/32",
+        TA_AUTH_PROXY_TRUSTED_IPS="192.0.2.16/32",
         TA_AUTH_PROXY_CREATE_USERS="1",
     )
 
-    assert module.TA_AUTH_PROXY_TRUSTED_IPS == "192.168.17.16/32"
+    assert module.TA_AUTH_PROXY_TRUSTED_IPS == "192.0.2.16/32"
     assert module.TA_AUTH_PROXY_CREATE_USERS is True
 
 
 def test_single_mode_defaults(env):
     module = reload_settings(env, DISABLE_CORS="1")
 
-    assert not hasattr(module, "AUTHENTICATION_BACKENDS")
+    assert module.AUTHENTICATION_BACKENDS == (LIMIT, MODEL)
     assert module.CORS_ALLOW_ALL_ORIGINS is True
     assert REMOTE_MIDDLEWARE not in module.MIDDLEWARE
 
@@ -253,3 +255,20 @@ def test_manage_without_django(monkeypatch):
 
     with pytest.raises(ImportError, match="Couldn't import Django"):
         manage.main()
+
+
+def test_redis_down_does_not_stop_the_import(env):
+    """ta_connection waits for redis, so the settings must load without it"""
+
+    def refuse(*_args):
+        raise RedisConnectionError("not up yet")
+
+    env.setattr(RedisArchivist, "get_message_str", refuse)
+
+    assert reload_settings(env).TA_START is None
+
+
+def test_notification_urls_are_not_logged(env):
+    """apprise logs the urls, with their tokens, at DEBUG"""
+    module = reload_settings(env)
+    assert module.LOGGING["loggers"]["apprise"]["level"] == "INFO"

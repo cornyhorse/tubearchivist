@@ -9,20 +9,22 @@ functionality:
 import os
 import shutil
 from datetime import datetime, timedelta, timezone
+from typing import Callable
 
+import yt_dlp
 from appsettings.src.config import AppConfig
+from channel.models import Source
 from channel.src.index import YoutubeChannel
 from common.src.env_settings import EnvironmentSettings
 from common.src.helper import (
     get_channel_overwrites,
+    get_duration_str,
     get_playlists,
     ignore_filelist,
     rand_sleep,
 )
 from common.src.ta_redis import RedisQueue
-from common.src.urlparser import ParsedURLType
-from download.models import Download
-from download.src.queue import PendingList
+from download.models import Download, DownloadStatus
 from download.src.yt_dlp_base import YtWrap
 from playlist.models import Playlist
 from playlist.src.index import YoutubePlaylist
@@ -94,7 +96,10 @@ class VideoDownloader(DownloaderBase):
         )
 
     def _progress_hook(self, response):
-        """process the progress_hooks from yt_dlp"""
+        """process the progress_hooks from yt_dlp, stops a stopped job"""
+        if self.task and self.task.is_stopped():
+            raise yt_dlp.utils.DownloadCancelled("stopped")
+
         progress = False
         try:
             size = response.get("_total_bytes_str")
@@ -230,18 +235,79 @@ class VideoDownloader(DownloaderBase):
 
 
 class DownloadPostProcess(DownloaderBase):
-    """handle task to run after download queue finishes"""
+    """
+    handle task to run after download queue finishes, for the videos
+    downloaded until now; later ones are for the next run
+    """
+
+    def __init__(self, task=None):
+        super().__init__(task)
+        self.video_ids = RedisQueue(self.VIDEO_QUEUE).get_all()
+        self.failed: list[str] = []
 
     def run(self):
-        """run all functions"""
-        self.auto_delete_all()
-        self.auto_delete_overwrites()
-        self.refresh_playlist()
-        self.match_videos()
-        self.get_comments()
-        self.embed_metadata()
+        """
+        run all functions, one that fails doesn't stop the others; raises
+        after the last one if anything failed
+        """
+        for step in (
+            self.auto_delete_all,
+            self.auto_delete_overwrites,
+            self.refresh_playlist,
+            self.match_videos,
+            self.get_comments,
+            self.embed_metadata,
+        ):
+            try:
+                step()
+            except Exception as err:  # pylint: disable=broad-except
+                self._fail([f"{step.__name__} failed", str(err)])
 
-        RedisQueue(self.VIDEO_QUEUE).clear()
+        self._clear_handled()
+        if self.failed:
+            raise RuntimeError("; ".join(self.failed))
+
+    def _clear_handled(self) -> None:
+        """a video that finished meanwhile stays in the queue"""
+        if self.video_ids:
+            queue = RedisQueue(self.VIDEO_QUEUE)
+            queue.conn.zrem(queue.key, *self.video_ids)
+
+    def _fail(self, message: list[str]) -> None:
+        """show a failure, and remember it for the result of the run"""
+        self.failed.append(": ".join(message))
+        self._report(message)
+
+    def _report(self, message: list[str]) -> None:
+        """show a failure"""
+        print(message)
+        if self.task:
+            self.task.send_progress(message, level="error")
+
+    def _process_queue(
+        self, queue_name: str, item_type: str, handle: Callable
+    ) -> None:
+        """
+        call handle(item_id, position, total) for all in queue; an item that
+        fails is reported and skipped, without a connection the rest waits
+        for the next run
+        """
+        queue = RedisQueue(queue_name)
+        while True:
+            total = queue.max_score()
+            item_id, idx = queue.get_next()
+            if not item_id or not idx or not total:
+                break
+
+            try:
+                handle(item_id, idx, total)
+            except ConnectionError:
+                queue.add(item_id)
+                raise
+            except Exception as err:  # pylint: disable=broad-except
+                self._report(
+                    [f"{item_id}: skip failed {item_type} import", str(err)]
+                )
 
     def auto_delete_all(self):
         """handle auto delete"""
@@ -262,7 +328,8 @@ class DownloadPostProcess(DownloaderBase):
         """handle per channel auto delete from overwrites"""
         for channel_id, value in self.channel_overwrites.items():
             autodelete_days = value.get("autodelete_days")
-            if autodelete_days is None:
+            if not autodelete_days or autodelete_days < 0:
+                # never
                 continue
 
             print(f"{channel_id}: delete older than {autodelete_days}d")
@@ -272,74 +339,63 @@ class DownloadPostProcess(DownloaderBase):
             ).order_by("-watched_date")
             self._auto_delete_watched(videos)
 
-    @staticmethod
-    def _auto_delete_watched(videos) -> None:
+    def _auto_delete_watched(self, videos) -> None:
         """delete watched videos after x days"""
-        to_delete = list(videos.values("youtube_id", "vid_type"))
-        if not to_delete:
-            return
-
-        for video in to_delete:
-            youtube_id = video["youtube_id"]
+        # archived videos can't be downloaded again
+        videos = videos.filter(source=Source.YOUTUBE)
+        for video in videos.select_related("channel"):
+            youtube_id = video.youtube_id
             print(f"{youtube_id}: auto delete video")
-            YoutubeVideo(youtube_id).delete_media_file()
+            try:
+                # first, so it's not found as new once it's deleted
+                self._ignore(video)
+                YoutubeVideo(youtube_id).delete_media_file()
+            except Exception as err:  # pylint: disable=broad-except
+                self._fail([f"{youtube_id}: auto delete failed", str(err)])
 
-        print("add deleted to ignore list")
-
-        parsed_ids: list[ParsedURLType] = []
-
-        for video_item in to_delete:
-            vid_type = getattr(VideoTypeEnum, video_item["vid_type"].upper())
-            parsed_ids.append(
-                {
-                    "type": "video",
-                    "url": video_item["youtube_id"],
-                    "vid_type": vid_type,
-                }
-            )
-
-        PendingList(youtube_ids=parsed_ids).parse_url_list(status="ignore")
+    def _ignore(self, video: Video) -> None:
+        """put a stored video on the ignore list"""
+        Download.objects.update_or_create(
+            youtube_id=video.youtube_id,
+            defaults={
+                "title": video.title,
+                "channel_id": video.channel_id,
+                "channel_name": video.channel.name,
+                "vid_type": video.vid_type,
+                "duration": get_duration_str(video.duration),
+                "duration_seconds": video.duration,
+                "published": video.published,
+                "timestamp": self.now,
+                "status": DownloadStatus.IGNORE,
+                "vid_thumb_url": video.vid_thumb_url,
+            },
+        )
 
     def refresh_playlist(self) -> None:
         """match videos with playlists"""
         self.add_playlists_to_refresh()
+        self._process_queue(
+            self.PLAYLIST_QUEUE, "playlist", self._refresh_single_playlist
+        )
 
-        queue = RedisQueue(self.PLAYLIST_QUEUE)
-        while True:
-            total = queue.max_score()
-            playlist_id, idx = queue.get_next()
-            if not playlist_id or not idx or not total:
-                break
+    def _refresh_single_playlist(self, playlist_id, idx, total) -> None:
+        """update one playlist from YouTube"""
+        playlist = YoutubePlaylist(playlist_id)
+        playlist.update_playlist(skip_on_empty=True)
+        if not playlist.json_data:
+            raise ValueError("no json data extracted for playlist")
 
-            try:
-                playlist = YoutubePlaylist(playlist_id)
-                playlist.update_playlist(skip_on_empty=True)
-                if not playlist.json_data:
-                    raise ValueError("no json data extracted for playlist")
+        if not self.task:
+            return
 
-            except ValueError as err:
-                message = [
-                    f"{playlist_id}: skip failed playlist import",
-                    str(err),
-                ]
-                print(message)
-                if self.task:
-                    self.task.send_progress(message)
-
-                continue
-
-            if not self.task:
-                continue
-
-            channel_name = playlist.json_data["playlist_channel"]
-            playlist_title = playlist.json_data["playlist_name"]
-            message = [
-                f"Post Processing Playlists for: {channel_name}",
-                f"{playlist_title} [{idx}/{total}]",
-            ]
-            progress = idx / total
-            self.task.send_progress(message, progress=progress)
-            rand_sleep(self.config)
+        channel_name = playlist.json_data["playlist_channel"]
+        playlist_title = playlist.json_data["playlist_name"]
+        message = [
+            f"Post Processing Playlists for: {channel_name}",
+            f"{playlist_title} [{idx}/{total}]",
+        ]
+        self.task.send_progress(message, progress=idx / total)
+        rand_sleep(self.config)
 
     def add_playlists_to_refresh(self) -> None:
         """add playlists to refresh"""
@@ -359,30 +415,29 @@ class DownloadPostProcess(DownloaderBase):
 
     def _add_channel_playlists(self):
         """add playlists from channels to refresh"""
-        queue = RedisQueue(self.CHANNEL_QUEUE)
-        while True:
-            channel_id, _ = queue.get_next()
-            if not channel_id:
-                break
+        self._process_queue(
+            self.CHANNEL_QUEUE, "channel", self._add_single_channel
+        )
 
-            channel = YoutubeChannel(channel_id)
-            channel.get_from_db()
-            if not channel.json_data:
-                print(f"{channel_id}: skip failed channel import")
-                continue
+    def _add_single_channel(self, channel_id, *_) -> None:
+        """add playlists of one channel, if enabled"""
+        channel = YoutubeChannel(channel_id)
+        channel.get_from_db()
+        if not channel.json_data:
+            print(f"{channel_id}: skip playlists, channel not indexed")
+            return
 
-            overwrites = channel.get_overwrites()
-            if overwrites.get("index_playlists"):
-                channel.get_all_playlists()
-                to_add = [i[0] for i in channel.all_playlists]
-                RedisQueue(self.PLAYLIST_QUEUE).add_list(to_add)
+        overwrites = channel.get_overwrites()
+        if overwrites.get("index_playlists"):
+            channel.get_all_playlists()
+            to_add = [i[0] for i in channel.all_playlists]
+            RedisQueue(self.PLAYLIST_QUEUE).add_list(to_add)
 
     def _add_video_playlists(self):
         """add other playlists for quick sync"""
         all_playlists = RedisQueue(self.PLAYLIST_QUEUE).get_all()
-        video_ids = RedisQueue(self.VIDEO_QUEUE).get_all()
         to_add = list(
-            Playlist.objects.filter(entries__youtube_id__in=video_ids)
+            Playlist.objects.filter(entries__youtube_id__in=self.video_ids)
             .exclude(playlist_id__in=all_playlists)
             .order_by("playlist_id")
             .values_list("playlist_id", flat=True)
@@ -392,36 +447,32 @@ class DownloadPostProcess(DownloaderBase):
 
     def match_videos(self) -> None:
         """scan rest of indexed playlists to match videos"""
-        queue = RedisQueue(self.PLAYLIST_QUICK)
-        while True:
-            total = queue.max_score()
-            playlist_id, idx = queue.get_next()
-            if not playlist_id or not idx or not total:
-                break
+        self._process_queue(
+            self.PLAYLIST_QUICK, "playlist", self._match_single_playlist
+        )
 
-            playlist = YoutubePlaylist(playlist_id)
-            playlist.get_from_db()
-            if not playlist.json_data:
-                print(f"{playlist_id}: skip failed playlist import")
-                continue
+    def _match_single_playlist(self, playlist_id, idx, total) -> None:
+        """match videos of one playlist"""
+        playlist = YoutubePlaylist(playlist_id)
+        playlist.get_from_db()
+        if not playlist.json_data:
+            print(f"{playlist_id}: skip match, playlist not indexed")
+            return
 
-            playlist.match_local()
+        playlist.match_local()
+        if not self.task:
+            return
 
-            if not self.task:
-                continue
-
-            message = [
-                "Post Processing Playlists.",
-                f"Validate Playlists: - {idx}/{total}",
-            ]
-            progress = idx / total
-            self.task.send_progress(message, progress=progress)
+        message = [
+            "Post Processing Playlists.",
+            f"Validate Playlists: - {idx}/{total}",
+        ]
+        self.task.send_progress(message, progress=idx / total)
 
     def get_comments(self):
         """get comments from youtube"""
-        video_queue = RedisQueue(self.VIDEO_QUEUE)
         comment_list = CommentList(task=self.task)
-        comment_list.add(video_ids=video_queue.get_all())
+        comment_list.add(video_ids=self.video_ids)
         comment_list.index()
 
     def embed_metadata(self):
@@ -429,11 +480,8 @@ class DownloadPostProcess(DownloaderBase):
         if not self.config["downloads"].get("add_metadata"):
             return
 
-        queue = RedisQueue(self.VIDEO_QUEUE)
-        total = queue.max_score()
-        video_ids = queue.get_all()
-
-        for idx, youtube_id in enumerate(video_ids):
+        total = len(self.video_ids)
+        for idx, youtube_id in enumerate(self.video_ids, start=1):
             YoutubeVideo(youtube_id).embed_metadata()
 
             if not self.task:
@@ -443,5 +491,4 @@ class DownloadPostProcess(DownloaderBase):
                 "Post Processing Videos.",
                 f"Embed metadata: - {idx}/{total}",
             ]
-            progress = idx / total
-            self.task.send_progress(message, progress=progress)
+            self.task.send_progress(message, progress=idx / total)

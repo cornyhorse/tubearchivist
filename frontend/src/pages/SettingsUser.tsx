@@ -8,6 +8,7 @@ import SettingsNavigation from '../components/SettingsNavigation';
 import ThemePicker from '../components/ThemePicker';
 import SettingsSection from '../components/settings/SettingsSection';
 import { SettingRow } from '../components/settings/SettingField';
+import errorText from '../functions/errorText';
 import useHomeLayout, { HOME_LAYOUTS } from '../functions/useHomeLayout';
 import useIsAdmin from '../functions/useIsAdmin';
 import { useUserConfigStore } from '../stores/UserConfigStore';
@@ -24,10 +25,13 @@ const useBrowserSetting = (key: string, fallback: string) => {
   return [value, save] as const;
 };
 
+/** what the server accepts */
+const MAX_PAGE_SIZE = 500;
+
 const PageSizeField = ({ saved, onSave }: { saved: number; onSave: (value: number) => void }) => {
   const [text, setText] = useState(String(saved));
   const size = Number(text);
-  const valid = Number.isInteger(size) && size > 0;
+  const valid = Number.isInteger(size) && size > 0 && size <= MAX_PAGE_SIZE;
   return (
     <form
       className="ux-inline-form"
@@ -40,6 +44,7 @@ const PageSizeField = ({ saved, onSave }: { saved: number; onSave: (value: numbe
         id="page-size"
         type="number"
         min={1}
+        max={MAX_PAGE_SIZE}
         value={text}
         onChange={event => setText(event.target.value)}
       />
@@ -62,7 +67,7 @@ const SettingsUser = () => {
       if (data) setUserConfig(data);
       setStatus('Saved');
     } catch (error) {
-      setStatus(`Not saved: ${(error as { message?: string })?.message ?? 'something went wrong'}`);
+      setStatus(`Not saved: ${errorText(error)}`);
     }
   };
 
@@ -103,7 +108,7 @@ const SettingsUser = () => {
           </SettingRow>
           <SettingRow
             label="Items per page"
-            help="In lists of videos, channels and playlists."
+            help={`In lists of videos, channels and playlists. At most ${MAX_PAGE_SIZE}.`}
             htmlFor="page-size"
           >
             <PageSizeField

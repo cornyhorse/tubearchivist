@@ -10,22 +10,18 @@ from typing import Callable
 from zoneinfo import ZoneInfo
 
 from appsettings.src.config import AppConfig
+from channel.models import Channel
 from channel.src.index import YoutubeChannel
 from channel.src.remote_query import get_last_channel_videos
 from common.src.env_settings import EnvironmentSettings
-from common.src.helper import (
-    get_channels,
-    get_duration_str,
-    is_shorts,
-    rand_sleep,
-)
+from common.src.helper import get_duration_str, is_shorts, rand_sleep
 from common.src.urlparser import ParsedURLType
 from django.db import transaction
-from download.models import Download, DownloadRule
+from download.models import Download, DownloadRule, DownloadStatus
 from download.serializers import DownloadItemSerializer
-from download.src.queue_interact import PendingInteract
 from download.src.rules import RuleSet
 from download.src.thumbnails import ThumbManager
+from download.src.yt_dlp_base import ExtractionFailed
 from playlist.src.index import YoutubePlaylist
 from video.models import Video
 from video.src.constants import VideoTypeEnum
@@ -44,69 +40,7 @@ def tab_name(vid_type) -> str:
     return TAB_NAMES.get(value.lower(), "Videos")
 
 
-class PendingIndex:
-    """base class holding all export methods"""
-
-    def __init__(self):
-        self.all_pending = False
-        self.all_ignored = False
-        self.all_channels = False
-        self.channel_overwrites = False
-        self.video_overwrites = False
-        self.to_skip = False
-
-    def get_download(self):
-        """get a list of all items in the download queue"""
-        all_results = [
-            item.to_doc()
-            for item in Download.objects.with_channel_indexed().order_by(
-                "timestamp", "youtube_id"
-            )
-        ]
-
-        self.all_pending = []
-        self.all_ignored = []
-        self.to_skip = []
-
-        for result in all_results:
-            self.to_skip.append(result["youtube_id"])
-            if result["status"] == "pending":
-                self.all_pending.append(result)
-            elif result["status"] == "ignore":
-                self.all_ignored.append(result)
-
-    def get_indexed(self):
-        """add all indexed video ids to to_skip"""
-        self.to_skip.extend(Video.objects.values_list("youtube_id", flat=True))
-
-    def get_channels(self):
-        """get a list of all channels indexed"""
-        self.all_channels = []
-        self.channel_overwrites = {}
-        channels = get_channels(subscribed_only=False)
-
-        for channel in channels:
-            channel_id = channel["channel_id"]
-            self.all_channels.append(channel_id)
-            if channel.get("channel_overwrites"):
-                self.channel_overwrites.update(
-                    {channel_id: channel.get("channel_overwrites")}
-                )
-
-        self._map_overwrites()
-
-    def _map_overwrites(self):
-        """map video ids to channel ids overwrites"""
-        self.video_overwrites = {}
-        for video in self.all_pending:
-            video_id = video["youtube_id"]
-            channel_id = video["channel_id"]
-            overwrites = self.channel_overwrites.get(channel_id, False)
-            if overwrites:
-                self.video_overwrites.update({video_id: overwrites})
-
-
-class PendingList(PendingIndex):
+class PendingList:
     """manage the pending videos list"""
 
     yt_obs = {
@@ -120,7 +54,6 @@ class PendingList(PendingIndex):
         self,
         youtube_ids: list[ParsedURLType],
         task=None,
-        auto_start=False,
         flat=False,
         force=False,
         on_added: Callable[[list[dict]], None] | None = None,
@@ -137,14 +70,15 @@ class PendingList(PendingIndex):
         rule: use this rule for every channel instead of the stored rules,
         None for no rule, False (default) for the stored rules
         """
-        super().__init__()
         self.config = AppConfig().config
         self.youtube_ids = youtube_ids
         self.task = task
-        self.auto_start = auto_start
         self.flat = flat
         self.force = force
-        self.to_skip = False
+        # indexed, queued, ignored or skipped by a rule
+        self.to_skip: set[str] = set()
+        self.queued_ids: set[str] = set()
+        self.channel_ids: set[str] = set()
         self.missing_videos: list[dict] = []
         self.added = 0
         self.rules = RuleSet()
@@ -155,20 +89,22 @@ class PendingList(PendingIndex):
         self.on_seen = on_seen
         self.waiting_ids: set[str] = set()
         self.seen: list[str] = []
+        self.failed: list[str] = []
 
     def parse_url_list(self, status="pending") -> int:
-        """extract youtube ids from list"""
+        """
+        extract youtube ids from list; a channel tab or playlist that can't
+        be read doesn't stop the others, but raises ExtractionFailed after
+        """
         self.status = status
-        self.get_download()
-        self.waiting_ids = {
-            i["youtube_id"] for i in self.all_pending if not i.get("message")
-        }
-        self.get_indexed()
-        self.get_channels()
+        self._load_known()
         total = len(self.youtube_ids)
         for idx, entry in enumerate(self.youtube_ids, start=1):
             self._notify_entry(entry, idx, total)
-            self._process_entry(entry, idx, total)
+            try:
+                self._process_entry(entry, idx, total)
+            except ExtractionFailed as err:
+                self.failed.append(str(err))
             self._flush_seen()
 
             if self.missing_videos:
@@ -180,7 +116,26 @@ class PendingList(PendingIndex):
 
             rand_sleep(self.config)
 
+        if self.failed:
+            raise ExtractionFailed("; ".join(self.failed))
+
         return self.added
+
+    def _load_known(self) -> None:
+        """ids of the queue, all videos and channels"""
+        queued = Download.objects.values_list(
+            "youtube_id", "status", "message"
+        )
+        for youtube_id, status, message in queued:
+            self.queued_ids.add(youtube_id)
+            if status == DownloadStatus.PENDING and not message:
+                self.waiting_ids.add(youtube_id)
+
+        indexed = Video.objects.values_list("youtube_id", flat=True)
+        self.to_skip = self.queued_ids.union(indexed)
+        self.channel_ids = set(
+            Channel.objects.values_list("channel_id", flat=True)
+        )
 
     def _see(self, video_id: str) -> None:
         """remember a listed video that is already waiting"""
@@ -214,21 +169,12 @@ class PendingList(PendingIndex):
 
     def _add_video(self, url, vid_type) -> dict | None:
         """add video to list"""
-        if self.auto_start and url in set(
-            i["youtube_id"] for i in self.all_pending
-        ):
-            PendingInteract(youtube_id=url, status="priority").update_status()
-            return None
-
         missing_ids = {i["youtube_id"] for i in self.missing_videos}
         if not self.force and (url in missing_ids or url in self.to_skip):
             print(f"{url}: skipped adding already indexed video to download.")
             return None
 
-        queued_ids = {
-            i["youtube_id"] for i in self.all_ignored + self.all_pending
-        }
-        if self.force and url in queued_ids:
+        if self.force and url in self.queued_ids:
             print(f"{url}: skipped adding force video already in queue.")
             return None
 
@@ -259,7 +205,7 @@ class PendingList(PendingIndex):
             self._progress([f"{tab}: no videos listed on YouTube"])
             return
 
-        known = set(self.to_skip)
+        known = self.to_skip.copy()
         new_total = sum(1 for i in video_results if i["id"] not in known)
         self._progress(
             [
@@ -276,11 +222,9 @@ class PendingList(PendingIndex):
         channel_handler = YoutubeChannel(url)
         channel_handler.build_json(upload=False)
         if not channel_handler.json_data:
-            print(f"{url}: channel metadata extraction failed, skipping")
-            self._progress(
-                [f"{tab}: reading the channel details failed"], level="error"
-            )
-            return
+            message = f"{tab}: reading the channel details failed"
+            self._progress([message], level="error")
+            raise ExtractionFailed(f"{url}: {message}")
 
         done = 0
         for video_data in video_results:
@@ -333,7 +277,7 @@ class PendingList(PendingIndex):
         """store found videos right away when someone waits for them"""
         if not self.on_added:
             return
-        self.to_skip.extend(i["youtube_id"] for i in self.missing_videos)
+        self.to_skip.update(i["youtube_id"] for i in self.missing_videos)
         self.added += self.add_to_pending(self.status)
         self.missing_videos = []
 
@@ -349,7 +293,7 @@ class PendingList(PendingIndex):
         action, reason, key = failed
         print(f"{to_add['youtube_id']}: download rule: {reason}")
         if action == "skip":
-            self.to_skip.append(to_add["youtube_id"])
+            self.to_skip.add(to_add["youtube_id"])
             return False
 
         to_add["status"] = "ignore"
@@ -362,8 +306,9 @@ class PendingList(PendingIndex):
         playlist = YoutubePlaylist(url)
         playlist.update_playlist()
         if not playlist.youtube_meta:
-            print(f"{url}: playlist metadata extraction failed, skipping")
-            return
+            raise ExtractionFailed(
+                f"{url}: reading the playlist failed: {playlist.error}"
+            )
 
         video_results = playlist.youtube_meta["entries"]
         if limit:
@@ -466,7 +411,7 @@ class PendingList(PendingIndex):
 
         to_add = {
             "channel_id": video_data["channel_id"],
-            "channel_indexed": video_data["channel_id"] in self.all_channels,
+            "channel_indexed": video_data["channel_id"] in self.channel_ids,
             "channel_name": video_data["channel"],
             "duration": get_duration_str(video_data.get("duration", 0)),
             "duration_seconds": self._extract_seconds(video_data),
@@ -575,7 +520,6 @@ class PendingList(PendingIndex):
         # fail the whole bulk insert (review P3)
         unique: dict[str, dict] = {}
         for video_entry in self.missing_videos:
-            video_entry["auto_start"] = self.auto_start
             # a download rule may already have set ignore
             video_entry.setdefault("status", status)
             video_entry.update(self.found_by)

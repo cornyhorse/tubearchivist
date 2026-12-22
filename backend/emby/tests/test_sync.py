@@ -1,13 +1,16 @@
 """tests for building the Emby tree from the database"""
 
 import xml.etree.ElementTree as ET
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import pytest
+from appsettings.models import ConfigDocument
 from channel.models import Channel
 from common.src.env_settings import EnvironmentSettings
 from common.tests.docs import channel_doc
 from emby.models import EpisodeNumber
+from emby.src import sync as sync_module
 from emby.src.sync import (
     paths_from_env,
     playlist_numbers,
@@ -87,6 +90,51 @@ def test_sync_all_and_removed_series(library):
     assert shows == ["Other videos [other]"]
     assert any(p.endswith("/") for p in report.deleted)
     assert sync_all(library).changed == 0
+
+
+def test_videos_gone_from_youtube_stay_in_emby(library):
+    """the archive is there for them"""
+    sync_all(library)
+    before = numbers(library.output_root)
+    Video.objects.update(active=False)
+
+    report = sync_all(library)
+
+    assert report.changed == 0
+    assert numbers(library.output_root) == before
+    assert set(playlist_assign()) == {"v1", "v3"}
+
+
+def test_gone_video_of_a_channel_without_show(library):
+    Channel.objects.update(emby_show="never")
+    Video.objects.filter(pk="v2").update(active=False)
+
+    sync_all(library)
+
+    assert set(numbers(library.output_root)) == {"v1", "v2", "v3"}
+
+
+def test_files_are_read_back_every_week(library, monkeypatch):
+    seen = []
+    real = sync_module._writer
+
+    def writer(paths, dry_run, verify=False):
+        seen.append(verify)
+        return real(paths, dry_run, verify)
+
+    monkeypatch.setattr(sync_module, "_writer", writer)
+    sync_all(library)
+    sync_all(library)
+    document = ConfigDocument.objects.get(key=sync_module.STATE_KEY)
+    week_ago = datetime.now(timezone.utc) - timedelta(days=7, hours=1)
+    document.value["last_verify"] = week_ago.isoformat()
+    document.save()
+    sync_all(library)
+    sync_all(library)
+    # always, to look at the whole tree on demand
+    sync_all(library, dry_run=True)
+
+    assert seen == [True, False, True, False, True]
 
 
 def test_dry_run_sync_all(library):

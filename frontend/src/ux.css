@@ -1035,6 +1035,18 @@ button.ux-verdict:hover {
   margin: 8px 0;
 }
 
+.ux-notice {
+  position: fixed;
+  z-index: 55;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  background-color: var(--surface);
+  border-color: var(--danger);
+}
+
 .ux-more-filters {
   border-radius: var(--radius-small);
   display: flex;

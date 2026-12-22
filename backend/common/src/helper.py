@@ -5,6 +5,7 @@ Loose collection of helper functions
 
 import os
 import random
+import shutil
 import string
 import subprocess
 from datetime import datetime, timezone
@@ -153,7 +154,10 @@ def clear_dl_cache(cache_dir: str) -> int:
     leftover_files = ignore_filelist(os.listdir(download_cache_dir))
     for cached in leftover_files:
         to_delete = os.path.join(download_cache_dir, cached)
-        os.remove(to_delete)
+        if os.path.isdir(to_delete):
+            shutil.rmtree(to_delete)
+        else:
+            os.remove(to_delete)
 
     return len(leftover_files)
 

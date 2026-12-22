@@ -38,12 +38,12 @@ def channel_meta(**overrides) -> dict:
 
 
 def set_tabs(yt, videos=True, streams=False, shorts=False):
-    """tab lookup responses, None is a failed extraction"""
+    """tab lookup responses, False is a tab the channel doesn't have"""
     yt.responses[f"{CHANNEL_URL}/videos"] = (
-        {"entries": [{"id": "vid00000001"}]} if videos else None
+        {"entries": [{"id": "vid00000001"}]} if videos else False
     )
     yt.responses[f"{CHANNEL_URL}/streams"] = (
-        {"entries": [{"id": "live0000001"}]} if streams else None
+        {"entries": [{"id": "live0000001"}]} if streams else False
     )
     yt.responses[f"{CHANNEL_URL}/shorts"] = (
         {"entries": [{"id": "shrt0000001"}]} if shorts else {"entries": []}
@@ -380,3 +380,33 @@ def test_resubscribe_and_unsubscribe_keep_auto_download():
     assert Channel.objects.get().auto_download is True
     YoutubeChannel(CH).change_subscribe(new_subscribe_state=False)
     assert Channel.objects.get().auto_download is True
+
+
+def test_failed_tab_stays_as_stored(yt, app_config):
+    """a tab that can't be read right now isn't dropped, nor added"""
+    del app_config
+    yt.responses[CHANNEL_URL] = channel_meta()
+    set_tabs(yt, videos=True, streams=True)
+    YoutubeChannel(CH).build_json(upload=True)
+    yt.responses[f"{CHANNEL_URL}/streams"] = None
+    yt.responses[f"{CHANNEL_URL}/shorts"] = None
+
+    channel = YoutubeChannel(CH)
+    channel.get_from_db()
+    channel.get_from_youtube()
+    channel.process_youtube_meta()
+
+    assert channel.json_data["channel_tabs"] == ["videos", "streams"]
+
+
+def test_failed_tab_of_new_channel_is_unknown(yt, app_config):
+    """not a list that leaves out the failed tab for good"""
+    del app_config
+    yt.responses[CHANNEL_URL] = channel_meta()
+    set_tabs(yt, videos=True)
+    yt.responses[f"{CHANNEL_URL}/shorts"] = None
+
+    channel = YoutubeChannel(CH)
+    channel.build_json()
+
+    assert channel.json_data["channel_tabs"] == []

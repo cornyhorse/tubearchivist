@@ -1,5 +1,7 @@
 """the Emby lock shared by jobs and commands (review T1)"""
 
+import time
+
 import pytest
 from django.core.management.base import CommandError
 from jobs.src import locks
@@ -27,6 +29,17 @@ def test_expired_lock_released_quietly(monkeypatch):
     with emby_lock():
         conn = locks.RedisBase().conn
         conn.delete(locks.RedisBase.NAME_SPACE + locks.EMBY_LOCK)
+
+
+def test_lock_is_renewed_while_held(monkeypatch):
+    """a holder that lives keeps it, however long it takes"""
+    monkeypatch.setattr(locks, "LOCK_TIMEOUT", 0.3)
+    monkeypatch.setattr(locks, "RENEW_INTERVAL", 0.05)
+    with emby_lock():
+        time.sleep(0.6)
+        with pytest.raises(LockBusy):
+            with emby_lock():
+                pass
 
 
 def test_command_decorator(monkeypatch):

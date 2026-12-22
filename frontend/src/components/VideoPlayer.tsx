@@ -1,14 +1,6 @@
 import updateVideoProgressById from '../api/actions/updateVideoProgressById';
 import { SponsorBlockSegmentType, SponsorBlockType } from '../pages/Video';
-import {
-  Dispatch,
-  Fragment,
-  SetStateAction,
-  SyntheticEvent,
-  useEffect,
-  useRef,
-  useState,
-} from 'react';
+import { SyntheticEvent, useEffect, useRef, useState } from 'react';
 import formatTime from '../functions/formatTime';
 import { useSearchParams } from 'react-router-dom';
 import getApiUrl from '../configuration/getApiUrl';
@@ -18,13 +10,6 @@ import { VideoResponseType } from '../api/loader/loadVideoById';
 const VIDEO_PLAYBACK_SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3];
 
 type VideoTag = SyntheticEvent<HTMLVideoElement, Event>;
-
-export type SkippedSegmentType = {
-  from: number;
-  to: number;
-};
-
-export type SponsorSegmentsSkippedType = Record<string, SkippedSegmentType>;
 
 type Subtitle = {
   name: string;
@@ -57,54 +42,9 @@ const Subtitles = ({ subtitles }: SubtitlesProp) => {
   });
 };
 
-const handleTimeUpdate =
-  (
-    youtubeId: string,
-    watched: boolean,
-    sponsorBlock?: SponsorBlockType,
-    setSponsorSegmentSkipped?: Dispatch<SetStateAction<SponsorSegmentsSkippedType>>,
-    onWatchStateChanged?: (status: boolean) => void,
-  ) =>
-  async (videoTag: VideoTag) => {
-    const currentTime = Number(videoTag.currentTarget.currentTime);
-
-    if (sponsorBlock && sponsorBlock.segments) {
-      sponsorBlock.segments.forEach((segment: SponsorBlockSegmentType) => {
-        const actionType = segment.actionType;
-        const doSkip = actionType == 'skip';
-        const [from, to] = segment.segment;
-
-        if (doSkip && currentTime >= from && currentTime <= from + 0.3) {
-          videoTag.currentTarget.currentTime = to;
-
-          setSponsorSegmentSkipped?.((segments: SponsorSegmentsSkippedType) => {
-            return { ...segments, [segment.UUID]: { from, to } };
-          });
-        }
-
-        if (currentTime > to + 10) {
-          setSponsorSegmentSkipped?.((segments: SponsorSegmentsSkippedType) => {
-            return { ...segments, [segment.UUID]: { from: 0, to: 0 } };
-          });
-        }
-      });
-    }
-
-    if (currentTime < 10 && currentTime === Number(videoTag.currentTarget.duration)) return;
-    if (Number((currentTime % 10).toFixed(1)) <= 0.2) {
-      // Check progress every 10 seconds or else progress is checked a few times a second
-      const videoProgressResponse = await updateVideoProgressById({
-        youtubeId,
-        currentProgress: currentTime,
-      });
-
-      const { data: videoProgressResponseData } = videoProgressResponse ?? {};
-
-      if (videoProgressResponseData?.watched && watched !== videoProgressResponseData.watched) {
-        onWatchStateChanged?.(true);
-      }
-    }
-  };
+/** the address has the start as seconds or as hh:mm:ss */
+const toSeconds = (time: string) =>
+  time.split(':').reduce((total, part) => total * 60 + Number(part), 0);
 
 type VideoPlayerProps = {
   video: VideoResponseType;
@@ -152,6 +92,17 @@ const VideoPlayer = ({
   const [searchParams] = useSearchParams();
   const searchParamVideoProgress = searchParams.get('t');
 
+  // another moment of the video that is already open; a video still loading starts there itself
+  useEffect(() => {
+    const player = videoRef.current;
+    if (searchParamVideoProgress === null || !player || player.readyState === 0) return;
+    const seconds = toSeconds(searchParamVideoProgress);
+    if (Number.isNaN(seconds)) return;
+    player.currentTime = seconds;
+    if (player.paused) player.play();
+    player.scrollIntoView?.();
+  }, [searchParamVideoProgress]);
+
   const volumeFromStorage = Number(localStorage.getItem('playerVolume') ?? 1);
   const playBackSpeedFromStorage = Number(localStorage.getItem('playerSpeed') || 1);
   const playBackSpeedIndex =
@@ -159,7 +110,10 @@ const VideoPlayer = ({
       ? VIDEO_PLAYBACK_SPEEDS.indexOf(playBackSpeedFromStorage)
       : 3;
 
-  const [skippedSegments, setSkippedSegments] = useState<SponsorSegmentsSkippedType>({});
+  /** UUIDs of the segments skipped just now, to say so */
+  const [skippedSegments, setSkippedSegments] = useState<string[]>([]);
+  /** skipped once: seeking back into one plays it */
+  const alreadySkipped = useRef(new Set<string>());
   const [isMuted, setIsMuted] = useState(false);
   const [playbackSpeedIndex, setPlaybackSpeedIndex] = useState(playBackSpeedIndex);
   const [lastSubtitleTack, setLastSubtitleTack] = useState(0);
@@ -337,38 +291,58 @@ const VideoPlayer = ({
     });
   });
 
-  const handleVideoEnd =
-    (
-      youtubeId: string,
-      watched: boolean,
-      setSponsorSegmentSkipped?: Dispatch<SetStateAction<SponsorSegmentsSkippedType>>,
-    ) =>
-    async (videoTag: VideoTag) => {
-      const currentTime = Number(videoTag.currentTarget.currentTime);
-
-      const videoProgressResponse = await updateVideoProgressById({
-        youtubeId,
+  const saveProgress = async (currentTime: number) => {
+    try {
+      const { data } = await updateVideoProgressById({
+        youtubeId: videoId,
         currentProgress: currentTime,
       });
-
-      const { data: videoProgressResponseData } = videoProgressResponse;
-
-      if (videoProgressResponseData?.watched && watched !== videoProgressResponseData.watched) {
+      if (data?.watched && watched !== data.watched) {
         onWatchStateChanged?.(true);
       }
+    } catch (error) {
+      console.error('could not save the progress', error);
+    }
+  };
 
-      setSponsorSegmentSkipped?.((segments: SponsorSegmentsSkippedType) => {
-        const keys = Object.keys(segments);
+  const skipSegments = (player: HTMLVideoElement, segments: SponsorBlockSegmentType[]) => {
+    const currentTime = player.currentTime;
+    segments.forEach(({ UUID, actionType, segment }) => {
+      if (actionType !== 'skip') return;
+      const [from, to] = segment;
+      if (currentTime < from) {
+        alreadySkipped.current.delete(UUID);
+      } else if (currentTime < to && !alreadySkipped.current.has(UUID)) {
+        alreadySkipped.current.add(UUID);
+        player.currentTime = to;
+        setSkippedSegments(current => [...current.filter(item => item !== UUID), UUID]);
+      } else if (currentTime > to + 10) {
+        setSkippedSegments(current =>
+          current.includes(UUID) ? current.filter(item => item !== UUID) : current,
+        );
+      }
+    });
+  };
 
-        keys.forEach(uuid => {
-          segments[uuid] = { from: 0, to: 0 };
-        });
+  const handleTimeUpdate = async (videoTag: VideoTag) => {
+    const player = videoTag.currentTarget;
+    const currentTime = Number(player.currentTime);
 
-        return segments;
-      });
+    skipSegments(player, sponsorBlock?.segments ?? []);
 
-      onVideoEnd?.();
-    };
+    if (currentTime < 10 && currentTime === Number(player.duration)) return;
+    if (Number((currentTime % 10).toFixed(1)) <= 0.2) {
+      // Check progress every 10 seconds or else progress is checked a few times a second
+      await saveProgress(currentTime);
+    }
+  };
+
+  const handleVideoEnd = async (videoTag: VideoTag) => {
+    await saveProgress(Number(videoTag.currentTarget.currentTime));
+    alreadySkipped.current.clear();
+    setSkippedSegments([]);
+    onVideoEnd?.();
+  };
 
   return (
     <>
@@ -391,24 +365,15 @@ const VideoPlayer = ({
               videoTag.currentTarget.volume = volumeFromStorage;
               videoTag.currentTarget.playbackRate = Number(playBackSpeedFromStorage ?? 1);
             }}
-            onTimeUpdate={handleTimeUpdate(
-              videoId,
-              watched,
-              sponsorBlock,
-              setSkippedSegments,
-              onWatchStateChanged,
-            )}
+            onTimeUpdate={handleTimeUpdate}
             onPause={async (videoTag: VideoTag) => {
               const currentTime = Number(videoTag.currentTarget.currentTime);
 
               if (currentTime < 10 || currentTime > duration * 0.95) return;
 
-              await updateVideoProgressById({
-                youtubeId: videoId,
-                currentProgress: currentTime,
-              });
+              await saveProgress(currentTime);
             }}
-            onEnded={handleVideoEnd(videoId, watched)}
+            onEnded={handleVideoEnd}
             onKeyDown={e => {
               if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
                 e.preventDefault();
@@ -546,17 +511,13 @@ const VideoPlayer = ({
               </h4>
             )}
 
-            {Object.values(skippedSegments).map(({ from, to }, index) => {
-              return (
-                <Fragment key={`${from}-${to}-${index}`}>
-                  {from !== 0 && to !== 0 && (
-                    <h3>
-                      Skipped sponsor segment from {formatTime(from)} to {formatTime(to)}.
-                    </h3>
-                  )}
-                </Fragment>
-              );
-            })}
+            {sponsorBlock.segments
+              .filter(({ UUID }) => skippedSegments.includes(UUID))
+              .map(({ UUID, segment: [from, to] }) => (
+                <h3 key={UUID}>
+                  Skipped sponsor segment from {formatTime(from)} to {formatTime(to)}.
+                </h3>
+              ))}
           </>
         )}
       </div>

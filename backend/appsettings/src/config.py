@@ -11,7 +11,6 @@ from typing import Literal, TypedDict
 
 import requests
 from appsettings.models import ConfigDocument
-from appsettings.src.snapshot import DbSnapshot
 from common.src.ta_redis import RedisArchivist
 from django.conf import settings
 from django.db import transaction
@@ -149,26 +148,6 @@ class AppConfig:
         self.config = new_config
         return new_config
 
-    def post_process_updated(self, data: dict) -> None:
-        """apply hooks for some config keys"""
-        for config_value, updated_value in data:
-            if config_value == "application.enable_snapshot" and updated_value:
-                DbSnapshot().setup()
-
-    @staticmethod
-    def _fail_message(message_line):
-        """notify our failure"""
-        key = "message:setting"
-        message = {
-            "status": key,
-            "group": "setting:application",
-            "level": "error",
-            "title": "Cookie import failed",
-            "messages": [message_line],
-            "id": "0000",
-        }
-        RedisArchivist().set_message(key, message=message, expire=True)
-
     def sync_defaults(self):
         """sync defaults at startup, needs to be called with __new__"""
         self._save(self.CONFIG_DEFAULTS)
@@ -229,7 +208,7 @@ class ReleaseVersion:
     compare the running fork version with the newest fork-v* tag of the
     fork's repository; upstream TubeArchivist releases are not looked at,
     the fork has moved too far from them for an upstream release to be an
-    update (Matt 2026-11-25)
+    update
     """
 
     REMOTE_URL = f"https://api.github.com/repos/{settings.FORK_REPO}/tags"

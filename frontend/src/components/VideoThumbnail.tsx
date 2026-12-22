@@ -1,11 +1,11 @@
 import getApiUrl from '../configuration/getApiUrl';
 import defaultVideoThumb from '/img/default-video-thumb.jpg';
 
-type VideoThumbailProps = {
+type VideoThumbnailProps = {
   videoThumbUrl: string | undefined;
 };
 
-const VideoThumbnail = ({ videoThumbUrl }: VideoThumbailProps) => {
+const VideoThumbnail = ({ videoThumbUrl }: VideoThumbnailProps) => {
   let src = `${getApiUrl()}${videoThumbUrl}`;
 
   if (videoThumbUrl === undefined) {

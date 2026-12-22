@@ -1,6 +1,7 @@
 """tests for the Emby tree writer"""
 
 import errno
+import json
 import os
 from dataclasses import replace
 from datetime import date
@@ -185,6 +186,153 @@ def test_redownloaded_media_is_relinked_atomically(tmp_path, media):
     assert link.read_bytes() == b"new download"
     assert report.updated == [str(link.relative_to(out))]
     assert not [p for p in link.parent.iterdir() if ".tmp-" in p.name]
+
+
+def test_media_replaced_by_a_file_of_the_same_size_is_relinked(
+    tmp_path, media
+):
+    """as embedding metadata does when the new tags fit the old space"""
+    out = tmp_path / "out"
+    desired, scope = series_files(media, TITLES)
+    EmbyWriter(out).sync(desired, scope)
+    source = media[0] / "UC1" / "aaa.mp4"
+    old = source.stat()
+    new = source.with_name("new.mp4")
+    new.write_bytes(b"x" * old.st_size)
+    os.utime(new, ns=(old.st_mtime_ns + 10**9, old.st_mtime_ns + 10**9))
+    os.replace(new, source)
+
+    report = EmbyWriter(out).sync(desired, scope)
+
+    link = out / scope / "Season 2025" / "My Channel - S2025E01 - First.mp4"
+    assert report.updated == [str(link.relative_to(out))]
+    assert os.path.samefile(link, source)
+
+
+@pytest.fixture(name="reads")
+def fixture_reads(monkeypatch):
+    """names of the files read back, without the preflight probe"""
+    names = []
+    real = Path.read_bytes
+
+    def read_bytes(self):
+        if "probe" not in self.name and "preflight" not in self.name:
+            names.append(self.name)
+        return real(self)
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    return names
+
+
+def test_unchanged_sidecars_are_not_read(tmp_path, media, reads):
+    """thousands of small files on a network share"""
+    out = tmp_path / "out"
+    desired, scope = series_files(media, TITLES)
+    EmbyWriter(out).sync(desired, scope)
+    # each thumbnail once, to copy it
+    assert sorted(reads) == ["aaa.jpg", "bbb.jpg", "ccc.jpg"]
+    reads.clear()
+
+    desired, _ = series_files(media, TITLES)
+    report = EmbyWriter(out).sync(desired, scope)
+
+    assert (report.unchanged, report.changed) == (10, 0)
+    assert not reads
+
+    # a full check reads the 4 NFOs, the 3 thumbnails and their sources
+    report = EmbyWriter(out, verify=True).sync(desired, scope)
+    assert (report.unchanged, report.changed) == (10, 0)
+    assert len(reads) == 10
+
+
+def test_older_manifest_is_read_back_once(tmp_path, media, reads):
+    """entries without size and mtime get them, nothing is written"""
+    out = tmp_path / "out"
+    desired, scope = series_files(media, TITLES)
+    EmbyWriter(out).sync(desired, scope)
+    path = out / MANIFEST_NAME
+    manifest = json.loads(path.read_text())
+    for entry in manifest["files"].values():
+        if entry["kind"] == "data":
+            for key in ("size", "mtime_ns", "copied"):
+                entry.pop(key, None)
+    path.write_text(json.dumps(manifest))
+    reads.clear()
+
+    assert EmbyWriter(out).sync(desired, scope).changed == 0
+    assert len(reads) == 10
+    reads.clear()
+    assert EmbyWriter(out).sync(desired, scope).changed == 0
+    assert not reads
+
+
+def test_changed_sidecars_are_written_again(tmp_path, media):
+    out = tmp_path / "out"
+    desired, scope = series_files(media, TITLES)
+    EmbyWriter(out).sync(desired, scope)
+    season = out / scope / "Season 2025"
+    # new artwork in the cache, of the same size
+    source = media[1] / "videos" / "a" / "aaa.jpg"
+    stamp = source.stat().st_mtime_ns + 10**9
+    source.write_bytes(b"JPG AAA")
+    os.utime(source, ns=(stamp, stamp))
+    # a file someone edited
+    nfo = season / "My Channel - S2025E02 - Second.nfo"
+    nfo.write_text("edited")
+
+    report = EmbyWriter(out).sync(desired, scope)
+
+    thumb = season / "My Channel - S2025E01 - First-thumb.jpg"
+    assert thumb.read_bytes() == b"JPG AAA"
+    assert nfo.read_text() != "edited"
+    assert len(report.updated) == 2
+
+
+def test_verify_finds_damage_that_kept_size_and_mtime(tmp_path, media):
+    out = tmp_path / "out"
+    desired, scope = series_files(media, TITLES)
+    EmbyWriter(out).sync(desired, scope)
+    nfo = out / scope / "Season 2025" / "My Channel - S2025E01 - First.nfo"
+    good, stat = nfo.read_bytes(), nfo.stat()
+    nfo.write_bytes(b"\0" * len(good))
+    os.utime(nfo, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+
+    assert EmbyWriter(out).sync(desired, scope).changed == 0
+    report = EmbyWriter(out, verify=True).sync(desired, scope)
+
+    assert report.updated == [str(nfo.relative_to(out))]
+    assert nfo.read_bytes() == good
+
+
+def test_changed_sidecar_is_not_deleted_whatever_its_mtime(tmp_path, media):
+    """before a delete the content is checked, not only size and mtime"""
+    out = tmp_path / "out"
+    desired, scope = series_files(media, TITLES)
+    EmbyWriter(out).sync(desired, scope)
+    nfo = out / scope / "Season 2025" / "My Channel - S2025E01 - First.nfo"
+    stat = nfo.stat()
+    nfo.write_bytes(b"n" * stat.st_size)
+    os.utime(nfo, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    fewer, _ = series_files(media, {"bbb": "Second"}, {"bbb": (2025, 2)})
+
+    report = EmbyWriter(out).sync(fewer, scope)
+
+    assert nfo.exists()
+    assert any("changed outside writer" in w for w in report.warnings)
+
+
+def test_link_name_taken_over_by_a_sidecar(tmp_path):
+    """the recorded kind differs from the wanted one: compared by content"""
+    out = tmp_path / "out"
+    source = tmp_path / "a.mp4"
+    source.write_bytes(b"media")
+    first = DesiredFile("channels/A/f", "data", "a", "x", data=b"media")
+    EmbyWriter(out).sync([first], None)
+    link = replace(first, kind="link", source=source, data=None)
+
+    EmbyWriter(out).sync([link], None)
+
+    assert os.path.samefile(out / "channels/A/f", source)
 
 
 def test_paths_cannot_escape_root(tmp_path, media):

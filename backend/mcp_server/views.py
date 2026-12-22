@@ -61,9 +61,7 @@ def _initialize(params: dict) -> dict:
 
 def call_tool(params: dict) -> dict:
     """tools/call: errors the agent can fix come back as isError"""
-    tool = BY_NAME.get(params.get("name"))
-    if not tool:
-        raise KeyError(params.get("name"))
+    tool = BY_NAME[params.get("name")]
     try:
         data = tool["handler"](params.get("arguments") or {})
     except ToolError as err:
@@ -94,12 +92,9 @@ def handle(message) -> dict | None:
     if method == "tools/list":
         return _result(msg_id, {"tools": describe()})
     if method == "tools/call":
-        try:
+        if params.get("name") in BY_NAME:
             return _result(msg_id, call_tool(params))
-        except KeyError:
-            return _error(
-                msg_id, -32602, f"unknown tool: {params.get('name')}"
-            )
+        return _error(msg_id, -32602, f"unknown tool: {params.get('name')}")
     return _error(msg_id, -32601, f"method not found: {method}")
 
 

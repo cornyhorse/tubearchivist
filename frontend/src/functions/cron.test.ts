@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { describeSchedule, formatNextRun, nextRun, parseSchedule, presetToCron } from './cron';
+import { describeSchedule, formatNextRun, parseSchedule, presetToCron } from './cron';
 
 // Saturday 10 October 2026, 14:20 local time
 const now = new Date(2026, 9, 10, 14, 20, 30);
@@ -42,41 +42,6 @@ describe('presetToCron', () => {
       preset: 'daily',
       time: '07:45',
     });
-  });
-});
-
-describe('nextRun', () => {
-  it('finds the next daily run today or tomorrow', () => {
-    expect(nextRun('0 18 *', now)).toEqual(new Date(2026, 9, 10, 18, 0));
-    expect(nextRun('0 3 *', now)).toEqual(new Date(2026, 9, 11, 3, 0));
-  });
-
-  it('handles steps, ranges, lists and weekdays', () => {
-    expect(nextRun('0 */6 *', now)).toEqual(new Date(2026, 9, 10, 18, 0));
-    expect(nextRun('0 * *', now)).toEqual(new Date(2026, 9, 10, 15, 0));
-    expect(nextRun('15,45 9-10 1', now)).toEqual(new Date(2026, 9, 12, 9, 15));
-    // 7 is Sunday too
-    expect(nextRun('0 8 7', now)).toEqual(new Date(2026, 9, 11, 8, 0));
-    expect(nextRun('30 8 */2', now)).toEqual(new Date(2026, 9, 11, 8, 30));
-  });
-
-  it('is never the current minute', () => {
-    expect(nextRun('20 14 *', now)).toEqual(new Date(2026, 9, 11, 14, 20));
-  });
-
-  it('returns null for off, auto and nonsense', () => {
-    expect(nextRun(null, now)).toBeNull();
-    expect(nextRun('auto', now)).toBeNull();
-    expect(nextRun('false', now)).toBeNull();
-    expect(nextRun('0 0', now)).toBeNull();
-    expect(nextRun('x * *', now)).toBeNull();
-    expect(nextRun('61 * *', now)).toBeNull();
-    expect(nextRun('5-1 * *', now)).toBeNull();
-    expect(nextRun('*/0 * *', now)).toBeNull();
-  });
-
-  it('uses the current time by default', () => {
-    expect(nextRun('0 * *')).toBeInstanceOf(Date);
   });
 });
 

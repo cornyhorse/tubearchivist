@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { ReactNode, useState } from 'react';
 import loadBackupList, { BackupListType } from '../api/loader/loadBackupList';
 import SettingsNavigation from '../components/SettingsNavigation';
 import updateTaskByName from '../api/actions/updateTaskByName';
 import queueBackup from '../api/actions/queueBackup';
 import restoreBackup from '../api/actions/restoreBackup';
+import LoadError from '../components/LoadError';
 import Notifications from '../components/Notifications';
 import queueStartFilesystemRescan from '../api/actions/queueStartFilesystemRescan';
 import queueManualImport from '../api/actions/queueManualImport';
@@ -12,6 +13,8 @@ import SettingsSection from '../components/settings/SettingsSection';
 import { SettingRow } from '../components/settings/SettingField';
 import ConfirmDialog from '../components/ux/ConfirmDialog';
 import DataTable from '../components/ux/DataTable';
+import attempt from '../functions/attempt';
+import useLoad from '../functions/useLoad';
 import humanFileSize from '../functions/humanFileSize';
 import { FileSizeUnits } from '../api/actions/updateUserConfig';
 import { useUserConfigStore } from '../stores/UserConfigStore';
@@ -24,6 +27,8 @@ type OptionsProps = {
   onPreferLocal: (value: boolean) => void;
   ignoreErrors: boolean;
   onIgnoreErrors: (value: boolean) => void;
+  /** further options */
+  children?: ReactNode;
 };
 
 /** where the details of files come from, for the import and the rescan */
@@ -32,6 +37,7 @@ const FileOptions = ({
   onPreferLocal,
   ignoreErrors,
   onIgnoreErrors,
+  children,
 }: OptionsProps) => (
   <fieldset className="ux-options">
     <legend>Options</legend>
@@ -51,36 +57,32 @@ const FileOptions = ({
       />{' '}
       Go on when a video’s details can’t be found
     </label>
+    {children}
   </fieldset>
 );
+
+const loadBackups = async () => (await loadBackupList()).data;
 
 const SettingsMaintenance = () => {
   const { userConfig } = useUserConfigStore();
   const [started, setStarted] = useState<Partial<Record<Job, boolean>>>({});
   const [rescanIgnoreErrors, setRescanIgnoreErrors] = useState(false);
+  const [allowLargeRemoval, setAllowLargeRemoval] = useState(false);
   const [rescanPreferLocal, setRescanPreferLocal] = useState(false);
   const [manualPreferLocal, setManualPreferLocal] = useState(false);
   const [manualIgnoreErrors, setManualIgnoreErrors] = useState(false);
-  const [backups, setBackups] = useState<BackupListType>();
+  const { data: backups, error: backupsError, reload: reloadBackups } = useLoad(loadBackups);
   const [restore, setRestore] = useState<Backup | null>(null);
   const [confirmRescan, setConfirmRescan] = useState(false);
 
-  useEffect(() => {
-    (async () => {
-      const { data } = await loadBackupList();
-      setBackups(data);
-    })();
-  }, []);
-
   /** run it, then show it as started until the notifications say it's done */
   const start = async (job: Job, action: () => Promise<unknown>) => {
-    const result = await action();
+    await action();
     setStarted(current => ({ ...current, [job]: true }));
-    return result;
   };
 
   const jobButton = (job: Job, label: string, action: () => Promise<unknown>) => (
-    <button type="button" disabled={started[job]} onClick={() => start(job, action)}>
+    <button type="button" disabled={started[job]} onClick={() => attempt(() => start(job, action))}>
       {started[job] ? 'Started' : label}
     </button>
   );
@@ -98,7 +100,9 @@ const SettingsMaintenance = () => {
           pageName={'all'}
           update={Object.values(started).some(Boolean)}
           setShouldRefresh={isDone => {
-            if (isDone) setStarted({});
+            if (!isDone) return;
+            setStarted({});
+            reloadBackups();
           }}
         />
 
@@ -182,7 +186,21 @@ const SettingsMaintenance = () => {
               onPreferLocal={setRescanPreferLocal}
               ignoreErrors={rescanIgnoreErrors}
               onIgnoreErrors={setRescanIgnoreErrors}
-            />
+            >
+              <label>
+                <input
+                  type="checkbox"
+                  checked={allowLargeRemoval}
+                  aria-describedby="large-removal-help"
+                  onChange={event => setAllowLargeRemoval(event.target.checked)}
+                />{' '}
+                Allow removing many videos
+              </label>
+              <p id="large-removal-help" className="ux-help">
+                Normally a rescan stops when many files are missing, because the folder is probably
+                not connected.
+              </p>
+            </FileOptions>
             <button
               type="button"
               className="danger-button"
@@ -197,6 +215,7 @@ const SettingsMaintenance = () => {
             help="Replaces everything TA knows with what’s in the backup."
           >
             {started.restore && <p role="status">Restoring from the backup…</p>}
+            <LoadError error={backupsError} retry={reloadBackups} />
             {!started.restore && backups?.length === 0 && (
               <p className="ux-muted">No backups found.</p>
             )}
@@ -275,14 +294,25 @@ const SettingsMaintenance = () => {
               danger: true,
               run: () =>
                 start('rescan', () =>
-                  queueStartFilesystemRescan(rescanIgnoreErrors, rescanPreferLocal),
+                  queueStartFilesystemRescan({
+                    ignore_error: rescanIgnoreErrors,
+                    prefer_local: rescanPreferLocal,
+                    allow_large_removal: allowLargeRemoval,
+                  }),
                 ),
             },
           ]}
         >
           <p>
             Videos whose file isn’t found are removed from the archive, with their watched marks and
-            comments. If the media folder isn’t mounted, that is <strong>all of them</strong>.
+            comments.{' '}
+            {allowLargeRemoval ? (
+              <>
+                If the media folder isn’t mounted, that is <strong>all of them</strong>.
+              </>
+            ) : (
+              'If many files are missing, nothing is removed.'
+            )}
           </p>
         </ConfirmDialog>
       )}

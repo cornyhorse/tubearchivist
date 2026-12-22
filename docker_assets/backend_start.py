@@ -10,8 +10,11 @@ PORT = int(environ.get("TA_BACKEND_PORT", 8080))
 if __name__ == "__main__":
     uvicorn.run(
         "config.asgi:application",
-        host="0.0.0.0",
+        # only TA's own nginx talks to it; keep its address as REMOTE_ADDR,
+        # forwardauth_local trusts nothing else
+        host="127.0.0.1",
         port=PORT,
+        proxy_headers=False,
         workers=4,
         log_level=LOG_LEVEL,
         reload=False,

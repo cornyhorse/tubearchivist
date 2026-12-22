@@ -6,7 +6,7 @@ import formatDate from '../../functions/formatDates';
 import { matchesQuery } from '../../functions/groupVideos';
 import DataTable, { Column, SortState } from '../ux/DataTable';
 import { ChipOption, FilterChips, SearchBox } from '../ux/Controls';
-import VideoThumbnail from '../VideoThumbail';
+import VideoThumbnail from '../VideoThumbnail';
 import { WatchedToggle } from './VideoBits';
 
 type WatchFilter = 'all' | 'unwatched' | 'watched';

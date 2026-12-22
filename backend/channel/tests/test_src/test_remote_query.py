@@ -6,6 +6,7 @@ from enum import Enum
 
 import pytest
 from channel.src.remote_query import VideoQueryBuilder, get_last_channel_videos
+from download.src.yt_dlp_base import ExtractionFailed
 from video.src.constants import VideoTypeEnum
 
 
@@ -181,9 +182,9 @@ BASE = f"https://www.youtube.com/channel/{CHANNEL}"
 
 
 def test_last_videos_all_types_without_limit(yt, default_config):
-    """None filter queries every known type, failed tabs are skipped"""
+    """None filter queries every known type, missing tabs are skipped"""
     yt.responses[f"{BASE}/videos"] = {"entries": [{"id": "v1"}, {"id": "v2"}]}
-    yt.responses[f"{BASE}/streams"] = None
+    yt.responses[f"{BASE}/streams"] = False
     yt.responses[f"{BASE}/shorts"] = {"entries": [{"id": "s1"}]}
 
     result = get_last_channel_videos(CHANNEL, default_config)
@@ -194,6 +195,14 @@ def test_last_videos_all_types_without_limit(yt, default_config):
         {"id": "s1", "vid_type": "shorts"},
     ]
     assert all("playlist_items" not in obs for _, obs in yt.calls)
+
+
+def test_last_videos_failed_tab_raises(yt, default_config):
+    """an error isn't an empty tab"""
+    yt.responses[f"{BASE}/videos"] = None
+
+    with pytest.raises(ExtractionFailed, match="videos: failed"):
+        get_last_channel_videos(CHANNEL, default_config)
 
 
 def test_last_videos_unknown_filter_with_limit(yt, default_config):

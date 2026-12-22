@@ -8,7 +8,6 @@ from download.src.subscriptions import (
     ChannelSubscription,
     PlaylistSubscription,
     SubscriptionHandler,
-    SubscriptionScanner,
 )
 from download.tests.helpers import FakeTask, set_config
 from playlist.models import Playlist
@@ -115,19 +114,6 @@ def test_playlist_subscription(pending):
 def test_playlist_subscription_none(pending):
     """no subscribed playlists"""
     assert PlaylistSubscription().find_missing() == 0
-
-
-def test_scanner(pending):
-    """channels then playlists, playlists only with a running task"""
-    Channel.save_doc(channel_doc())
-    Playlist.save_doc(playlist_doc("PLsub", [], playlist_subscribed=True))
-    task = FakeTask()
-
-    assert SubscriptionScanner(task=task).scan() == 3
-    assert task.lines[0] == "Rescanning channels and playlists."
-
-    assert SubscriptionScanner(task=FakeTask(stop_after=0)).scan() == 2
-    assert SubscriptionScanner().scan() == 2
 
 
 class FakeYoutubeChannel:

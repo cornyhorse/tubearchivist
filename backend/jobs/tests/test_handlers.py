@@ -18,10 +18,10 @@ from download.tests.test_src.test_queue import (  # noqa: F401
     fixture_yt,
     flat_entry,
 )
-from jobs.models import Job, JobStatus, Priority
+from jobs.models import Job, JobStatus, Lane, Priority
 from jobs.src import handlers
 from jobs.src.context import JobContext
-from jobs.src.engine import enqueue
+from jobs.src.engine import enqueue, ensure_lanes, execute
 from jobs.src.registry import Defer, JobError
 from playlist.models import Playlist
 from video.models import Video
@@ -208,6 +208,67 @@ def test_check_channel_entries(fake, app_config):
 
 
 @pytest.mark.django_db
+def test_unknown_tabs_use_the_configured_sizes(monkeypatch, app_config):
+    """never the whole channel; a size of 0 leaves that type out"""
+    app_config["subscriptions"].update(
+        {"channel_size": 7, "live_channel_size": 0, "shorts_channel_size": 3}
+    )
+    monkeypatch.setattr(
+        "download.src.subscriptions.AppConfig",
+        lambda: SimpleNamespace(config=app_config),
+    )
+    calls = []
+    monkeypatch.setattr(
+        handlers,
+        "scan",
+        lambda ctx, entries, *a, **kw: calls.append(entries) or {},
+    )
+    _, ctx = running("check_channel", "UCnotindexed")
+    handlers.check_channel(ctx)
+    Job.objects.update(status=JobStatus.DONE)
+    Channel.save_doc(channel_doc(channel_tabs=[]))
+    _, ctx = running("check_channel", CHANNEL_ID)
+    handlers.check_channel(ctx)
+
+    for entries in calls:
+        assert {(str(i["vid_type"]), i["limit"]) for i in entries} == {
+            ("videos", 7),
+            ("shorts", 3),
+        }
+    assert [i[0]["url"] for i in calls] == ["UCnotindexed", CHANNEL_ID]
+
+
+@pytest.mark.django_db
+def test_merged_checks_all_run(monkeypatch, app_config):
+    """a full scan someone asked for survives a merge with the daily one"""
+    # pylint: disable=unused-argument
+    Channel.save_doc(channel_doc(channel_tabs=["videos"]))
+    full = [{"type": "channel", "url": CHANNEL_ID, "vid_type": "unknown"}]
+    enqueue("check_channel", CHANNEL_ID, params={"entries": full})
+    enqueue("check_channel", CHANNEL_ID, params={"download_now": None})
+    calls = []
+
+    def fake_scan(ctx, entries, *args, **kwargs):
+        calls.append(entries)
+        return {"found": 2, "auto_download": True}
+
+    monkeypatch.setattr(handlers, "scan", fake_scan)
+    job = Job.objects.get()
+    ctx = JobContext(job)
+
+    assert handlers.check_channel(ctx) == {"found": 4, "auto_download": True}
+    assert calls[0] == full
+    assert [i["limit"] for i in calls[1]] == [
+        app_config["subscriptions"]["channel_size"]
+    ]
+
+    # nothing starts once a stop was asked for
+    Job.objects.update(stop_requested=True)
+    assert handlers.check_channel(JobContext(Job.objects.get())) == {}
+    assert len(calls) == 2
+
+
+@pytest.mark.django_db
 def test_check_subscriptions(app_config):
     # pylint: disable=unused-argument
     Channel.save_doc(channel_doc(channel_subscribed=True))
@@ -241,9 +302,12 @@ def test_check_playlist_limits(app_config):
     # pylint: disable=unused-argument
     calls = []
     real = handlers.scan
-    handlers.scan = lambda ctx, entries, kind, playlist_id=None, **_: (
+
+    def fake_scan(ctx, entries, kind, playlist_id=None, **_):
         calls.append((entries[0]["limit"], kind, playlist_id))
-    )
+        return {}
+
+    handlers.scan = fake_scan
     try:
         _, ctx = running("check_playlist", "PL1")
         handlers.check_playlist(ctx)
@@ -280,6 +344,32 @@ def test_fetch_video(yt, app_config):
 
     assert handlers.fetch_video(ctx)["queued_downloads"] == 1
     assert Download.objects.get().found_by_kind == "agent"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "stored",
+    [
+        {},
+        {"message": "HTTP 403"},
+        {"status": "ignore", "ignore_reason": "too long"},
+    ],
+)
+def test_download_now_of_a_known_video(app_config, stored):
+    """waiting, failed or ignored: asked for again, it downloads"""
+    # pylint: disable=unused-argument
+    Download.upsert_doc(download_doc(youtube_id="known", **stored))
+    job, ctx = running("fetch_video", "known", params={"download_now": True})
+
+    assert handlers.fetch_video(ctx)["queued_downloads"] == 1
+
+    assert children() == [("download_video", "known", job.pk)]
+    item = Download.objects.get()
+    assert (item.status, item.message, item.ignore_reason) == (
+        "pending",
+        None,
+        None,
+    )
 
 
 @pytest.mark.django_db
@@ -345,6 +435,126 @@ def test_download_video_fails(app_config, monkeypatch):
     _, ctx = running("download_video", "silent")
     with pytest.raises(JobError, match="download failed"):
         handlers.download_video(ctx)
+
+
+def failing_downloader(error):
+    """a VideoDownloader whose download raises"""
+
+    class FakeDownloader:
+        def __init__(self, task):
+            self.task = task
+
+        def download_one(self, video_data):
+            self.task.is_stopped()
+            raise error
+
+    return FakeDownloader
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "message, minutes, words",
+    [
+        ("lost the internet, abort!", 5, "can't be reached"),
+        (handlers.YtWrap.BOT_ERROR_LOG, 60, "not being a bot"),
+    ],
+)
+def test_outage_holds_the_download_queue(
+    app_config, monkeypatch, message, minutes, words
+):
+    """no attempt is used up, for this video or the ones behind it"""
+    # pylint: disable=unused-argument,too-many-arguments
+    for youtube_id in ("one", "two"):
+        Download.upsert_doc(download_doc(youtube_id=youtube_id))
+        enqueue("download_video", youtube_id, dispatch=False)
+    monkeypatch.setattr(
+        handlers,
+        "VideoDownloader",
+        failing_downloader(ConnectionError(message)),
+    )
+    ensure_lanes()
+    first = Job.objects.get(target_id="one")
+    first.status, first.attempts = JobStatus.RUNNING, 1
+    first.save()
+
+    execute(first.pk)
+
+    soon = timezone.now() + timedelta(minutes=minutes - 1)
+    for job in Job.objects.all():
+        assert (job.status, job.attempts) == (JobStatus.QUEUED, 0)
+        assert job.not_before > soon
+        assert words in job.progress["message"]
+
+
+@pytest.mark.django_db
+def test_stopped_download_is_cancelled(app_config, monkeypatch):
+    # pylint: disable=unused-argument
+    Download.upsert_doc(download_doc(youtube_id="one"))
+    job, _ = running("download_video", "one")
+    Job.objects.update(stop_requested=True, stop_to=JobStatus.CANCELLED)
+    monkeypatch.setattr(
+        handlers,
+        "VideoDownloader",
+        failing_downloader(handlers.yt_dlp.utils.DownloadCancelled("stopped")),
+    )
+
+    assert execute(job.pk) == JobStatus.CANCELLED
+    assert not children("post_download")
+
+
+@pytest.mark.django_db
+def test_post_download_with_waiting_downloads(fake, monkeypatch):
+    """only a download that is running or about to run is waited for"""
+    fake("DownloadPostProcess")
+    monkeypatch.setattr(handlers, "paths_from_env", lambda: None)
+    waiting, _ = enqueue("download_video", "busy", dispatch=False)
+    _, ctx = running("post_download")
+    jobs = Job.objects.filter(pk=waiting.pk)
+
+    jobs.update(status=JobStatus.PAUSED)
+    assert handlers.post_download(ctx) == {"done": True}
+
+    jobs.update(
+        status=JobStatus.QUEUED,
+        not_before=timezone.now() + timedelta(hours=1),
+    )
+    assert handlers.post_download(ctx) == {"done": True}
+
+    jobs.update(not_before=None)
+    with pytest.raises(Defer):
+        handlers.post_download(ctx)
+    lane, _ = Lane.objects.update_or_create(
+        name="download", defaults={"paused": True}
+    )
+    assert handlers.post_download(ctx) == {"done": True}
+
+    # one that still runs in the paused lane
+    assert lane.paused
+    jobs.update(status=JobStatus.RUNNING)
+    with pytest.raises(Defer):
+        handlers.post_download(ctx)
+
+
+@pytest.mark.django_db
+def test_post_download_failure_still_writes_emby(monkeypatch):
+    class Failing:
+        """post processing with a step that failed"""
+
+        def __init__(self, task):
+            pass
+
+        def run(self):
+            """as DownloadPostProcess does at the end"""
+            raise RuntimeError("get_comments failed")
+
+    monkeypatch.setattr(handlers, "DownloadPostProcess", Failing)
+    monkeypatch.setattr(handlers, "paths_from_env", lambda: "paths")
+    job, ctx = running("post_download")
+
+    with pytest.raises(RuntimeError):
+        handlers.post_download(ctx)
+
+    assert children("emby_write") == [("emby_write", None, job.pk)]
 
 
 @pytest.mark.django_db
@@ -504,13 +714,6 @@ def test_reindex(fake, monkeypatch):
             ["init", "backup_all_indexes"],
         ),
         (
-            "restore",
-            "b.zip",
-            {"filename": "b.zip"},
-            "DatabaseBackup",
-            ["init", "restore"],
-        ),
-        (
             "thumbnail_check",
             None,
             {},
@@ -551,15 +754,66 @@ def test_maintenance(
 
 
 @pytest.mark.django_db
-def test_filesystem_rescan(fake):
+@pytest.mark.parametrize(
+    "notes, extra", [([], {}), (["a", "b"], {"note": "a b"})]
+)
+def test_restore(fake, notes, extra):
+    report = SimpleNamespace(notes=notes)
+    recorder = fake("DatabaseBackup", {"restore": report})
+    _, ctx = running("restore", "b.zip", params={"filename": "b.zip"})
+
+    assert handlers.restore(ctx) == {"restored": "b.zip", **extra}
+    assert [c[0] for c in recorder.calls] == ["init", "restore"]
+
+
+@pytest.mark.django_db
+def test_version_check_prunes_old_jobs(fake):
+    fake("ReleaseVersion")
+    Job.objects.create(
+        type="backup",
+        lane="maintenance",
+        dedupe_key="backup:",
+        status=JobStatus.DONE,
+        finished_at=timezone.now() - timedelta(days=31),
+    )
+    _, ctx = running("version_check")
+    handlers.version_check(ctx)
+    assert [i.type for i in Job.objects.all()] == ["version_check"]
+
+
+@pytest.mark.django_db
+def test_filesystem_rescan(fake, monkeypatch):
+    monkeypatch.setattr(handlers, "paths_from_env", lambda: "paths")
     scanner = fake("Scanner")
-    job, ctx = running("filesystem_rescan", params={"ignore_error": True})
+    params = {"ignore_error": True, "allow_large_removal": True}
+    job, ctx = running("filesystem_rescan", params=params)
 
     handlers.filesystem_rescan(ctx)
 
     assert scanner.calls[0][2]["ignore_error"] is True
+    assert scanner.calls[0][2]["allow_large_removal"] is True
     assert [c[0] for c in scanner.calls] == ["init", "scan", "apply"]
-    assert children() == [("thumbnail_check", None, job.pk)]
+    assert sorted(children()) == [
+        ("emby_write", None, job.pk),
+        ("thumbnail_check", None, job.pk),
+    ]
+
+
+@pytest.mark.django_db
+def test_resync_metadata_updates_the_library(monkeypatch):
+    """also after an error: some files were written before it"""
+
+    def broken(self):
+        raise ValueError("boom")
+
+    monkeypatch.setattr(handlers, "paths_from_env", lambda: "paths")
+    monkeypatch.setattr(handlers.MetadataEmbed, "embed", broken)
+    job, ctx = running("resync_metadata")
+
+    with pytest.raises(ValueError, match="boom"):
+        handlers.resync_metadata(ctx)
+
+    assert children() == [("emby_write", None, job.pk)]
 
 
 @pytest.mark.django_db
@@ -589,13 +843,13 @@ def test_prepare_channel(fake, app_config):
 
     # without subscribing the channel is indexed first; null rule deletes
     channel.calls.clear()
-    ctx.job.params = {"save_rule": None}
+    ctx.params = {"save_rule": None}
     handlers.prepare_channel(ctx)
     assert channel.calls[1] == ("build_json", (), {"upload": True})
     assert not DownloadRule.objects.exists()
 
     channel.calls.clear()
-    ctx.job.params = {}
+    ctx.params = {}
     handlers.prepare_channel(ctx)
     assert not channel.calls
 
@@ -709,7 +963,7 @@ def test_emby_playlists_job(monkeypatch, tmp_path):
         "sync_playlists",
         lambda *a, **kw: seen.update(kw) or result,
     )
-    ctx.job.params = {"allow_large_removal": True}
+    ctx.params = {"allow_large_removal": True}
     handlers.emby_playlists(ctx)
     assert seen == {"allow_large_removal": True}
 
@@ -835,3 +1089,91 @@ def test_tag_drift_problems(monkeypatch, tmp_path):
 )
 def test_scan_summary(counts, expected):
     assert handlers.scan_summary(counts) == expected
+
+
+@pytest.mark.django_db
+class TestEachRequest:
+    """a check job that answers several requests"""
+
+    BOTH = {"vid_type": "bad", "also": [{"vid_type": "good"}]}
+
+    @staticmethod
+    def run(outcomes, params):
+        """run a check with an outcome per vid_type, returns ctx, seen"""
+        seen = []
+
+        def check(ctx):
+            vid_type = ctx.params["vid_type"]
+            seen.append(vid_type)
+            outcome = outcomes[vid_type]
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome(ctx) if callable(outcome) else outcome
+
+        _, ctx = running("check_channel", CHANNEL_ID, params=params)
+        return ctx, seen, handlers.each_request(check)
+
+    def test_one_that_fails_does_not_stop_the_others(self):
+        error = LookupError("tab failed")
+        ctx, seen, check = self.run(
+            {"bad": error, "good": {"found": 1}}, self.BOTH
+        )
+
+        with pytest.raises(LookupError, match="tab failed"):
+            check(ctx)
+
+        assert seen == ["bad", "good"]
+        # only that one is tried again
+        assert ctx.job.params == {"vid_type": "bad"}
+
+    def test_several_errors_are_one(self):
+        errors = {"bad": LookupError("one"), "good": LookupError("two")}
+        ctx, _, check = self.run(errors, self.BOTH)
+
+        with pytest.raises(JobError, match="one; two"):
+            check(ctx)
+
+        assert ctx.job.params == self.BOTH
+
+    def test_no_connection_keeps_the_rest(self):
+        ctx, seen, check = self.run(
+            {"bad": ConnectionError("offline")}, self.BOTH
+        )
+
+        with pytest.raises(ConnectionError):
+            check(ctx)
+
+        assert seen == ["bad"]
+        assert ctx.job.params == self.BOTH
+
+    def test_paused_job_goes_on_where_it_was(self):
+        def stopped(ctx):
+            Job.objects.update(stop_requested=True)
+            ctx._last_stop_check = 0.0
+            assert ctx.is_stopped()
+            return {"found": 1}
+
+        ctx, seen, check = self.run(
+            {"bad": {"found": 2}, "good": stopped}, self.BOTH
+        )
+
+        assert check(ctx) == {"found": 3}
+        assert seen == ["bad", "good"]
+        assert ctx.job.params == {"vid_type": "good"}
+
+
+@pytest.mark.django_db
+def test_reindex_without_connection_updates_the_library(fake, monkeypatch):
+    def offline(self):
+        raise ConnectionError("offline")
+
+    fake("ReindexPopulate")
+    monkeypatch.setattr(handlers, "paths_from_env", lambda: "paths")
+    monkeypatch.setattr(handlers.Reindex, "reindex_all", offline)
+    monkeypatch.setattr(handlers.Reindex, "__init__", lambda self, task: None)
+    job, ctx = running("reindex")
+
+    with pytest.raises(ConnectionError):
+        handlers.reindex(ctx)
+
+    assert children() == [("emby_write", None, job.pk)]

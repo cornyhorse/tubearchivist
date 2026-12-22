@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { VideoType } from '../pages/Home';
 import updateVideoProgressById from '../api/actions/updateVideoProgressById';
 
@@ -18,6 +18,12 @@ function shiftCurrentTime(contentCurrentTime: number | undefined) {
     return 0;
   }
 }
+
+const saveProgress = (youtubeId: string, currentProgress: number) =>
+  updateVideoProgressById({ youtubeId, currentProgress }).then(
+    ({ data }) => data,
+    error => console.error('could not save the progress', error),
+  );
 
 async function castVideoProgress(
   player: {
@@ -39,17 +45,9 @@ async function castVideoProgress(
 
     if (currentTime % 10 <= 1.0 && currentTime !== 0 && duration !== 0) {
       // Check progress every 10 seconds or else progress is checked a few times a second
-      const videoProgressResponse = await updateVideoProgressById({
-        youtubeId: videoId,
-        currentProgress: currentTime,
-      });
+      const data = await saveProgress(videoId, currentTime);
 
-      const { data: videoProgressResponseData } = videoProgressResponse ?? {};
-
-      if (
-        videoProgressResponseData?.watched &&
-        video.player.watched !== videoProgressResponseData.watched
-      ) {
+      if (data?.watched && video.player.watched !== data.watched) {
         onWatchStateChanged?.(true);
       }
     }
@@ -76,10 +74,7 @@ async function castVideoPaused(
   if (player.mediaInfo != null) {
     if (player.mediaInfo.contentId.includes(videoId)) {
       if (currentTime !== 0 && duration !== 0) {
-        await updateVideoProgressById({
-          youtubeId: videoId,
-          currentProgress: currentTime,
-        });
+        await saveProgress(videoId, currentTime);
       }
     }
   }
@@ -94,53 +89,70 @@ type GoogleCastProps = {
 const GoogleCast = ({ video, setRefresh, onWatchStateChanged }: GoogleCastProps) => {
   const [isConnected, setIsConnected] = useState(false);
 
-  const setup = useCallback(() => {
+  // the listeners below live as long as this component, across its videos
+  const latest = useRef({ video, setRefresh, onWatchStateChanged });
+  useEffect(() => {
+    latest.current = { video, setRefresh, onWatchStateChanged };
+  });
+
+  useEffect(() => {
+    // __onGCastApiAvailable is the google cast window hook ( source: https://developers.google.com/cast/docs/web_sender/integrate )
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const cast = (globalThis as any).cast;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const chrome = (globalThis as any).chrome;
+    const page = globalThis as any;
+    let removeListeners = () => {};
 
-    cast.framework.CastContext.getInstance().setOptions({
-      receiverApplicationId: chrome.cast.media.DEFAULT_MEDIA_RECEIVER_APP_ID, // Use built in receiver app on cast device, see https://developers.google.com/cast/docs/styled_receiver if you want to be able to add a theme, splash screen or watermark. Has a $5 one time fee.
-      autoJoinPolicy: chrome.cast.AutoJoinPolicy.ORIGIN_SCOPED,
-    });
+    const setup = () => {
+      const { cast, chrome } = page;
 
-    const player = new cast.framework.RemotePlayer();
+      cast.framework.CastContext.getInstance().setOptions({
+        receiverApplicationId: chrome.cast.media.DEFAULT_MEDIA_RECEIVER_APP_ID, // Use built in receiver app on cast device, see https://developers.google.com/cast/docs/styled_receiver if you want to be able to add a theme, splash screen or watermark. Has a $5 one time fee.
+        autoJoinPolicy: chrome.cast.AutoJoinPolicy.ORIGIN_SCOPED,
+      });
 
-    const playerController = new cast.framework.RemotePlayerController(player);
+      const player = new cast.framework.RemotePlayer();
+      const playerController = new cast.framework.RemotePlayerController(player);
+      const { RemotePlayerEventType } = cast.framework;
 
-    // Add event listerner to check if a connection to a cast device is initiated
-    playerController.addEventListener(
-      cast.framework.RemotePlayerEventType.IS_CONNECTED_CHANGED,
-      function () {
-        setIsConnected(player.isConnected);
-      },
-    );
+      const listeners: [string, () => void][] = [
+        // a connection to a cast device started or ended
+        [RemotePlayerEventType.IS_CONNECTED_CHANGED, () => setIsConnected(player.isConnected)],
+        [
+          RemotePlayerEventType.CURRENT_TIME_CHANGED,
+          () => castVideoProgress(player, latest.current.video, latest.current.onWatchStateChanged),
+        ],
+        [
+          RemotePlayerEventType.IS_PAUSED_CHANGED,
+          () => {
+            castVideoPaused(player, latest.current.video);
+            latest.current.setRefresh?.();
+          },
+        ],
+      ];
+      listeners.forEach(([event, listener]) => playerController.addEventListener(event, listener));
+      removeListeners = () =>
+        listeners.forEach(([event, listener]) =>
+          playerController.removeEventListener(event, listener),
+        );
 
-    playerController.addEventListener(
-      cast.framework.RemotePlayerEventType.CURRENT_TIME_CHANGED,
-      function () {
-        castVideoProgress(player, video, onWatchStateChanged);
-      },
-    );
+      // connected on an earlier page; what already plays there isn't started again
+      const playing = String(player.mediaInfo?.contentId ?? '');
+      const videoId = latest.current.video?.youtube_id;
+      if (player.isConnected && !(videoId && playing.includes(videoId))) setIsConnected(true);
+    };
 
-    playerController.addEventListener(
-      cast.framework.RemotePlayerEventType.IS_PAUSED_CHANGED,
-      function () {
-        castVideoPaused(player, video);
-        setRefresh?.();
-      },
-    );
+    const onAvailable = (isAvailable: boolean) => {
+      if (isAvailable) setup();
+    };
 
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [setRefresh, video]);
+    // the script loads once per visit, so only the first player hears that it's ready
+    if (page.cast?.framework) setup();
+    else page.__onGCastApiAvailable = onAvailable;
 
-  // @ts-expect-error __onGCastApiAvailable is the google cast window hook ( source: https://developers.google.com/cast/docs/web_sender/integrate )
-  window['__onGCastApiAvailable'] ??= function (isAvailable: boolean) {
-    if (isAvailable) {
-      setup();
-    }
-  };
+    return () => {
+      removeListeners();
+      if (page.__onGCastApiAvailable === onAvailable) delete page.__onGCastApiAvailable;
+    };
+  }, []);
 
   const startPlayback = useCallback(() => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any

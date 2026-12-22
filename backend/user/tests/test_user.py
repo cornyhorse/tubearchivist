@@ -1,8 +1,11 @@
 """accounts, per user config and the user api"""
 
 import importlib
+from types import SimpleNamespace
 
 import pytest
+from common.src.index_generic import Pagination
+from django.http import QueryDict
 from django.test import override_settings
 from rest_framework.test import APIClient
 from user.models import Account
@@ -209,3 +212,27 @@ def test_table_views_and_home_layout(user_client):
     assert changed.json()["home_layout"] == "shelves"
     bad = user_client.post(url, {"home_layout": "magic"}, format="json")
     assert bad.status_code == 400
+
+
+@pytest.mark.parametrize("page_size", [0, -1, 501, "x"])
+def test_page_size_limits(page_size):
+    user = Account.objects.create_user("viewer", "pw")
+    client = APIClient()
+    client.force_authenticate(user)
+
+    response = client.post(
+        "/api/user/me/", {"page_size": page_size}, format="json"
+    )
+
+    assert response.status_code == 400
+    assert "page_size" in response.data
+
+
+@pytest.mark.parametrize("stored, used", [(0, 1), (9000, 500), (40, 40)])
+def test_stored_page_size_is_kept_in_range(stored, used):
+    """older versions accepted any number"""
+    user = Account.objects.create_user("viewer", "pw")
+    UserConfig(user.id).set_value("page_size", stored)
+    request = SimpleNamespace(user=user, GET=QueryDict())
+
+    assert Pagination(request).page_size == used

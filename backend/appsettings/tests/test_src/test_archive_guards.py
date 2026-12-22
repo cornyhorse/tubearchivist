@@ -69,7 +69,7 @@ def test_scanner_still_removes_youtube_videos(tmp_path, monkeypatch, archive):
     Channel.save_doc(channel)
     Video.save_doc(video_doc(channel=channel, youtube_id="gone0000001"))
     root = tmp_path / "media"
-    root.mkdir()
+    (root / "UCa").mkdir(parents=True)
     monkeypatch.setattr(Scanner, "VIDEOS", str(root))
     scanner = Scanner()
 
@@ -96,12 +96,6 @@ def test_populate_leaves_archived_items_out(app_config, redis_clean, archive):
 
     assert RedisQueue(VIDEO_Q).get_all() == ["yt000000001"]
     assert RedisQueue(CHANNEL_Q).get_all() == [channel_doc()["channel_id"]]
-    assert (
-        populate._get_total_hits(  # pylint: disable=protected-access
-            populate.REINDEX_CONFIG["video"]
-        )
-        == 1
-    )
 
 
 def test_reindex_skips_queued_archive_ids(

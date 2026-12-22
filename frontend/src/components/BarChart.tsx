@@ -1,6 +1,6 @@
 import { ReactNode } from 'react';
 
-export type Bar = {
+type Bar = {
   key: string;
   label: ReactNode;
   value: number;

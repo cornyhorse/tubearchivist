@@ -44,9 +44,16 @@ class JobError(Exception):
 class Defer(Exception):
     """put the job back in the queue, not counted as an attempt"""
 
-    def __init__(self, seconds: int, reason: str):
+    def __init__(self, seconds: int, reason: str, hold_lane: bool = False):
+        """hold_lane: the queued jobs of the lane wait as long"""
         super().__init__(reason)
         self.seconds = seconds
+        self.hold_lane = hold_lane
+
+
+def newer_wins(old: dict, new: dict) -> dict:
+    """params of a repeat request replace those of the waiting job"""
+    return {**old, **new}
 
 
 @dataclass(frozen=True)
@@ -64,6 +71,11 @@ class JobSpec:
     legacy_name: str | None = None
     # send apprise notifications when it ends
     notify: bool = True
+    # the handler asks ctx.is_stopped() while it works, so stop and pause
+    # have an effect once it runs
+    stoppable: bool = False
+    # (params of the waiting job, params of a repeat request) -> params
+    merge: Callable[[dict, dict], dict] = newer_wins
 
 
 SPECS: dict[str, JobSpec] = {}
@@ -77,6 +89,8 @@ def register(
     max_attempts: int = 1,
     legacy_name: str | None = None,
     notify: bool = True,
+    stoppable: bool = False,
+    merge: Callable[[dict, dict], dict] = newer_wins,
 ) -> Callable:
     """decorator: register handler(ctx) -> result dict for job_type"""
 
@@ -90,6 +104,8 @@ def register(
             max_attempts=max_attempts,
             legacy_name=legacy_name,
             notify=notify,
+            stoppable=stoppable,
+            merge=merge,
         )
         return handler
 

@@ -6,7 +6,7 @@ show (`emby-v050-design.md` section 5). Emby only; with Jellyfin the job skips.
 ## What Emby does (tested on 4.9.5.0)
 
 - A playlist belongs to one user and cannot be shared; another user does not see it. So TA creates one copy per owner.
-- Items inside a playlist are filtered by the viewer's access rules, so David sees only the items he may see.
+- Items inside a playlist are filtered by the viewer's access rules, so Alex sees only the items he may see.
 - Emby answers 500 (not 404) when a playlist is gone; the client checks the id to tell that from a real error.
 - A playlist cannot be renamed through the API TA uses, so a rename recreates it.
 
@@ -15,8 +15,8 @@ show (`emby-v050-design.md` section 5). Emby only; with Jellyfin the job skips.
 | Where | Setting | Meaning |
 |---|---|---|
 | Media server (`/api/mediaserver/`) | `playlists_enabled` (default off) | switch the sync on |
-| Media server | `playlist_default_users` | Emby users who get every playlist (e.g. Matt) |
-| Playlist | `emby_tags` | the playlist is also created for every Emby user whose name equals a tag (case blind), e.g. tag `David` |
+| Media server | `playlist_default_users` | Emby users who get every playlist (e.g. Sam) |
+| Playlist | `emby_tags` | the playlist is also created for every Emby user whose name equals a tag (case blind), e.g. tag `Alex` |
 | Playlist | `emby_playlist` (default on) | off: no Emby playlist (use it for a channel's "uploads" playlist) |
 
 The API key must be an administrator's (the key from the media server settings already is).
@@ -66,7 +66,7 @@ If the Emby user who owns a copy was deleted, the link is dropped and nothing el
 1. Deploy, then in Settings > Media server set the default users and switch `playlists_enabled` on.
 2. Set `emby_playlist` off on the playlists that only repeat a channel (uploads).
 3. `manage.py ta_emby_playlists --dry-run` lists what it would create; check owners and counts.
-4. Run it without `--dry-run` (or wait for the next `emby_write`), then look at David's and Matt's playlists in
+4. Run it without `--dry-run` (or wait for the next `emby_write`), then look at Alex's and Matt's playlists in
    Emby. Matt's own playlists are untouched.
 5. To undo: switch `playlists_enabled` off and set every `emby_playlist` off, then run
    `ta_emby_playlists --allow-large-removal`: the playlists TA created are deleted. **Do this before restoring a

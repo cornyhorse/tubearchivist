@@ -10,12 +10,11 @@ export const verdictSentence = (item: PreviewItem) => {
         ? 'This video will download'
         : have
           ? 'You already have this video'
-          : 'This video is skipped'
+          : 'This video can’t be downloaded'
       : `${noun}: ${download.toLocaleString()} will download, ${skipped.toLocaleString()} skipped`;
   if (item.kind !== 'video' && reasons.length) {
     text += ` (${reasons.map(reason => `${reason.label} ${reason.count}`).join(', ')})`;
   }
-  if (item.kind !== 'video' && have) text += `, ${have.toLocaleString()} already downloaded`;
-  if (item.kind === 'video' && !download && reasons.length) text += `: ${reasons[0].label}`;
+  if (item.kind !== 'video' && have) text += `, ${have.toLocaleString()} already in TubeArchivist`;
   return `${text}.`;
 };

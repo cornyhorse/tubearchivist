@@ -3,6 +3,9 @@ Functionality:
 - reconcile a desired Emby tree against disk, touching only what changed
 - media are hardlinks to the archive, sidecars are written atomically
   (temp file + rename) and only when their bytes differ
+- a sidecar is only read back when its size or mtime, or those of the
+  artwork it is a copy of, aren't the recorded ones; verify reads them all
+- before a file is renamed or deleted its content is always checked
 - every file written is recorded in a manifest; only manifest files are
   ever renamed or deleted, nothing is wiped, directories are removed only
   when empty and created by the writer
@@ -53,7 +56,8 @@ class ManifestTooNew(RuntimeError):
 class DesiredFile:
     """
     one file the tree should contain
-    kind "link": hardlink to source; kind "data": exactly these bytes
+    kind "link": hardlink to source; kind "data": exactly these bytes, or
+    without any a copy of source, read only when it has to be
     owner/role identify the file across renames, e.g. (youtube_id, "nfo")
     """
 
@@ -63,6 +67,23 @@ class DesiredFile:
     role: str
     source: Path | None = None
     data: bytes | None = None
+
+    def content(self) -> tuple[bytes | None, dict | None]:
+        """
+        what a data file should hold, and for a copy the identity of the
+        source, taken before reading so a later change is noticed
+        """
+        if self.data is not None or self.kind == "link":
+            return self.data, None
+        copied = self.copied()
+        return self.source.read_bytes(), copied
+
+    def copied(self) -> dict:
+        """identity of the source of a copy"""
+        return {
+            **link_identity(self.source.stat()),
+            "source": str(self.source),
+        }
 
 
 @dataclass
@@ -295,6 +316,14 @@ def link_identity(stat: os.stat_result) -> dict:
     return {"size": stat.st_size, "mtime_ns": stat.st_mtime_ns}
 
 
+def _same_file(entry: dict, stat: os.stat_result) -> bool:
+    """the size and mtime recorded for a file are still those on disk"""
+    return link_identity(stat) == {
+        "size": entry.get("size"),
+        "mtime_ns": entry.get("mtime_ns"),
+    }
+
+
 def _same_content(a: os.stat_result, b: os.stat_result) -> bool:
     return os.path.samestat(a, b) or link_identity(a) == link_identity(b)
 
@@ -390,6 +419,7 @@ class EmbyWriter:
         dir_mode: int = 0o755,
         media_root: Path | None = None,
         on_update: Callable[[DesiredFile], None] | None = None,
+        verify: bool = False,
     ):
         self.root = Path(root)
         # called with each existing data file the moment it was rewritten
@@ -398,6 +428,8 @@ class EmbyWriter:
         self.on_update = on_update
         # where the preflight puts its probe; defaults to a source's dir
         self.media_root = Path(media_root) if media_root else None
+        # read every file back instead of trusting its size and mtime
+        self.verify = verify
         self.dry_run = dry_run
         self.file_mode = file_mode
         self.dir_mode = dir_mode
@@ -596,15 +628,32 @@ class EmbyWriter:
         self.manifest.set(tmp, self.manifest.forget(old))
         self._moved_from[tmp] = self._moved_from.pop(old, old)
 
-    def _is_current(self, item: DesiredFile, relpath: str) -> bool:
-        if not self._exists(relpath):
+    def _is_as_recorded(self, item: DesiredFile) -> bool:
+        """
+        the data file is the one written last time and should still hold the
+        same, told without reading it or its source (a network share)
+        """
+        entry = self.manifest.files.get(item.relpath)
+        if self.verify or not entry or entry["kind"] != "data":
             return False
-        path = self._real(relpath)
+        if item.kind != "data" or not self._exists(item.relpath):
+            return False
+        path = self._real(item.relpath)
+        if path.is_symlink() or not _same_file(entry, path.stat()):
+            return False
+        if item.data is not None:
+            return entry["sha256"] == sha256(item.data)
+        return entry.get("copied") == item.copied()
+
+    def _is_current(self, item: DesiredFile, data: bytes | None) -> bool:
+        if not self._exists(item.relpath):
+            return False
+        path = self._real(item.relpath)
         if path.is_symlink():
             return False
         if item.kind == "link":
             return _same_content(path.stat(), item.source.stat())
-        return path.read_bytes() == item.data
+        return path.read_bytes() == data
 
     def _is_ours(self, relpath: str) -> bool:
         """file at relpath is still the one we recorded"""
@@ -630,10 +679,7 @@ class EmbyWriter:
             # version 1/2 entry no sync could upgrade
             size = entry.get("size", stat.st_size)
             return (stat.st_ino, stat.st_size) == (entry["ino"], size)
-        if link_identity(stat) == {
-            "size": entry["size"],
-            "mtime_ns": entry["mtime_ns"],
-        }:
+        if _same_file(entry, stat):
             return True
         source = entry.get("source")
         if not isinstance(source, str) or not os.path.isfile(source):
@@ -642,13 +688,19 @@ class EmbyWriter:
             return False
         return link_identity(stat) == link_identity(os.stat(source))
 
-    def _record(self, item: DesiredFile) -> None:
+    def _record(
+        self, item: DesiredFile, data: bytes | None, copied: dict | None
+    ) -> None:
         entry = {"kind": item.kind, "owner": item.owner, "role": item.role}
         if item.kind == "link":
             entry.update(link_identity(item.source.stat()))
             entry["source"] = str(item.source)
         else:
-            entry["sha256"] = sha256(item.data)
+            entry["sha256"] = sha256(data)
+            if not self.dry_run:
+                entry.update(link_identity(self._abs(item.relpath).stat()))
+            if copied:
+                entry["copied"] = copied
         self.manifest.set(item.relpath, entry)
 
     def _sync_file(self, item: DesiredFile) -> None:
@@ -659,10 +711,15 @@ class EmbyWriter:
 
         self._move_into_place(item, path)
 
+        if self._is_as_recorded(item):
+            self.report.unchanged += 1
+            return
+
         # an identical file is adopted, so a lost manifest rebuilds without
         # rewriting anything
-        if self._is_current(item, item.relpath):
-            self._record(item)
+        data, copied = item.content()
+        if self._is_current(item, data):
+            self._record(item, data, copied)
             self.report.unchanged += 1
             return
 
@@ -676,9 +733,9 @@ class EmbyWriter:
             if item.kind == "link":
                 atomic_link(item.source, path)
             else:
-                atomic_write(path, item.data, self.file_mode)
+                atomic_write(path, data, self.file_mode)
 
-        self._record(item)
+        self._record(item, data, copied)
         if exists:
             self.report.updated.append(item.relpath)
             if self.on_update and not self.dry_run:

@@ -56,6 +56,7 @@ const renderTable = (props: Partial<Parameters<typeof ChannelTable>[0]> = {}) =>
         selected={new Set()}
         onSelectedChange={() => {}}
         onToggleSubscribe={() => {}}
+        onCheckNow={() => {}}
         onChanged={() => {}}
         {...props}
       />
@@ -130,29 +131,30 @@ describe('ChannelTable', () => {
     render(
       <MemoryRouter>
         <ChannelTable
-          channels={[{ ...rows[0], emby_tags: ['David'] }, rows[1]]}
+          channels={[{ ...rows[0], emby_tags: ['Kids'] }, rows[1]]}
           defaultRule={null}
           isAdmin
-          embyTags={['David']}
+          embyTags={['Kids']}
           sort={{ key: 'name', order: 'asc' }}
           onSortChange={() => {}}
           selected={new Set()}
           onSelectedChange={() => {}}
           onToggleSubscribe={() => {}}
+          onCheckNow={() => {}}
           onChanged={onChanged}
         />
       </MemoryRouter>,
     );
     expect(screen.getByRole('columnheader', { name: /Visible to/ })).toBeTruthy();
-    const trains = screen.getByRole('switch', { name: 'Visible to David: Trains' });
-    const coasters = screen.getByRole('switch', { name: 'Visible to David: Coasters' });
+    const trains = screen.getByRole('switch', { name: 'Visible to Kids: Trains' });
+    const coasters = screen.getByRole('switch', { name: 'Visible to Kids: Coasters' });
     expect((trains as HTMLInputElement).checked).toBe(true);
     expect((coasters as HTMLInputElement).checked).toBe(false);
 
     fireEvent.click(coasters);
 
     await waitFor(() => expect(onChanged).toHaveBeenCalled());
-    expect(saveEmbyTags).toHaveBeenCalledWith('channel', 'UC2', ['David']);
+    expect(saveEmbyTags).toHaveBeenCalledWith('channel', 'UC2', ['Kids']);
   });
 
   it('is read-only for viewers', () => {

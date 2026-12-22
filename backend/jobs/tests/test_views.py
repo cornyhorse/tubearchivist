@@ -58,8 +58,8 @@ def test_list_run_order_and_positions(admin_client):
     response = admin_client.get("/api/queue/jobs/?status=active&lane=scan")
     data = response.json()["data"]
 
-    assert [i["id"] for i in data] == [run.pk, high.pk, low.pk, paused.pk]
-    assert [i["position"] for i in data] == [None, 1, 2, None]
+    assert [i["id"] for i in data] == [run.pk, high.pk, paused.pk, low.pk]
+    assert [i["position"] for i in data] == [None, 1, None, 2]
     assert data[0]["progress"]["fraction"] == 0.5
     assert data[0]["actions"] == ["stop", "pause"]
     assert data[1]["type_label"] == "Check channel for new videos"
@@ -336,6 +336,50 @@ def test_scheduled_run_now(admin_client, schedules):
     assert missing.status_code == 404
 
 
+def test_active_list_follows_moves(admin_client):
+    first, second = make(target="a"), make(target="b")
+    admin_client.post(
+        f"/api/queue/jobs/{second.pk}/action/", {"action": "move_up"}
+    )
+    data = admin_client.get("/api/queue/jobs/?status=active").json()["data"]
+    assert [i["id"] for i in data] == [second.pk, first.pk]
+
+
+def test_delayed_job_says_what_it_waits_for(admin_client):
+    job = make()
+    wait = {"progress": {"message": "YouTube can't be reached"}}
+    later = timezone.now() + timedelta(minutes=5)
+    Job.objects.filter(pk=job.pk).update(not_before=later, **wait)
+    url = f"/api/queue/jobs/{job.pk}/"
+    progress = admin_client.get(url).json()["progress"]
+    assert progress["message"] == "YouTube can't be reached"
+
+    Job.objects.filter(pk=job.pk).update(not_before=None)
+    assert admin_client.get(url).json()["progress"] is None
+
+
+def test_running_job_that_never_looks_offers_no_stop(admin_client):
+    job = make("emby_write", None)
+    Job.objects.filter(pk=job.pk).update(status=JobStatus.RUNNING)
+    url = f"/api/queue/jobs/{job.pk}/"
+    assert admin_client.get(url).json()["actions"] == []
+    response = admin_client.post(f"{url}action/", {"action": "stop"})
+    assert response.status_code == 409
+    assert "end by itself" in response.json()["error"]
+
+    # kept from an older version
+    Job.objects.filter(pk=job.pk).update(type="old_type")
+    assert admin_client.get(url).json()["actions"] == []
+
+
+@pytest.mark.parametrize("task_id", ["job-abc", "job-", "job-1.5"])
+def test_old_task_stop_malformed_id(admin_client, task_id):
+    response = admin_client.post(
+        f"/api/task/by-id/{task_id}/", {"command": "stop"}
+    )
+    assert response.status_code == 404
+
+
 def test_old_task_stop_reaches_jobs(admin_client):
     job = make()
     Job.objects.filter(pk=job.pk).update(status=JobStatus.RUNNING)
@@ -436,3 +480,15 @@ def test_scheduled_lists_off_tasks(admin_client, schedules):
     assert not CustomPeriodicTask.objects.filter(name="run_backup").exists()
     again = admin_client.patch(url, {"schedule": "0 4 *"}, format="json")
     assert again.json()["schedule"] == "0 4 *"
+
+
+def test_resuming_a_lane_ends_its_hold(admin_client):
+    ensure_lanes()
+    until = timezone.now() + timedelta(hours=1)
+    Lane.objects.filter(pk="download").update(held_until=until)
+    url = "/api/queue/lanes/download/"
+
+    admin_client.patch(url, {"paused": True}, format="json")
+    assert Lane.objects.get(pk="download").held_until == until
+    admin_client.patch(url, {"paused": False}, format="json")
+    assert Lane.objects.get(pk="download").held_until is None

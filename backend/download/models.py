@@ -45,21 +45,6 @@ class DownloadQuerySet(models.QuerySet):
         """order the downloader works in: auto start first, then oldest"""
         return self.order_by("-auto_start", "timestamp", "youtube_id")
 
-    def next_pending(self, auto_only: bool = False) -> "Download | None":
-        """
-        lock and return the next item to download, or None
-        call inside transaction.atomic(); skips items locked by another worker
-        """
-        queryset = self.filter(
-            status=DownloadStatus.PENDING, message__isnull=True
-        )
-        if auto_only:
-            queryset = queryset.filter(auto_start=True)
-
-        return (
-            queryset.queue_order().select_for_update(skip_locked=True).first()
-        )
-
     def set_status(self, new_status: str) -> int:
         """bulk status change, 'priority' and 'clear_error' are actions"""
         if new_status == "priority":
@@ -71,10 +56,6 @@ class DownloadQuerySet(models.QuerySet):
         if new_status not in DownloadStatus.values:
             raise ValueError(f"invalid status: {new_status}")
         return self.update(status=new_status)
-
-    def reset_auto_start(self) -> int:
-        """clear auto_start on all items, after a download run"""
-        return self.filter(auto_start=True).update(auto_start=False)
 
     def with_channel_indexed(self):
         """annotate is_channel_indexed, used by to_doc"""

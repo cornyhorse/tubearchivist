@@ -3,6 +3,7 @@
 from channel.models import Channel
 from channel.serializers import (
     ChannelAggSerializer,
+    ChannelBulkSubscribeSerializer,
     ChannelListQuerySerializer,
     ChannelListSerializer,
     ChannelNavSerializer,
@@ -56,7 +57,6 @@ class ChannelApiListView(ApiBaseView):
     POST: edit a list of channels
     """
 
-    valid_filter = ["subscribed"]
     permission_classes = [AdminWriteOnly]
 
     @extend_schema(
@@ -82,15 +82,15 @@ class ChannelApiListView(ApiBaseView):
 
         return Response(serializer.data)
 
+    @extend_schema(
+        request=ChannelBulkSubscribeSerializer(),
+        responses={200: OpenApiResponse(ChannelBulkSubscribeSerializer())},
+    )
     def post(self, request):
         """subscribe/unsubscribe to list of channels"""
-        data = request.data
-        try:
-            to_add = data["data"]
-        except KeyError:
-            message = "missing expected data key"
-            print(message)
-            return Response({"message": message}, status=400)
+        serializer = ChannelBulkSubscribeSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        to_add = serializer.validated_data["data"]
 
         pending = []
         for channel_item in to_add:
@@ -104,7 +104,7 @@ class ChannelApiListView(ApiBaseView):
             url_str = " ".join(pending)
             subscribe_to.delay(url_str, expected_type="channel")
 
-        return Response(data)
+        return Response(serializer.data)
 
     @staticmethod
     def _unsubscribe(channel_id: str):

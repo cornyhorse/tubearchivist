@@ -1,9 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useCallback } from 'react';
 import { Link, useOutletContext, useSearchParams } from 'react-router-dom';
 import Routes from '../configuration/routes/RouteList';
 import Pagination from '../components/Pagination';
 import loadVideoListByFilter, {
-  VideoListByFilterResponseType,
   VideoTypes,
   WatchTypes,
   WatchTypesEnum,
@@ -17,7 +16,8 @@ import ScrollToTopOnNavigate from '../components/ScrollToTop';
 import EmbeddableVideoPlayer from '../components/EmbeddableVideoPlayer';
 import { SponsorBlockType } from './Video';
 import { useUserConfigStore } from '../stores/UserConfigStore';
-import { ApiResponseType } from '../functions/APIClient';
+import useLoad from '../functions/useLoad';
+import LoadError from '../components/LoadError';
 import { useFilterBarTempConf } from '../stores/FilterbarTempConf';
 import { HideWatchedName, HideWatchedType } from '../configuration/constants/HideWatched';
 import useIsAdmin from '../functions/useIsAdmin';
@@ -29,7 +29,7 @@ import TimelineHome from '../components/home/TimelineHome';
 import WhatsNewHome from '../components/home/WhatsNewHome';
 import LoadingIndicator from '../components/LoadingIndicator';
 
-export type PlayerType = {
+type PlayerType = {
   watched: boolean;
   duration: number;
   duration_str: string;
@@ -37,7 +37,7 @@ export type PlayerType = {
   position: number;
 };
 
-export type StatsType = {
+type StatsType = {
   view_count: number;
   like_count: number;
   dislike_count: number;
@@ -88,7 +88,7 @@ export type VideoType = {
   youtube_id: string;
 };
 
-export type DownloadsType = {
+type DownloadsType = {
   limit_speed: boolean;
   sleep_interval: number;
   autodelete_days: boolean;
@@ -134,13 +134,11 @@ const HomeLayoutPicker = () => {
 /** Home layouts A–C share one fetch of the newest downloads */
 const RecentHome = () => {
   const [layout] = useHomeLayout();
-  const [videos, setVideos] = useState<VideoType[]>();
-
-  useEffect(() => {
-    (async () => {
-      setVideos(await loadRecentVideos({ limit: RECENT_LIMIT }));
-    })();
-  }, []);
+  const {
+    data: videos,
+    error,
+    reload,
+  } = useLoad(useCallback(() => loadRecentVideos({ limit: RECENT_LIMIT }), []));
 
   return (
     <>
@@ -153,7 +151,8 @@ const RecentHome = () => {
           </div>
           <HomeLayoutPicker />
         </div>
-        {videos === undefined && <LoadingIndicator />}
+        <LoadError error={error} retry={reload} />
+        {videos === undefined && !error && <LoadingIndicator />}
         {videos !== undefined && layout === 'shelves' && <ShelvesHome videos={videos} />}
         {videos !== undefined && layout === 'timeline' && <TimelineHome videos={videos} />}
         {videos !== undefined && layout === 'whatsnew' && <WhatsNewHome videos={videos} />}
@@ -175,63 +174,51 @@ const ClassicHome = () => {
   const [searchParams] = useSearchParams();
   const videoId = searchParams.get('videoId');
 
-  const [refreshVideoList, setRefreshVideoList] = useState(false);
-
-  const [videoResponse, setVideoReponse] =
-    useState<ApiResponseType<VideoListByFilterResponseType>>();
-  const [continueVideoResponse, setContinueVideoResponse] =
-    useState<ApiResponseType<VideoListByFilterResponseType>>();
-
   const { filterHeight } = useFilterBarTempConf();
+  const { hide_watched, vid_type_filter, sort_by, sort_order } = userConfig;
 
-  const { data: videoResponseData } = videoResponse ?? {};
-  const { data: continueVideoResponseData } = continueVideoResponse ?? {};
+  const {
+    data: videos,
+    error,
+    reload: reloadVideos,
+  } = useLoad(
+    useCallback(
+      async () =>
+        (
+          await loadVideoListByFilter({
+            page: currentPage,
+            watch:
+              hide_watched === null
+                ? null
+                : ((hide_watched
+                    ? WatchTypesEnum.Watched
+                    : WatchTypesEnum.Unwatched) as WatchTypes),
+            type: vid_type_filter as VideoTypes,
+            sort: sort_by,
+            order: sort_order,
+            height: filterHeight,
+          })
+        ).data,
+      [currentPage, hide_watched, vid_type_filter, sort_by, sort_order, filterHeight],
+    ),
+    // the player opening or closing changes what's watched
+    { again: videoId },
+  );
+  // without it Home still works, so an error isn't shown
+  const { data: continueVideos, reload: reloadContinue } = useLoad(
+    useCallback(async () => (await loadVideoListByFilter({ watch: 'continue' })).data?.data, []),
+    { again: videoId },
+  );
+  const refresh = () => {
+    reloadVideos();
+    reloadContinue();
+  };
 
-  const videoList = videoResponseData?.data;
-  const pagination = videoResponseData?.paginate;
-  const continueVideos = continueVideoResponseData?.data;
+  const videoList = videos?.data;
+  const pagination = videos?.paginate;
 
   const isFiltered =
     userConfig.hide_watched !== null || Boolean(userConfig.vid_type_filter) || filterHeight !== '';
-
-  useEffect(() => {
-    (async () => {
-      const videos = await loadVideoListByFilter({
-        page: currentPage,
-        watch:
-          userConfig.hide_watched === null
-            ? null
-            : ((userConfig.hide_watched
-                ? WatchTypesEnum.Watched
-                : WatchTypesEnum.Unwatched) as WatchTypes),
-        type: userConfig.vid_type_filter as VideoTypes,
-        sort: userConfig.sort_by,
-        order: userConfig.sort_order,
-        height: filterHeight,
-      });
-
-      try {
-        const continueVideoResponse = await loadVideoListByFilter({ watch: 'continue' });
-        setContinueVideoResponse(continueVideoResponse);
-      } catch (error) {
-        console.error('could not load continue watching', error);
-      }
-
-      setVideoReponse(videos);
-
-      setRefreshVideoList(false);
-    })();
-  }, [
-    refreshVideoList,
-    userConfig.sort_by,
-    userConfig.sort_order,
-    userConfig.hide_watched,
-    userConfig.vid_type_filter,
-    filterHeight,
-    currentPage,
-    pagination?.current_page,
-    videoId,
-  ]);
 
   return (
     <>
@@ -244,11 +231,7 @@ const ClassicHome = () => {
         {continueVideos && continueVideos.length > 0 && (
           <section className="video-row" aria-labelledby="continue-watching">
             <h2 id="continue-watching">Continue watching</h2>
-            <VideoList
-              videoList={continueVideos}
-              viewStyle="grid"
-              refreshVideoList={setRefreshVideoList}
-            />
+            <VideoList videoList={continueVideos} viewStyle="grid" refreshVideoList={refresh} />
           </section>
         )}
 
@@ -265,6 +248,7 @@ const ClassicHome = () => {
           showTypeFilter={true}
         />
 
+        <LoadError error={error} retry={reloadVideos} />
         {videoList?.length === 0 && !isFiltered ? (
           <p className="ux-empty-state">
             No videos yet. Subscribe to a channel under <Link to={Routes.Channels}>Channels</Link>
@@ -276,11 +260,13 @@ const ClassicHome = () => {
             .
           </p>
         ) : (
-          <VideoList
-            videoList={videoList}
-            viewStyle={userConfig.view_style_home}
-            refreshVideoList={setRefreshVideoList}
-          />
+          !(error && !videoList) && (
+            <VideoList
+              videoList={videoList}
+              viewStyle={userConfig.view_style_home}
+              refreshVideoList={refresh}
+            />
+          )
         )}
       </div>
 

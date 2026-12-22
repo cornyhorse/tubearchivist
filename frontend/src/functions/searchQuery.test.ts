@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { hasKeyword, toSearchQuery } from './searchQuery';
-import { toBulkParams } from './bulkFilter';
 
 describe('toSearchQuery', () => {
   it.each([
@@ -20,13 +19,5 @@ describe('toSearchQuery', () => {
   it('knows the keywords', () => {
     expect(hasKeyword('playlist:x')).toBe(true);
     expect(hasKeyword('my playlist:x')).toBe(false);
-  });
-});
-
-describe('toBulkParams', () => {
-  it('sends the filters that are set, encoded once', () => {
-    expect(
-      toBulkParams({ filter: 'pending', channel: null, vid_type: null, error: 'true', q: 'a & b' }),
-    ).toBe('filter=pending&error=true&q=a+%26+b');
   });
 });

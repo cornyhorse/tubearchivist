@@ -1,13 +1,13 @@
-import { DownloadRuleType, VideoTypeOption } from '../api/actions/updateDownloadRule';
+import { RuleBody } from '../api/ux/client';
 import { EmbyNumberingType } from '../api/actions/updateEmbyNumbering';
 
-const TYPE_NAMES: Record<VideoTypeOption, string> = {
+const TYPE_NAMES: Record<RuleBody['vid_types'][number], string> = {
   videos: 'Videos',
   streams: 'Livestreams',
   shorts: 'Shorts',
 };
 
-const ALL_TYPES: VideoTypeOption[] = ['videos', 'streams', 'shorts'];
+const ALL_TYPES: RuleBody['vid_types'][number][] = ['videos', 'streams', 'shorts'];
 
 /** 600 -> "10 min", 3600 -> "1 h", 5400 -> "1 h 30 min" */
 export const formatDurationShort = (seconds: number): string => {
@@ -20,7 +20,7 @@ export const formatDurationShort = (seconds: number): string => {
 };
 
 /** the parts of a rule in plain words, e.g. ["No Shorts", "> 10 min"] */
-export const describeRuleParts = (rule: DownloadRuleType): string[] => {
+export const describeRuleParts = (rule: RuleBody): string[] => {
   const parts: string[] = [];
   const types = rule.vid_types ?? [];
 
@@ -40,7 +40,7 @@ export const describeRuleParts = (rule: DownloadRuleType): string[] => {
   return parts;
 };
 
-export type RuleSummary = {
+type RuleSummary = {
   /** short badge text */
   label: string;
   /** one sentence for the tooltip */
@@ -54,8 +54,8 @@ export type RuleSummary = {
  * pass it as defaultRule to describe that one.
  */
 export const summarizeRule = (
-  rule: DownloadRuleType | null | undefined,
-  defaultRule?: DownloadRuleType | null,
+  rule: RuleBody | null | undefined,
+  defaultRule?: RuleBody | null,
 ): RuleSummary => {
   if (!rule) {
     const inherited = defaultRule && defaultRule.enabled ? describeRuleParts(defaultRule) : [];

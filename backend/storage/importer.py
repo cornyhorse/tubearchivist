@@ -9,7 +9,7 @@ Functionality:
 import json
 import random
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Iterator
 
@@ -18,7 +18,7 @@ from channel.models import Channel
 from common.src.db import from_epoch
 from django.db import transaction
 from django.db.models import Sum
-from download.models import Download, DownloadRule
+from download.models import Download, DownloadRule, VideoOverride
 from emby.models import EpisodeNumber
 from playlist.models import Playlist, PlaylistEntry
 from user.models import Account, UserConfig
@@ -34,6 +34,13 @@ RULE_DOC_FIELDS = [
     "title_exclude",
     "published_after",
     "action",
+]
+# stored, but not part of the document the API returns
+DOWNLOAD_EXTRA_FIELDS = [
+    "ignore_reason_key",
+    "found_by_kind",
+    "found_by_job",
+    "found_playlist_id",
 ]
 EPISODE_DOC_FIELDS = [
     "series_kind",
@@ -56,6 +63,8 @@ class ImportReport:
     counts: dict[str, int] = field(default_factory=dict)
     skipped: dict[str, list[str]] = field(default_factory=dict)
     mismatches: list[str] = field(default_factory=list)
+    # what the user has to look at after the import
+    notes: list[str] = field(default_factory=list)
 
     def skip(self, index: str, reason: str) -> None:
         """record a document that could not be imported"""
@@ -72,6 +81,7 @@ class ImportReport:
         for index, reasons in self.skipped.items():
             out.append(f"{index}: skipped {len(reasons)}")
             out.extend(f"  - {r}" for r in reasons[:20])
+        out.extend(self.notes)
         out.extend(f"MISMATCH {m}" for m in self.mismatches)
         out.append("OK" if self.ok else "FAILED")
         return out
@@ -110,6 +120,7 @@ class EsImporter:
             self.import_comments()
             self.import_config()
             self.import_download_rules()
+            self.import_video_overrides()
             self.import_episode_numbers()
 
         self.verify()
@@ -262,10 +273,37 @@ class EsImporter:
 
         self.report.counts["config"] = imported
 
+    def _known_rules(self) -> list[tuple[str, dict]]:
+        """
+        rules whose target is known: backups made before playlist rules were
+        kept don't say if a rule without a channel is the default or a
+        playlist's, and a wrong guess would filter every channel; a single
+        one is kept as the default, switched off
+        """
+        docs = list(self.docs("ta_download_rule"))
+        unnamed = [
+            _id
+            for _id, doc in docs
+            if not doc.get("channel_id") and "playlist_id" not in doc
+        ]
+        if len(unnamed) == 1:
+            self.report.notes.append(
+                "A download rule was switched off, because the backup "
+                "doesn't say what it is for: check the default rule."
+            )
+        if len(unnamed) < 2:
+            return [
+                (_id, {**doc, "enabled": False} if _id in unnamed else doc)
+                for _id, doc in docs
+            ]
+        for _id in unnamed:
+            self.report.skip("ta_download_rule", f"{_id}: target unknown")
+        return [(_id, doc) for _id, doc in docs if _id not in unnamed]
+
     def import_download_rules(self):
         """ta_download_rule: fork backups only"""
         rules = []
-        for _id, doc in self.docs("ta_download_rule"):
+        for _id, doc in self._known_rules():
             channel_id = doc.get("channel_id")
             if (
                 channel_id
@@ -273,17 +311,42 @@ class EsImporter:
             ):
                 self.report.skip("ta_download_rule", f"{_id}: channel gone")
                 continue
+            playlist_id = doc.get("playlist_id")
+            if (
+                playlist_id
+                and not Playlist.objects.filter(pk=playlist_id).exists()
+            ):
+                self.report.skip("ta_download_rule", f"{_id}: playlist gone")
+                continue
             fields = {k: doc.get(k) for k in RULE_DOC_FIELDS if k in doc}
             if fields.get("published_after"):
                 fields["published_after"] = date.fromisoformat(
                     fields["published_after"]
                 )
             DownloadRule.objects.update_or_create(
-                channel_id=channel_id, defaults=fields
+                channel_id=channel_id,
+                playlist_id=playlist_id,
+                defaults=fields,
             )
             rules.append(_id)
         if rules:
             self.report.counts["download_rule"] = len(rules)
+
+    def import_video_overrides(self):
+        """ta_video_override: fork backups only"""
+        imported = 0
+        for youtube_id, doc in self.docs("ta_video_override"):
+            VideoOverride.objects.update_or_create(
+                youtube_id=youtube_id,
+                defaults={"override": doc["override"], "note": doc["note"]},
+            )
+            # set to now when a row is created
+            VideoOverride.objects.filter(pk=youtube_id).update(
+                created_at=datetime.fromisoformat(doc["created_at"])
+            )
+            imported += 1
+        if imported:
+            self.report.counts["video_override"] = imported
 
     def import_episode_numbers(self):
         """ta_emby_episode: fork backups only, numbers are kept as they were"""
@@ -424,10 +487,27 @@ def _normalize(value):
     return json.loads(json.dumps(value, sort_keys=True))
 
 
+def download_to_doc(item) -> dict:
+    """Download as a backup document"""
+    extra = {key: getattr(item, key) for key in DOWNLOAD_EXTRA_FIELDS}
+    return {**item.to_doc(), **extra}
+
+
+def override_to_doc(override) -> dict:
+    """VideoOverride as a backup document"""
+    return {
+        "youtube_id": override.youtube_id,
+        "override": override.override,
+        "note": override.note,
+        "created_at": override.created_at.isoformat(),
+    }
+
+
 def rule_to_doc(rule) -> dict:
     """DownloadRule as a backup document"""
     doc = {key: getattr(rule, key) for key in RULE_DOC_FIELDS}
     doc["channel_id"] = rule.channel_id
+    doc["playlist_id"] = rule.playlist_id
     if rule.published_after:
         doc["published_after"] = rule.published_after.isoformat()
     return doc

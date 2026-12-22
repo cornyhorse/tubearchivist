@@ -2,9 +2,10 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import Routes from '../../configuration/routes/RouteList';
 import updateWatchedState from '../../api/actions/updateWatchedState';
+import attempt from '../../functions/attempt';
 import { VideoType } from '../../pages/Home';
 import formatDate from '../../functions/formatDates';
-import VideoThumbnail from '../VideoThumbail';
+import VideoThumbnail from '../VideoThumbnail';
 
 type WatchedToggleProps = {
   video: VideoType;
@@ -25,9 +26,12 @@ export const WatchedToggle = ({ video, onChanged }: WatchedToggleProps) => {
       disabled={busy}
       onClick={async () => {
         setBusy(true);
-        await updateWatchedState({ id: video.youtube_id, is_watched: !watched });
-        setWatched(!watched);
+        const saved = await attempt(() =>
+          updateWatchedState({ id: video.youtube_id, is_watched: !watched }),
+        );
         setBusy(false);
+        if (!saved) return;
+        setWatched(!watched);
         onChanged?.(!watched);
       }}
     >

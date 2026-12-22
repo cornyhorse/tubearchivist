@@ -84,7 +84,7 @@ because the tree stays as it is.
 5. **Check idempotence:** run
    `ssh apps docker exec tubearchivist python manage.py ta_emby_sync /youtube/.emby --dry-run`.
    It should report `renamed 0, created 0, deleted 0`.
-6. **Check in Emby** (David's YT libraries), after a library scan has run:
+6. **Check in Emby** (Alex's YT libraries), after a library scan has run:
    - For each channel, Emby's episode count matches the files: one `<episodedetails>` NFO per media file, and
      no multi-version entries.
    - A channel that had more than 10 uploads on one day shows those episodes in upload order within that day.
@@ -132,7 +132,7 @@ carries the channel's tags; every episode also carries the tags of its playlists
 channel) that the show's own tag does not give, so a tagged playlist approves its videos even inside an untagged
 channel show. Both `ta_emby_import_tags --dry-run` and `ta_emby_migrate_layout --dry-run` print, per tag:
 
-    visible to David: 3100 videos now, 3112 after, lost 0, gained 12, 4 Emby items outside the TA tree not compared
+    visible to Alex: 3100 videos now, 3112 after, lost 0, gained 12, 4 Emby items outside the TA tree not compared
       LOST <youtube_id> <title>        (first 30)
 
 "now" is what Emby shows for the tag today: the shows carrying it, read only, matched to videos through the writer's
@@ -160,7 +160,7 @@ YT-Approved folder) can't be compared and are only counted.
 ## First production run (needs Matt's OK at each step)
 
 Prerequisites: the images of PRs 26, 27, 29 and 28 deployed together (merge order below), Matt's OK to deploy, and
-the Emby tags set on the channels David may see. Until the migration runs, the hourly `emby_write` fails with the
+the Emby tags set on the channels Alex may see. Until the migration runs, the hourly `emby_write` fails with the
 gate message (a sync on layout 2 is refused on purpose) and the tree stays as it is.
 
 1. **Snapshot:** `pg_dump`, and `find .../.emby -type f -printf "%i %p\n" > emby-tree-before.txt`.
@@ -212,7 +212,7 @@ gate message (a sync on layout 2 is refused on purpose) and the tree stays as it
    and `media_refresh_items` and that they finish; `refresh_batch_size` and `refresh_pause_seconds` in the media
    server settings pace it. The refresh matters: Emby does not re-read an existing item's NFO on a scan, so the
    new episode tags (a tagged playlist inside an untagged channel show) reach Emby only through it. Then in Emby
-   (as admin and as David) the YT library shows channel shows and "Other videos" for admin, David sees only
+   (as admin and as Alex) the YT library shows channel shows and "Other videos" for admin, Alex sees only
    tagged shows plus tagged episodes (playlists), and "Other videos" is not in his list.
 10. **If wrong:** if the Emby playlist sync (PR 28) has run, undo it first (see docs/fork/emby-playlists.md:
     `playlists_enabled` off, then `ta_emby_playlists`), then restore the `pg_dump` and redeploy the previous

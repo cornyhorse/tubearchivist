@@ -165,6 +165,24 @@ def test_watched(client):
         assert response.status_code == 400
     assert Video.objects.get().watched is True
 
+    for unknown in ("missing0001", "https://www.youtube.com/@some"):
+        payload = {"id": unknown, "is_watched": True}
+        response = client.post("/api/watched/", payload, format="json")
+        assert response.status_code == 404
+        assert response.data == {"error": f"{unknown}: not found"}
+
+
+def test_notification_expired_after_listing(client, monkeypatch):
+    """the key is listed but gone when it is read"""
+    monkeypatch.setattr(
+        RedisArchivist, "list_keys", lambda self, query: ["message:gone"]
+    )
+
+    response = client.get("/api/notification/")
+
+    assert response.status_code == 200
+    assert response.data == []
+
 
 def test_search(client):
     channel = channel_doc(channel_name="Coaster Fans")

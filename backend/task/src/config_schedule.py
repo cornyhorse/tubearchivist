@@ -27,7 +27,6 @@ class ScheduleBuilder:
         "version_check": "0 11 *",
         "emby_health": "30 * *",
     }
-    MSG = "message:setting"
 
     def update_schedule(
         self, task_name: str, cron_schedule: str, schedule_conf: dict | None

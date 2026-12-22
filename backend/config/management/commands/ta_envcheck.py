@@ -239,8 +239,8 @@ class Command(BaseCommand):
             return
 
         # modify nginx conf
-        regex = re.compile(r"proxy_pass http://localhost:[0-9]{1,5}")
-        to_overwrite = f"proxy_pass http://localhost:{overwrite}"
+        regex = re.compile(r"proxy_pass http://127\.0\.0\.1:[0-9]{1,5}")
+        to_overwrite = f"proxy_pass http://127.0.0.1:{overwrite}"
         changed = file_overwrite(NGINX, regex, to_overwrite)
 
         if changed:

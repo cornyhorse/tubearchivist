@@ -35,7 +35,6 @@ class DownloadApiListView(ApiBaseView):
     DELETE: remove items based on query filter
     """
 
-    valid_filter = ["pending", "ignore"]
     permission_classes = [AdminOnly]
 
     @extend_schema(
@@ -181,7 +180,6 @@ class DownloadApiView(ApiBaseView):
     DELETE: forget from download queue
     """
 
-    valid_status = ["pending", "ignore", "ignore-force", "priority"]
     permission_classes = [AdminOnly]
 
     @extend_schema(

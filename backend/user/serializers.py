@@ -28,7 +28,7 @@ class UserMeConfigSerializer(serializers.Serializer):
     """serialize user me config"""
 
     stylesheet = serializers.ChoiceField(choices=get_stylesheets())
-    page_size = serializers.IntegerField()
+    page_size = serializers.IntegerField(min_value=1, max_value=500)
     sort_by = serializers.ChoiceField(choices=SortEnum.names())
     sort_order = serializers.ChoiceField(choices=OrderEnum.values())
     view_style_home = serializers.ChoiceField(

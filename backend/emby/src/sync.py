@@ -10,7 +10,7 @@ Functionality:
 
 import re
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from datetime import timezone as dt_timezone
 from pathlib import Path, PurePosixPath
 from zoneinfo import ZoneInfo
@@ -59,6 +59,7 @@ OTHER_PLOT = (
 )
 # ConfigDocument key of the last sync_all outcomes, read by health.py
 STATE_KEY = "emby_sync_state"
+VERIFY_AFTER = timedelta(days=7)
 _FOLDER = re.compile(r"(channels|playlists)/.* \[([^\]/]+)\]")
 
 
@@ -89,10 +90,6 @@ class EmbyPaths:
     def channel_art(self, channel_id: str, kind: str) -> Path:
         """TA cache path of channel art: thumb, banner, tvart"""
         return self.cache_root / "channels" / f"{channel_id}_{kind}.jpg"
-
-    def playlist_thumb(self, playlist_id: str) -> Path:
-        """TA cache path of a playlist thumbnail"""
-        return self.cache_root / "playlists" / f"{playlist_id}.jpg"
 
 
 def validate_output_root(media_root: Path, output_root: Path) -> None:
@@ -148,9 +145,14 @@ def paths_from_env() -> EmbyPaths | None:
     )
 
 
-def _writer(paths: EmbyPaths, dry_run: bool) -> EmbyWriter:
+def _writer(
+    paths: EmbyPaths, dry_run: bool, verify: bool = False
+) -> EmbyWriter:
     writer = EmbyWriter(
-        paths.output_root, dry_run=dry_run, media_root=paths.media_root
+        paths.output_root,
+        dry_run=dry_run,
+        media_root=paths.media_root,
+        verify=verify,
     )
     stored = media_settings.load()
     if stored["type"] and stored["notify_enabled"]:
@@ -469,7 +471,7 @@ def channel_numbers(
     """videos, series info and numbers of a channel, oldest first"""
     videos = list(
         Video.objects.select_related("channel")
-        .filter(channel=channel, active=True)
+        .filter(channel=channel)
         .order_by("published", "youtube_id")
     )
     items = [
@@ -544,9 +546,7 @@ def playlist_numbers(
         e.youtube_id: e.idx for e in playlist.entries.all().order_by("idx")
     }
     videos = list(
-        Video.objects.select_related("channel").filter(
-            youtube_id__in=entries, active=True
-        )
+        Video.objects.select_related("channel").filter(youtube_id__in=entries)
     )
     videos.sort(key=lambda v: entries[v.youtube_id])
     items = [
@@ -600,7 +600,7 @@ def other_series(
     tz = UTC
     videos = list(
         Video.objects.select_related("channel")
-        .filter(_other_filter(), active=True)
+        .filter(_other_filter())
         .order_by("published", "youtube_id")
     )
     items = [
@@ -689,21 +689,32 @@ def sync_all(paths: EmbyPaths, dry_run: bool = False) -> SyncReport:
     a series that can't be planned is reported in errors and left as it
     is on disk, the others still sync
     a real run records its outcome for the health check (health.py)
+    every VERIFY_AFTER, and in every dry run, all files are read back
     """
+    verify = dry_run or _verify_due()
     try:
-        report = _sync_all(paths, dry_run)
+        report = _sync_all(paths, dry_run, verify)
     except Exception as err:
         if not dry_run:
             record_run(error=f"{type(err).__name__}: {err}")
         raise
     if not dry_run:
-        record_run(report=report)
+        record_run(report=report, verified=verify)
     return report
 
 
-def _sync_all(paths: EmbyPaths, dry_run: bool) -> SyncReport:
+def _verify_due() -> bool:
+    """the files were not read back for VERIFY_AFTER"""
+    last = sync_state().get("last_verify")
+    if not last:
+        return True
+    age = datetime.now(dt_timezone.utc) - datetime.fromisoformat(last)
+    return age > VERIFY_AFTER
+
+
+def _sync_all(paths: EmbyPaths, dry_run: bool, verify: bool) -> SyncReport:
     check_layout(dry_run)
-    writer = _writer(paths, dry_run)
+    writer = _writer(paths, dry_run, verify)
     desired, warnings, errors, keep = [], [], [], set()
     failed = {}
     sources = [
@@ -745,11 +756,14 @@ def sync_state() -> dict:
 
 
 def record_run(
-    report: SyncReport | None = None, error: str | None = None
+    report: SyncReport | None = None,
+    error: str | None = None,
+    verified: bool = False,
 ) -> None:
     """
-    remember when sync_all last ran and succeeded, and for how many runs
-    in a row each failing series has failed
+    remember when sync_all last ran, succeeded and read every file back
+    (verified), and for how many runs in a row each failing series has
+    failed
     """
     now = datetime.now(dt_timezone.utc).isoformat()
     state = sync_state()
@@ -757,6 +771,8 @@ def record_run(
     state["last_error"] = error
     if report is not None:
         state["last_success"] = now
+        if verified:
+            state["last_verify"] = now
         previous = state.get("failing", {})
         state["failing"] = {
             key: {

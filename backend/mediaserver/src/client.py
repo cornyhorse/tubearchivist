@@ -58,9 +58,18 @@ class MediaServerClient:
             )
         return response
 
+    def _json(self, method: str, path: str, **kwargs):
+        """decoded answer of a request"""
+        try:
+            return self._request(method, path, **kwargs).json()
+        except requests.exceptions.JSONDecodeError as err:
+            raise MediaServerError(
+                f"{self.conn.url} did not answer like a media server"
+            ) from err
+
     def info(self) -> dict:
         """server name, product and version; checks the key"""
-        data = self._request("GET", "/System/Info").json()
+        data = self._json("GET", "/System/Info")
         product = data.get("ProductName") or (
             "Jellyfin" if self.conn.type == "jellyfin" else "Emby Server"
         )
@@ -72,7 +81,7 @@ class MediaServerClient:
 
     def libraries(self) -> list[dict]:
         """the virtual folders"""
-        folders = self._request("GET", "/Library/VirtualFolders").json()
+        folders = self._json("GET", "/Library/VirtualFolders")
         return [
             {
                 "id": str(folder.get("ItemId") or folder.get("Id") or ""),
@@ -99,7 +108,7 @@ class MediaServerClient:
 
     def users(self) -> list[dict]:
         """the server's users: id and name"""
-        data = self._request("GET", "/Users").json()
+        data = self._json("GET", "/Users")
         return [
             {
                 "id": str(u.get("Id")),
@@ -118,7 +127,7 @@ class MediaServerClient:
         for state in ("IsPlayed", "IsResumable"):
             start = 0
             while True:
-                data = self._request(
+                data = self._json(
                     "GET",
                     f"/Users/{user_id}/Items",
                     params={
@@ -129,7 +138,7 @@ class MediaServerClient:
                         "StartIndex": start,
                         "Limit": PAGE,
                     },
-                ).json()
+                )
                 items = data.get("Items") or []
                 paths.update(i["Path"] for i in items if i.get("Path"))
                 start += PAGE
@@ -142,7 +151,7 @@ class MediaServerClient:
         shows that carry a tag (a read only query): name, server path,
         provider ids and all their tags
         """
-        data = self._request(
+        data = self._json(
             "GET",
             "/Items",
             params={
@@ -151,7 +160,7 @@ class MediaServerClient:
                 "IncludeItemTypes": "Series",
                 "Fields": "Path,ProviderIds,Tags,TagItems",
             },
-        ).json()
+        )
         return [
             {
                 "id": str(item.get("Id") or ""),
@@ -178,7 +187,7 @@ class MediaServerClient:
         items: list[dict] = []
         start = 0
         while True:
-            data = self._request(
+            data = self._json(
                 "GET",
                 "/Items",
                 params={
@@ -189,7 +198,7 @@ class MediaServerClient:
                     "StartIndex": start,
                     "Limit": PAGE,
                 },
-            ).json()
+            )
             for item in data.get("Items") or []:
                 items.append(
                     {
@@ -213,7 +222,7 @@ class MediaServerClient:
         paths: list[str] = []
         start = 0
         while True:
-            data = self._request(
+            data = self._json(
                 "GET",
                 "/Items",
                 params={
@@ -224,7 +233,7 @@ class MediaServerClient:
                     "StartIndex": start,
                     "Limit": PAGE,
                 },
-            ).json()
+            )
             paths += [
                 i["Path"] for i in data.get("Items") or [] if i.get("Path")
             ]
@@ -237,7 +246,7 @@ class MediaServerClient:
         id of the item of this type at exactly this server path, if any;
         the filter is not trusted, the path of each result is compared
         """
-        data = self._request(
+        data = self._json(
             "GET",
             "/Items",
             params={
@@ -247,7 +256,7 @@ class MediaServerClient:
                 "Fields": "Path",
                 "Limit": 5,
             },
-        ).json()
+        )
         for item in data.get("Items") or []:
             if item.get("Path") == server_path:
                 return str(item["Id"])
@@ -290,7 +299,7 @@ class MediaServerClient:
         ids: dict[str, str] = {}
         start = 0
         while True:
-            data = self._request(
+            data = self._json(
                 "GET",
                 "/Items",
                 params={
@@ -300,7 +309,7 @@ class MediaServerClient:
                     "StartIndex": start,
                     "Limit": PAGE,
                 },
-            ).json()
+            )
             for item in data.get("Items") or []:
                 if item.get("Path"):
                     ids[item["Path"]] = str(item["Id"])
@@ -319,7 +328,7 @@ class MediaServerClient:
         start = 0
         while True:
             try:
-                data = self._request(
+                data = self._json(
                     "GET",
                     f"/Playlists/{playlist_id}/Items",
                     params={
@@ -327,7 +336,7 @@ class MediaServerClient:
                         "StartIndex": start,
                         "Limit": PAGE,
                     },
-                ).json()
+                )
             except MediaServerNotFound:
                 raise
             except MediaServerError:
@@ -345,9 +354,9 @@ class MediaServerClient:
 
     def item_exists(self, item_id: str) -> bool:
         """the server holds an item with this id"""
-        data = self._request(
+        data = self._json(
             "GET", "/Items", params={"Ids": item_id, "Recursive": "true"}
-        ).json()
+        )
         return bool(data.get("Items"))
 
     def owned_item(self, user_id: str, item_id: str) -> dict | None:
@@ -355,9 +364,9 @@ class MediaServerClient:
         {type, name} of an item as user_id sees it, None if they can't:
         a playlist is visible to its owner only, so this tells whose it is
         """
-        data = self._request(
+        data = self._json(
             "GET", f"/Users/{user_id}/Items", params={"Ids": item_id}
-        ).json()
+        )
         items = data.get("Items") or []
         if not items:
             return None
@@ -368,7 +377,7 @@ class MediaServerClient:
     ) -> str:
         """a playlist owned by user_id holding item_ids; its id"""
         first, rest = item_ids[:IDS_PER_CALL], item_ids[IDS_PER_CALL:]
-        data = self._request(
+        data = self._json(
             "POST",
             "/Playlists",
             params={
@@ -377,7 +386,7 @@ class MediaServerClient:
                 "MediaType": "Video",
                 "UserId": user_id,
             },
-        ).json()
+        )
         playlist_id = str(data["Id"])
         if rest:
             self.add_to_playlist(playlist_id, user_id, rest)

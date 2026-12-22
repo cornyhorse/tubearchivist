@@ -33,11 +33,8 @@ describe('ConfirmDialog', () => {
     expect(run).not.toHaveBeenCalled();
   });
 
-  it.each([
-    ['thrown', async () => Promise.reject({ status: 500, message: 'disk full' })],
-    ['answered', async () => ({ status: 400, error: { error: 'disk full' } })],
-  ])('stays open and says why when the failure is %s', async (_, run) => {
-    const onClose = show(run);
+  it('stays open and says why when it fails', async () => {
+    const onClose = show(async () => Promise.reject({ status: 500, message: 'disk full' }));
     fireEvent.click(screen.getByRole('button', { name: 'Delete 3' }));
     await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('disk full'));
     expect(onClose).not.toHaveBeenCalled();

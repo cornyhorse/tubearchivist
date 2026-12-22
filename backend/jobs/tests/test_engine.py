@@ -1,20 +1,24 @@
 """work queue engine: merge, lanes, limits, outcomes, actions, recovery"""
 
+import time
 from datetime import timedelta
 
 import pytest
 from django.utils import timezone
 from jobs.models import Job, JobStatus, Lane, Priority
 from jobs.src import engine
+from jobs.src.background import repeat
 from jobs.src.engine import (
     ActionNotAllowed,
     active_jobs,
     apply_action,
     cancel_waiting,
     enqueue,
+    ensure_lanes,
     execute,
     pump,
     recover_after_restart,
+    release_lane,
 )
 from jobs.src.registry import SPECS, Defer, JobError, get_spec, register
 
@@ -34,7 +38,14 @@ def fixture_handlers():
             return action(ctx)
         return {"ok": ctx.job.target_id}
 
-    register("t_scan", "scan", "Test scan", "channel", max_attempts=2)(handler)
+    register(
+        "t_scan",
+        "scan",
+        "Test scan",
+        "channel",
+        max_attempts=2,
+        stoppable=True,
+    )(handler)
     register("t_dl", "download", "Test download", "video")(handler)
     register(
         "t_note", "maintenance", "Notified", legacy_name="thumbnail_check"
@@ -227,16 +238,25 @@ def test_schedule_next_pump_nothing_due(handlers, no_broker):
     assert not [i for i in no_broker if i[0] == "jobs_pump"]
 
 
-def test_pump_cancels_orphans_and_stale(handlers):
+def test_pump_cancels_orphans_and_lost(handlers):
     # pylint: disable=unused-argument
     blocker = make("t_dl", "blocker")
     blocker.status = JobStatus.FAILED
     blocker.save()
     make(target="after", depends_on=blocker)
+    silent = timezone.now() - timedelta(hours=2)
     stale = make(target="stale")
-    stale.status = JobStatus.RUNNING
-    stale.heartbeat_at = timezone.now() - timedelta(hours=2)
-    stale.save()
+    Job.objects.filter(pk=stale.pk).update(
+        status=JobStatus.RUNNING, heartbeat_at=silent, attempts=2
+    )
+    again = make(target="again")
+    Job.objects.filter(pk=again.pk).update(
+        status=JobStatus.RUNNING, heartbeat_at=silent, attempts=1
+    )
+    stopping = make(target="stopping")
+    Job.objects.filter(pk=stopping.pk).update(
+        status=JobStatus.RUNNING, heartbeat_at=silent, stop_requested=True
+    )
 
     pump()
 
@@ -246,6 +266,12 @@ def test_pump_cancels_orphans_and_stale(handlers):
     stale.refresh_from_db()
     assert stale.status == JobStatus.FAILED
     assert "worker lost" in stale.error
+    # attempts left: started again
+    again.refresh_from_db()
+    assert (again.status, again.attempts) == (JobStatus.RUNNING, 2)
+    assert "worker lost" in again.error
+    stopping.refresh_from_db()
+    assert stopping.status == JobStatus.CANCELLED
 
 
 def claim(job):
@@ -393,6 +419,7 @@ def test_execute_paused(handlers):
         Job.objects.filter(pk=ctx.job.pk).update(
             stop_requested=True, stop_to=JobStatus.PAUSED
         )
+        assert ctx.is_stopped()
 
     behaviour["a"] = paused
     job = claim(make())
@@ -413,6 +440,7 @@ def test_execute_paused_merges_into_waiting(handlers):
         Job.objects.filter(pk=ctx.job.pk).update(
             stop_requested=True, stop_to=JobStatus.PAUSED
         )
+        assert ctx.is_stopped()
 
     behaviour["a"] = paused
     job = claim(make(priority=Priority.HIGH))
@@ -484,7 +512,166 @@ def test_recover_after_restart(handlers):
 
     running.refresh_from_db()
     assert (running.status, running.attempts) == (JobStatus.QUEUED, 0)
+    assert running.restarts == 1
     assert Job.objects.filter(target_id="b", status="cancelled").exists()
+
+
+def test_job_that_kills_the_container_is_given_up(handlers):
+    # pylint: disable=unused-argument
+    job = make("t_dl", "v")
+    restarts = 0
+    while Job.objects.get(pk=job.pk).status == JobStatus.QUEUED:
+        job.refresh_from_db()
+        claim(job)
+        recover_after_restart()
+        restarts += 1
+        assert restarts < 10
+
+    job.refresh_from_db()
+    assert restarts == 3
+    assert job.status == JobStatus.FAILED
+    assert job.error == "interrupted by 3 restarts"
+    assert apply_action(job.pk, "retry").restarts == 0
+
+
+def test_heartbeat_while_a_quiet_handler_runs(handlers, monkeypatch):
+    _, behaviour = handlers
+    monkeypatch.setattr(engine, "HEARTBEAT_INTERVAL", 0.01)
+    beats = []
+    monkeypatch.setattr(engine, "_beat", beats.append)
+    behaviour["a"] = lambda ctx: time.sleep(0.1)
+    job = claim(make())
+
+    assert execute(job.pk) == JobStatus.DONE
+
+    assert beats and set(beats) == {job.pk}
+    count = len(beats)
+    time.sleep(0.05)
+    assert len(beats) == count
+
+
+def test_beat():
+    job = make("emby_write", None)
+    Job.objects.filter(pk=job.pk).update(status=JobStatus.RUNNING)
+    engine._beat(job.pk)
+    job.refresh_from_db()
+    assert job.heartbeat_at > timezone.now() - timedelta(minutes=1)
+
+
+def test_repeat_survives_an_error(capsys):
+    calls = []
+
+    def fail():
+        calls.append(1)
+        raise RuntimeError("database away")
+
+    with repeat(fail, 0.01):
+        time.sleep(0.1)
+    assert len(calls) > 1
+    assert "database away" in capsys.readouterr().err
+
+
+def test_execute_ignores_a_message_of_an_older_start(handlers):
+    calls, _ = handlers
+    job = claim(make())
+    assert execute(job.pk, claim=1.5) is None
+    assert not calls
+    assert execute(job.pk, claim=job.started_at.timestamp()) == "done"
+
+
+def test_outcome_of_a_job_declared_lost_is_dropped(handlers):
+    _, behaviour = handlers
+
+    def lost(ctx):
+        Job.objects.filter(pk=ctx.job.pk).update(
+            status=JobStatus.QUEUED, started_at=None
+        )
+
+    behaviour["a"] = lost
+    job = claim(make())
+    assert execute(job.pk) is None
+    job.refresh_from_db()
+    assert (job.status, job.result) == (JobStatus.QUEUED, None)
+
+
+def test_stop_nobody_looked_at_changes_nothing(handlers):
+    """the work is complete, so the job is done and not cancelled"""
+    _, behaviour = handlers
+
+    def busy(ctx):
+        Job.objects.filter(pk=ctx.job.pk).update(
+            stop_requested=True, stop_to=JobStatus.PAUSED
+        )
+        return {"all": True}
+
+    behaviour["a"] = busy
+    job = claim(make())
+    assert execute(job.pk) == JobStatus.DONE
+    job.refresh_from_db()
+    assert (job.result, job.error) == ({"all": True}, None)
+
+
+@pytest.mark.parametrize("to", [JobStatus.CANCELLED, JobStatus.PAUSED])
+def test_defer_of_a_stopped_job_stops_it(handlers, to):
+    _, behaviour = handlers
+
+    def wait(ctx):
+        Job.objects.filter(pk=ctx.job.pk).update(
+            stop_requested=True, stop_to=to
+        )
+        raise Defer(60, "waiting")
+
+    behaviour["a"] = wait
+    assert execute(claim(make()).pk) == to
+
+
+def test_defer_merges_into_waiting(handlers):
+    _, behaviour = handlers
+
+    def wait(ctx):
+        raise Defer(60, "waiting")
+
+    behaviour["a"] = wait
+    job = claim(make())
+    make()
+    assert execute(job.pk) == JobStatus.CANCELLED
+
+
+def test_prune_jobs(handlers):
+    # pylint: disable=unused-argument
+    now = timezone.now()
+
+    def old(target, days, status=JobStatus.DONE, **links):
+        job = make(target=target, **links)
+        Job.objects.filter(pk=job.pk).update(
+            status=status, finished_at=now - timedelta(days=days)
+        )
+        return job
+
+    old("done", 31)
+    old("cancelled", 31, JobStatus.CANCELLED)
+    old("recent", 29)
+    old("failed", 31, JobStatus.FAILED)
+    old("failed long ago", 91, JobStatus.FAILED)
+    old("child of deleted", 31, parent=old("deleted parent", 31))
+    grandparent = old("grandparent", 60)
+    parent = old("parent", 50, parent=grandparent)
+    make(target="waiting", parent=parent)
+    needed = old("needed", 95, JobStatus.FAILED)
+    make(target="dependent", depends_on=needed)
+
+    assert engine.prune_jobs() == 5
+
+    assert set(statuses()) == {
+        "recent",
+        "failed",
+        "grandparent",
+        "parent",
+        "waiting",
+        "needed",
+        "dependent",
+    }
+    assert engine.prune_jobs() == 0
 
 
 ACTION_CASES = [
@@ -602,10 +789,10 @@ def test_celery_entry_points(monkeypatch):
     from jobs import tasks
 
     cleared = []
-    monkeypatch.setattr(tasks, "execute", lambda job_id: f"ran {job_id}")
+    monkeypatch.setattr(tasks, "execute", lambda *args: f"ran {args}")
     monkeypatch.setattr(tasks, "pump", lambda: [1])
     monkeypatch.setattr(tasks, "clear_next_pump", lambda: cleared.append(1))
-    assert tasks.run_job.run(5) == "ran 5"
+    assert tasks.run_job.run(5, 1.5) == "ran (5, 1.5)"
     assert tasks.jobs_pump.run() == [1]
     assert cleared == [1]
 
@@ -653,3 +840,77 @@ def test_swap_equal_ranks(handlers):
     Job.objects.update(rank=5.0)
     apply_action(second.pk, "move_up")
     assert order() == ["y", "x"]
+
+
+def test_hold_lane_covers_jobs_added_later(handlers):
+    """a new job doesn't start during the hold and doesn't extend it"""
+    calls, behaviour = handlers
+    ensure_lanes()
+
+    def blocked(ctx):
+        raise Defer(3600, "blocked", hold_lane=True)
+
+    behaviour["a"] = blocked
+    assert execute(claim(make("t_dl", "a")).pk) == JobStatus.QUEUED
+    until = Lane.objects.get(pk="download").held_until
+
+    later = make("t_dl", "later")
+    assert pump() == []
+
+    later.refresh_from_db()
+    assert later.not_before == until
+    assert later.progress == {"message": "blocked"}
+    assert len(calls) == 1
+
+    # over
+    past = timezone.now() - timedelta(seconds=1)
+    Lane.objects.update(held_until=past)
+    Job.objects.update(not_before=past)
+    assert pump()
+
+
+def test_shorter_hold_does_not_end_a_longer_one(handlers):
+    _, behaviour = handlers
+    ensure_lanes()
+
+    def blocked(ctx):
+        raise Defer(60, "short", hold_lane=True)
+
+    behaviour["a"] = blocked
+    job = claim(make("t_dl", "a"))
+    until = timezone.now() + timedelta(hours=1)
+    Lane.objects.filter(pk="download").update(
+        held_until=until, held_reason="long"
+    )
+    execute(job.pk)
+
+    lane = Lane.objects.get(pk="download")
+    assert (lane.held_until, lane.held_reason) == (until, "long")
+
+
+def test_release_lane(handlers):
+    """held jobs start again, one with a wait of its own keeps it"""
+    # pylint: disable=unused-argument
+    ensure_lanes()
+    release_lane("download")
+    until = timezone.now() + timedelta(hours=1)
+    Lane.objects.filter(pk="download").update(
+        held_until=until, held_reason="blocked"
+    )
+    held, own = make("t_dl", "held"), make("t_dl", "own")
+    paused = make("t_dl", "paused")
+    later = until + timedelta(hours=1)
+    Job.objects.filter(pk=own.pk).update(not_before=later)
+    pump()
+    Job.objects.filter(pk=paused.pk).update(status=JobStatus.PAUSED)
+
+    release_lane("download")
+
+    held.refresh_from_db()
+    own.refresh_from_db()
+    paused.refresh_from_db()
+    lane = Lane.objects.get(pk="download")
+    assert (held.not_before, held.progress) == (None, None)
+    assert (paused.not_before, paused.status) == (None, JobStatus.PAUSED)
+    assert own.not_before == later
+    assert (lane.held_until, lane.held_reason) == (None, "")

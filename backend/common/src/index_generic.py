@@ -4,6 +4,7 @@ functionality:
 """
 
 import math
+from datetime import datetime, timezone
 
 from appsettings.src.config import AppConfig
 from download.src.yt_dlp_base import YtWrap
@@ -60,9 +61,14 @@ class YouTubeItem:
         self.model.save_doc(self.json_data)
 
     def deactivate(self):
-        """mark inactive, the item is gone from youtube"""
+        """
+        mark inactive, the item is gone from youtube; that is a refresh
+        too, so it's asked for again when all others had their turn
+        """
         print(f"{self.youtube_id}: deactivate document")
-        self.model.objects.filter(pk=self.youtube_id).update(active=False)
+        self.model.objects.filter(pk=self.youtube_id).update(
+            active=False, last_refresh=datetime.now(timezone.utc)
+        )
 
     def delete_from_db(self):
         """delete item from the database"""
@@ -96,7 +102,8 @@ class Pagination:
 
     def get_page_size(self):
         """get default or user modified page_size"""
-        return UserConfig(self.request.user.id).get_value("page_size")
+        page_size = UserConfig(self.request.user.id).get_value("page_size")
+        return min(max(page_size, 1), 500)
 
     def first_guess(self):
         """build first guess before api call"""

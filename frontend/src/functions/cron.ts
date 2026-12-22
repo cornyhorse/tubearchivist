@@ -6,7 +6,7 @@
 
 export type SchedulePreset = 'off' | 'hourly' | 'every6h' | 'daily' | 'weekly' | 'auto' | 'custom';
 
-export type ParsedSchedule = {
+type ParsedSchedule = {
   preset: SchedulePreset;
   time?: string;
   /** 0 = Sunday */ weekday?: number;
@@ -57,56 +57,6 @@ export const presetToCron = (
     default:
       return null;
   }
-};
-
-/** expand one cron field into the values it allows */
-const expandField = (field: string, min: number, max: number): number[] | null => {
-  const values = new Set<number>();
-  for (const item of field.split(',')) {
-    const match = item.match(/^(\*|\d+(?:-\d+)?)(?:\/(\d+))?$/);
-    if (!match) return null;
-    const [, range, stepText] = match;
-    const step = stepText ? Number(stepText) : 1;
-    if (step < 1) return null;
-    let start = min;
-    let end = max;
-    if (range !== '*') {
-      const [from, to] = range.split('-').map(Number);
-      start = from;
-      end = to ?? (stepText ? max : from);
-    }
-    if (start < min || end > max || start > end) return null;
-    for (let value = start; value <= end; value += step) values.add(value);
-  }
-  return Array.from(values).sort((a, b) => a - b);
-};
-
-/** next time the schedule fires after `from`, in local time; null if off or unknown */
-export const nextRun = (schedule: string | null | undefined, from = new Date()): Date | null => {
-  const value = (schedule ?? '').trim();
-  if (!value || value === 'auto' || value === 'false') return null;
-  const parts = value.split(/\s+/);
-  if (parts.length !== 3) return null;
-  const minutes = expandField(parts[0], 0, 59);
-  const hours = expandField(parts[1], 0, 23);
-  const weekdays = expandField(parts[2].replace(/\b7\b/g, '0'), 0, 6);
-  if (!minutes || !hours || !weekdays) return null;
-
-  const candidate = new Date(from);
-  candidate.setSeconds(0, 0);
-  candidate.setMinutes(candidate.getMinutes() + 1);
-  // a week of minutes covers every pattern
-  for (let step = 0; step < 7 * 24 * 60; step++) {
-    if (
-      weekdays.includes(candidate.getDay()) &&
-      hours.includes(candidate.getHours()) &&
-      minutes.includes(candidate.getMinutes())
-    ) {
-      return candidate;
-    }
-    candidate.setMinutes(candidate.getMinutes() + 1);
-  }
-  return null;
 };
 
 export const WEEKDAYS = [

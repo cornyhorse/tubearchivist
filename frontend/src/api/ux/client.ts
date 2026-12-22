@@ -5,14 +5,12 @@
  */
 import APIClient, { ApiResponseType } from '../../functions/APIClient';
 import { components } from './schema';
-import { DownloadRuleType } from '../actions/updateDownloadRule';
 
-export type Schemas = components['schemas'];
+type Schemas = components['schemas'];
 export type Job = Schemas['Job'];
 export type JobAction = Schemas['JobActionEnum'];
-export type JobStatus = Schemas['JobStatusEnum'];
 export type Lane = Schemas['Lane'];
-export type LaneName = Schemas['LaneEnum'];
+type LaneName = Schemas['LaneEnum'];
 export type QueueSummary = Schemas['QueueSummary'];
 export type ScheduledJob = Schemas['ScheduledJob'];
 export type FoundVideo = Schemas['FoundVideo'];
@@ -20,7 +18,7 @@ export type FoundList = Schemas['FoundList'];
 export type FoundTab = Schemas['FoundTabEnum'];
 export type FoundFilter = Schemas['FoundFilter'];
 export type FoundActionName = Schemas['FoundActionEnum'];
-export type FoundActionResult = Schemas['FoundActionResponse'];
+type FoundActionResult = Schemas['FoundActionResponse'];
 export type Verdict = Schemas['Verdict'];
 export type PreviewResult = Schemas['Preview'];
 export type PreviewItem = Schemas['PreviewItem'];
@@ -28,16 +26,24 @@ export type AddRequest = Schemas['Add'];
 export type AddResult = Schemas['AddResult'];
 export type Rule = Schemas['Rule'];
 /** the rule fields the editor works with (the schema marks some optional) */
-export type RuleBody = DownloadRuleType;
+export type RuleBody = {
+  enabled: boolean;
+  min_duration: number | null;
+  max_duration: number | null;
+  vid_types: ('videos' | 'streams' | 'shorts')[];
+  title_include: string;
+  title_exclude: string;
+  published_after: string | null;
+  action: 'ignore' | 'skip';
+};
 export type RuleRow = Schemas['RuleRow'];
 export type RuleScope = Schemas['RuleScopeEnum'];
 export type RulePreset = Schemas['RulePreset'];
 export type RulePreview = Schemas['RulePreview'];
 export type EffectiveRule = Schemas['EffectiveRule'];
 export type VideoOverride = Schemas['VideoOverride'];
-/** playlist_frozen arrives with the Emby review fixes (cornyhorse/review-fixes-emby) */
+/** the schema doesn't list playlist_frozen */
 export type NumberingScheme = Schemas['NumberingSchemeEnum'] | 'playlist_frozen';
-export type Scheme = Schemas['Scheme'];
 export type SchemePreview = Schemas['SchemePreview'];
 export type VideoNumber = Schemas['VideoNumber'];
 export type MediaServer = Schemas['MediaServer'];
@@ -58,10 +64,6 @@ export const toRuleBody = (rule: Partial<Rule> | null | undefined): RuleBody | n
         action: rule.action ?? 'ignore',
       }
     : null;
-
-/** the endpoint exists in the contract but its PR hasn't landed (501), or the server predates it (404) */
-export const notBuilt = (response: { status: number }) =>
-  response.status === 501 || response.status === 404;
 
 type Params = Record<string, string | number | boolean | null | undefined>;
 
@@ -119,6 +121,7 @@ export const foundAction = (
 
 // --- add ---
 
+/** without a rule the ones in force decide; null previews as if there were none */
 export const previewAdd = (body: { urls: string; rule?: RuleBody | null; newest_n?: number }) =>
   send<PreviewResult>('POST', '/api/add/preview/', body);
 export const addUrls = (body: AddRequest) => send<AddResult>('POST', '/api/add/', body);
@@ -151,7 +154,6 @@ export const clearVideoOverride = (youtubeId: string) =>
 
 // --- numbering ---
 
-export const listSchemes = () => get<Scheme[]>('/api/numbering/schemes/');
 export const previewScheme = (kind: 'channel' | 'playlist', id: string, scheme: NumberingScheme) =>
   send<SchemePreview>('POST', `/api/numbering/${kind}/${id}/preview/`, { scheme });
 export const setScheme = (kind: 'channel' | 'playlist', id: string, scheme: NumberingScheme) =>

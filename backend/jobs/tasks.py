@@ -5,9 +5,9 @@ from jobs.src.engine import clear_next_pump, execute, pump
 
 
 @shared_task(name="run_job")
-def run_job(job_id: int) -> str | None:
-    """run one job claimed by the pump"""
-    return execute(job_id)
+def run_job(job_id: int, claim: float | None = None) -> str | None:
+    """run one job claimed by the pump; claim: which start this is for"""
+    return execute(job_id, claim)
 
 
 @shared_task(name="jobs_pump")

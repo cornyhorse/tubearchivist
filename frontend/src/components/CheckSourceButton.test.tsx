@@ -40,11 +40,11 @@ describe('CheckSourceButton', () => {
   });
 
   it('reports a failure', async () => {
-    vi.mocked(createJob).mockResolvedValue({ status: 500, error: { error: 'boom' } });
+    vi.mocked(createJob).mockRejectedValue({ status: 500, message: 'boom' });
     show('channel');
 
     fireEvent.click(screen.getByText('Check for new videos'));
 
-    expect(await screen.findByText(/Could not queue/)).toBeTruthy();
+    expect(await screen.findByText(/Could not queue the check: boom/)).toBeTruthy();
   });
 });

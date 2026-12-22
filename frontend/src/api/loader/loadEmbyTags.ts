@@ -1,6 +1,6 @@
 import APIClient from '../../functions/APIClient';
 
-export type EmbyTagsResponse = {
+type EmbyTagsResponse = {
   tags: string[];
 };
 

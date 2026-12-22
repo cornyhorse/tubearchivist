@@ -49,9 +49,8 @@ const MarkAllWatched = ({ id, name, count, onDone }: MarkAllWatchedProps) => {
             {
               label: `Mark ${videos} as ${state}`,
               run: async () => {
-                const result = await updateWatchedState({ id, is_watched: target });
+                await updateWatchedState({ id, is_watched: target });
                 onDone();
-                return result;
               },
             },
           ]}

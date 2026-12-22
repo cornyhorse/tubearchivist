@@ -2,17 +2,17 @@ import { NavLink, Outlet, useOutletContext, useParams } from 'react-router-dom';
 import Routes from '../configuration/routes/RouteList';
 import { OutletContextType } from './Base';
 import Notifications from '../components/Notifications';
-import { useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import ChannelBanner from '../components/ChannelBanner';
 import ChannelOverview from '../components/ChannelOverview';
+import LoadError from '../components/LoadError';
 import LoadingIndicator from '../components/LoadingIndicator';
-import loadChannelNav, { ChannelNavResponseType } from '../api/loader/loadChannelNav';
+import loadChannelNav from '../api/loader/loadChannelNav';
 import loadChannelById, { ChannelResponseType } from '../api/loader/loadChannelById';
 import useIsAdmin from '../functions/useIsAdmin';
-import { ApiResponseType } from '../functions/APIClient';
+import useLoad from '../functions/useLoad';
 import NotFound from './NotFound';
 import loadDefaultDownloadRule from '../api/loader/loadDownloadRule';
-import { DownloadRuleType } from '../api/actions/updateDownloadRule';
 import { NumberingBadge, RuleBadge } from '../components/ux/Badges';
 import EmbyShowSelect, { EMBY_SHOW_HELP } from '../components/ux/EmbyShowSelect';
 import AutoDownloadSwitch, { AUTO_DOWNLOAD_HELP } from '../components/ux/AutoDownloadSwitch';
@@ -37,59 +37,37 @@ const ChannelBase = () => {
   const isAdmin = useIsAdmin();
   const embyTags = useEmbyTags();
 
-  const [channelResponse, setChannelResponse] = useState<ApiResponseType<ChannelResponseType>>();
-  const [channelNav, setChannelNav] = useState<ApiResponseType<ChannelNavResponseType>>();
   const [startNotification, setStartNotification] = useState(false);
-  const [defaultRule, setDefaultRule] = useState<DownloadRuleType | null>(null);
-  const [refreshChannel, setRefreshChannel] = useState(0);
 
-  const { data: channelResponseData, error: channelResponseError } = channelResponse ?? {};
-  const { data: channelNavData } = channelNav ?? {};
+  const {
+    data: channel,
+    error,
+    reload: reloadChannel,
+  } = useLoad(
+    useCallback(async () => (await loadChannelById(channelId)).data, [channelId]),
+    { key: channelId },
+  );
+  const { data: channelNav } = useLoad(
+    useCallback(async () => (await loadChannelNav(channelId)).data, [channelId]),
+    { key: channelId },
+  );
+  const { data: defaultRule } = useLoad(
+    useCallback(async () => (isAdmin ? (await loadDefaultDownloadRule()).data : null), [isAdmin]),
+  );
+  const { has_streams, has_shorts, has_playlists, has_pending, has_ignored } = channelNav || {};
 
-  const channel = channelResponseData;
-  const { has_streams, has_shorts, has_playlists, has_pending, has_ignored } = channelNavData || {};
-
-  useEffect(() => {
-    (async () => {
-      const channelResponse = await loadChannelById(channelId);
-      setChannelResponse(channelResponse);
-
-      const channelNavResponse = await loadChannelNav(channelId);
-      setChannelNav(channelNavResponse);
-    })();
-  }, [channelId]);
-
-  useEffect(() => {
-    if (refreshChannel === 0) return;
-    (async () => {
-      setChannelResponse(await loadChannelById(channelId));
-    })();
-  }, [channelId, refreshChannel]);
-
-  useEffect(() => {
-    if (!isAdmin) return;
-    (async () => {
-      const { data } = await loadDefaultDownloadRule();
-      setDefaultRule(data ?? null);
-    })();
-  }, [isAdmin]);
-
-  const errorMessage = channelResponseError?.error;
-
-  if (errorMessage) {
+  if (error?.status === 404) {
     return <NotFound failType="channel" />;
   }
 
-  // an answer for another channel is on its way out
-  if (!channel || channel.channel_id !== channelId) {
+  if (!channel) {
     return (
       <div className="boxed-content">
-        <LoadingIndicator />
+        {error ? <LoadError error={error} retry={reloadChannel} /> : <LoadingIndicator />}
       </div>
     );
   }
 
-  const reloadChannel = () => setRefreshChannel(current => current + 1);
   const tabs = [
     { to: Routes.ChannelVideo(channelId), label: 'Videos', show: true },
     { to: Routes.ChannelStream(channelId), label: 'Livestreams', show: has_streams },
@@ -120,6 +98,7 @@ const ChannelBase = () => {
           heading
           setRefresh={reloadChannel}
         />
+        <LoadError error={error} retry={reloadChannel} />
         <div className="ux-header-badges">
           <span className="ux-badge-label">Rule</span>
           <RuleBadge

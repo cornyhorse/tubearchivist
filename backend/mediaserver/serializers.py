@@ -76,7 +76,7 @@ class MediaServerSerializer(serializers.Serializer):
         child=serializers.CharField(max_length=64),
         required=False,
         max_length=20,
-        help_text="Emby tags offered in the UI, e.g. ['David']",
+        help_text="Emby tags offered in the UI, e.g. ['Alex']",
     )
     playlists_enabled = serializers.BooleanField(
         required=False,
@@ -86,7 +86,7 @@ class MediaServerSerializer(serializers.Serializer):
         child=serializers.CharField(max_length=64),
         required=False,
         max_length=20,
-        help_text="Emby users who get every playlist, e.g. ['Matt']; users "
+        help_text="Emby users who get every playlist, e.g. ['Sam']; users "
         "named by a playlist's tags get it too",
     )
     last_notify = LastNotifySerializer(read_only=True, allow_null=True)

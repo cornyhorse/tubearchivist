@@ -10,7 +10,7 @@ export type SnapshotType = {
   duration_s: number;
 };
 
-export type SnapshotListType = {
+type SnapshotListType = {
   next_exec: number;
   next_exec_str: string;
   expire_after: string;

@@ -69,10 +69,10 @@ def test_layout_2_database_to_the_finished_stack(
         PlaylistEntry.objects.create(
             playlist=playlist, idx=idx, youtube_id=youtube_id
         )
-    Playlist.objects.update(emby_tags=["David"])
+    Playlist.objects.update(emby_tags=["Alex"])
     cmd = "config.management.commands.ta_emby_migrate_layout."
     monkeypatch.setattr(
-        cmd + "before_state", lambda client, tags, files: {"David": (set(), 0)}
+        cmd + "before_state", lambda client, tags, files: {"Alex": (set(), 0)}
     )
     monkeypatch.setattr(cmd + "watch_history_at_risk", lambda m: ({}, None))
     out = io.StringIO()
@@ -82,12 +82,12 @@ def test_layout_2_database_to_the_finished_stack(
     assert layout_version() == LAYOUT_VERSION == 4
     lines = out.getvalue().splitlines()
     assert "UTC dates: 1 episodes renumbered" in lines[0]
-    assert any("visible to David" in line for line in lines)
+    assert any("visible to Alex" in line for line in lines)
     found = nfos(library.output_root)
     assert found["early"].findtext("aired") == "2023-11-14"
     assert found["early"].findtext("episode") == "111401"  # v1 holds 111400
     # the catch-all show and its tag from the playlist
-    assert [t.text for t in found["o1"].findall("tag")] == ["David"]
+    assert [t.text for t in found["o1"].findall("tag")] == ["Alex"]
     shows = sorted(
         p.name for p in (library.output_root / "channels").iterdir()
     )
@@ -96,7 +96,7 @@ def test_layout_2_database_to_the_finished_stack(
         f"Test Channel [{CHANNEL_ID}]",
     ]
     # the untagged channel show: its episodes carry the playlist's tag
-    assert [t.text for t in found["v1"].findall("tag")] == ["David"]
+    assert [t.text for t in found["v1"].findall("tag")] == ["Alex"]
     assert found["v2"].find("tag") is None
     assert not (library.output_root / "playlists").exists()
 
@@ -105,7 +105,7 @@ def test_layout_2_database_to_the_finished_stack(
     emby.known = None
     emby.users_list = [
         {"id": "u1", "name": "Matt", "admin": True},
-        {"id": "u2", "name": "David", "admin": False},
+        {"id": "u2", "name": "Alex", "admin": False},
     ]
     media = media_paths(Manifest(library.output_root, dry_run=True))
     result = sync_playlists(emby, media)

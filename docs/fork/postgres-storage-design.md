@@ -1,13 +1,11 @@
 # Fork design: Postgres storage and native Emby writer
 
-Status: approach approved by Matt on 2026-10-10 (see Decisions). Base:
-upstream tag `v0.5.12` (1f480944). Branch: `cornyhorse/postgres`. This is a
-hard fork, and nothing goes back upstream.
+Status: built and in use. Base: upstream tag `v0.5.12` (1f480944). This is
+a hard fork, and nothing goes back upstream.
 
-Scoping lives in MattsTools `docs/architecture/tubearchivist-fork-scoping.md`.
 This note covers *how* the fork is built.
 
-## Decisions (Matt, 2026-10-10)
+## Decisions
 
 | Question | Decision |
 |---|---|
@@ -103,7 +101,6 @@ Each one becomes an ordinary update:
 | `index_generic.deactivate` | `.update(active=False)` |
 | `channel.index` channel sync into videos | gone: the FK means there is no copy to sync |
 | `playlist.index` add/remove the playlist on videos | gone: membership is `PlaylistEntry` rows |
-| `yt_dlp_handler` reset auto_start | `Download.objects.reset_auto_start()` |
 | `queue_interact` bulk status | `Download.objects.matching(...).set_status(...)` |
 | `notify.py` URL list | `ConfigDocument` update in a transaction |
 | `query_building` playlist sort | `order_by(PlaylistEntry idx)` via a subquery |
@@ -115,16 +112,16 @@ Each one becomes an ordinary update:
 - ES snapshots become `pg_dump` on the same schedule, and the UI toggle is
   kept.
 - Backup/restore zips keep the ndjson document format via `to_doc` and
-  `from_doc`.
+  `from_doc`, plus the stored fields the API documents leave out.
 - `refresh=true` has no equivalent and isn't needed: Postgres is
   read-your-writes.
 
 ### 1.7 Download queue
 
-`Download.objects.next_pending(auto_only)` does
-`select_for_update(skip_locked=True)` in the downloader's order
-(`-auto_start, timestamp`). Status changes go through `DownloadQuerySet`.
-Redis keeps progress messages, locks and the post-download list.
+`download.Download` holds the found and ignored videos; what is downloaded
+when is decided by the work queue, see [jobs-engine.md](jobs-engine.md).
+Status changes go through `DownloadQuerySet`. Redis keeps progress messages,
+locks and the post-download list.
 
 ### 1.8 Importer
 
@@ -164,11 +161,15 @@ fetches thumbnails from ytimg.
 <root>/channels/<Name> [<channel_id>]/
     tvshow.nfo  poster.jpg  fanart.jpg  banner.jpg       # TA cache art
     Season 2025/
-        <Name> - S2025E62000 - <Title>.mp4               # hardlink
-        <Name> - S2025E62000 - <Title>.nfo               # <episodedetails>
-        <Name> - S2025E62000 - <Title>-thumb.jpg         # TA cache thumb
-<root>/playlists/<Name> [<playlist_id>]/...
+        <Name> - S2025E60200 - <Title>.mp4               # hardlink
+        <Name> - S2025E60200 - <Title>.nfo               # <episodedetails>
+        <Name> - S2025E60200 - <Title>-thumb.jpg         # TA cache thumb
+<root>/channels/Other videos [other]/...                 # channels without a show
 ```
+
+Playlists have no folder of their own, they are synced as Emby playlists.
+A video that is gone from YouTube (`active=False`) stays in the tree, as long
+as its file is in the archive.
 
 The filename always carries the same SxxEyy as the NFO, so Emby's filename
 parser can never fold two videos together. `<Name>` and `<Title>` are
@@ -192,7 +193,7 @@ The scheme is set per channel or playlist (`emby_numbering`).
 
 Frozen numbers live in `EpisodeNumber`. They are never reused, even after a
 video is deleted. Unique constraints make collisions impossible.
-Dates are in the instance's `TZ`. If `published` is missing, the download
+Dates are in UTC. If `published` is missing, the download
 date is used instead.
 
 ### 2.4 NFOs
@@ -210,6 +211,17 @@ by name. Output is deterministic and strips XML-invalid control characters.
   symlink fallback.
 - Sidecars are written to a temp file, fsynced and renamed, and only when
   the bytes differ. Unchanged files keep their inode and mtime.
+- A sidecar is not read back on every sync. The manifest records its size and
+  mtime next to its sha256, and for artwork those of the cached image it is a
+  copy of. While they match, and an NFO renders to the recorded sha256, the
+  file is current. All files are read back every 7 days (`last_verify` in
+  `emby_sync_state`), in every dry run, and once for entries an older writer
+  recorded. Before a sidecar is renamed or deleted, its content is always
+  checked against the sha256.
+- A new file in place of an archived one (downloaded again, or tagged in a
+  copy that was renamed over it) has another size or mtime than the hardlink,
+  so the next sync links again. Whoever replaces a media file must not carry
+  over the old mtime.
 - `.ta-emby-manifest.json` records every owned file (kind, owner, role,
   link identity or sha256). Owners are qualified by series, because one video can
   appear in a channel and in several playlists.
@@ -226,7 +238,7 @@ by name. Output is deterministic and strips XML-invalid control characters.
 - Links are recorded by size, `st_mtime_ns` and source path (manifest
   version 3), never by `st_ino` or `st_dev`. A CIFS mount changes `st_dev`
   on every remount, and when the client autodisables server inode numbers
-  (noserverino, seen on apps on 2026-10-21) a video and its hardlink report
+  (noserverino) a video and its hardlink report
   different `st_ino` values. A hardlink is still one file on the server, so
   it always shares size and mtime with its source. A file counts as the
   writer's link if it matches what was recorded, or (the source was
@@ -254,7 +266,7 @@ by name. Output is deterministic and strips XML-invalid control characters.
 
 Health check (`health.py`, `manage.py ta_emby_health [--no-repair]`): every
 real `sync_all` records its outcome in the `emby_sync_state` config
-document (last run, last success, last error, and per series how many runs
+document (last run, last success, last full read, last error, and per series how many runs
 in a row it failed). The check reports a sync with no success for 6 hours,
 the last run's error, a series failing 3 runs in a row, the old layout, a
 manifest from a newer writer and stale temp files. It repairs what is safe:
@@ -264,7 +276,7 @@ and an interrupted rename is finished by the next sync (`rerun_sync`). The
 caller holds the emby_sync lock, notifies `message()` when not `healthy`,
 and queues a sync when `rerun_sync` is set.
 
-`manage.py ta_emby_sync <root> [--channel ID | --playlist ID] [--dry-run]
+`manage.py ta_emby_sync <root> [--channel ID | --other] [--dry-run]
 [--verbose-changes]` refuses an output root inside the media dir.
 `sync_all` reconciles the whole root, which also cleans up deleted series.
 
@@ -322,7 +334,7 @@ lives inside TA's media mount: `TA_EMBY_ROOT=/youtube/.emby`. TA's
 scanners skip dot folders. Any other path inside the media dir is
 refused.
 
-On apps the media is a CIFS mount of the NAS share. `link()`, atomic
+In production the media is a CIFS mount. `link()`, atomic
 replace and rename were verified over SMB3 with `seal` against Samba on
 2026-10-10: one inode, two links, and the inode is kept through renames.
 
@@ -334,7 +346,8 @@ replace and rename were verified over SMB3 with `seal` against Samba on
   were proven on the real export and in a full stack running the built
   image.
 - Backups keep the ES bulk zip format. They also carry fork-only data:
-  `emby_numbering`, download rules and frozen episode numbers.
+  `emby_numbering`, download rules of channels and playlists, per video
+  overrides, how a queued video was found, and frozen episode numbers.
 - Snapshots are `pg_dump` runs on a daily beat schedule.
 - **Acceptance in a real Emby 4.10** (scratch server, test media):
   CoasterFan2105 is 59 episodes for both an admin and a non-admin
@@ -343,8 +356,6 @@ replace and rename were verified over SMB3 with `seal` against Samba on
   backend, with no `pragma: no cover` anywhere.
 - The `fork_image` workflow publishes `ghcr.io/cornyhorse/tubearchivist`
   on `fork-v*` tags.
-- Deployment is in MattsTools: the apps playbook `flavour`, and
-  `docker-compose.fork.yaml`.
 
 ## 7. Upstream tracking
 

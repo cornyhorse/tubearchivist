@@ -6,7 +6,8 @@ import formatNumbers from '../functions/formatNumbers';
 export type CommentsType = {
   comment_id: string;
   comment_text: string;
-  comment_timestamp: number;
+  /** seconds; missing on some comments */
+  comment_timestamp: number | null;
   comment_time_text: string;
   comment_likecount: number;
   comment_is_favorited: boolean;
@@ -38,7 +39,9 @@ const CommentBox = ({ comment, showThread = false, onTimestampClick }: CommentBo
         <strong className={comment.comment_author_is_uploader ? 'comment-uploader' : ''}>
           {comment.comment_author}
         </strong>
-        <span>{formatDate(comment.comment_timestamp * 1000)}</span>
+        {comment.comment_timestamp ? (
+          <span>{formatDate(comment.comment_timestamp * 1000)}</span>
+        ) : null}
         {comment.comment_likecount > 0 && (
           <span>{formatNumbers(comment.comment_likecount, { notation: 'compact' })} likes</span>
         )}

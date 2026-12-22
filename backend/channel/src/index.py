@@ -14,7 +14,7 @@ from common.src.env_settings import EnvironmentSettings
 from common.src.helper import rand_sleep
 from common.src.index_generic import YouTubeItem
 from download.src.thumbnails import ThumbManager
-from download.src.yt_dlp_base import YtWrap
+from download.src.yt_dlp_base import ExtractionFailed, YtWrap
 from video.src.archive import is_archive_id
 from video.src.constants import VideoTypeEnum
 
@@ -64,6 +64,7 @@ class YoutubeChannel(YouTubeItem):
         """extract relevant fields"""
         self.youtube_meta["thumbnails"].reverse()
         channel_name = self.youtube_meta["uploader"] or self.youtube_meta["id"]
+        stored_tabs = (self.json_data or {}).get("channel_tabs") or []
         description = self.youtube_meta.get("description") or None
         self.json_data = {
             "channel_active": True,
@@ -75,7 +76,7 @@ class YoutubeChannel(YouTubeItem):
             or 0,
             "channel_subscribed": False,
             "channel_tags": self.youtube_meta.get("tags", []),
-            "channel_tabs": self.get_channel_tabs(),
+            "channel_tabs": self.get_channel_tabs(stored_tabs),
         }
 
         self._get_thumb_art()
@@ -115,22 +116,33 @@ class YoutubeChannel(YouTubeItem):
                 self.json_data["channel_banner_url"] = i["url"]
                 return
 
-    def get_channel_tabs(self) -> list[str]:
-        """get channel tabs"""
-        tabs = VideoTypeEnum.values_known()
-        config_cp = self.config.copy()
+    def get_channel_tabs(self, stored_tabs: list[str]) -> list[str]:
+        """
+        get channel tabs; one that can't be read stays as stored. Without
+        stored tabs the answer is then empty, which means unknown
+        """
         tabs = []
         for query_filter in VideoTypeEnum:
             if query_filter == VideoTypeEnum.UNKNOWN:
                 continue
 
-            videos = get_last_channel_videos(
-                channel_id=self.youtube_id,
-                config=config_cp,
-                limit=1,
-                query_filter=query_filter,
-            )
-            if videos:
+            try:
+                has_tab = bool(
+                    get_last_channel_videos(
+                        channel_id=self.youtube_id,
+                        config=self.config,
+                        limit=1,
+                        query_filter=query_filter,
+                    )
+                )
+            except ExtractionFailed as err:
+                print(f"{self.youtube_id}: failed to read tab: {err}")
+                if not stored_tabs:
+                    return []
+
+                has_tab = query_filter.value in stored_tabs
+
+            if has_tab:
                 tabs.append(query_filter.value)
 
         return tabs

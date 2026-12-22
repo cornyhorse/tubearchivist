@@ -1,6 +1,21 @@
 """interact with queue items"""
 
-from download.models import Download
+from download.models import Download, DownloadStatus
+
+
+def promote(youtube_ids: list[str]) -> list[str]:
+    """
+    make waiting, failed or ignored items ready to download, because the
+    user asked for these videos; returns the ids that are in the queue
+    """
+    items = Download.objects.filter(youtube_id__in=youtube_ids)
+    items.update(
+        status=DownloadStatus.PENDING,
+        ignore_reason=None,
+        ignore_reason_key=None,
+        message=None,
+    )
+    return list(items.values_list("youtube_id", flat=True))
 
 
 class PendingInteract:
@@ -63,15 +78,3 @@ class PendingInteract:
         if not item:
             return None, 404
         return item.to_doc(), 200
-
-    def get_channel(self):
-        """
-        get channel metadata from queue to not depend on channel to be indexed
-        """
-        item = Download.objects.filter(channel_id=self.youtube_id).first()
-        channel_name = item.channel_name if item else "NA"
-
-        return {
-            "channel_id": self.youtube_id,
-            "channel_name": channel_name,
-        }

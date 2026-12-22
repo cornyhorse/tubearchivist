@@ -6,6 +6,7 @@ import formatNumbers from '../functions/formatNumbers';
 import ChannelIcon from './ChannelIcon';
 import LoadingIndicator from './LoadingIndicator';
 import { useUserConfigStore } from '../stores/UserConfigStore';
+import attempt from '../functions/attempt';
 import useIsAdmin from '../functions/useIsAdmin';
 
 type ChannelListProps = {
@@ -62,10 +63,15 @@ const ChannelList = ({ channelList, refreshChannelList }: ChannelListProps) => {
                 type="button"
                 className={channel.channel_subscribed ? '' : 'primary'}
                 aria-label={`${channel.channel_subscribed ? 'Unsubscribe from' : 'Subscribe to'} ${channel.channel_name}`}
-                onClick={async () => {
-                  await updateChannelSubscription(channel.channel_id, !channel.channel_subscribed);
-                  refreshChannelList(true);
-                }}
+                onClick={() =>
+                  attempt(async () => {
+                    await updateChannelSubscription(
+                      channel.channel_id,
+                      !channel.channel_subscribed,
+                    );
+                    refreshChannelList(true);
+                  })
+                }
               >
                 {channel.channel_subscribed ? 'Unsubscribe' : 'Subscribe'}
               </button>

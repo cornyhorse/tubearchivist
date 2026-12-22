@@ -1,5 +1,5 @@
 """
-one-time import of the Emby tags set by hand (David) onto TA channels and
+one-time import of the Emby tags set by hand onto TA channels and
 playlists; reads Emby, never writes to it
 see docs/fork/emby-v050-design.md
 """
@@ -31,8 +31,8 @@ class Command(BaseCommand):
         parser.add_argument(
             "--tag",
             nargs="+",
-            default=["David"],
-            help="Emby tags to import (default: David)",
+            required=True,
+            help="Emby tags to import",
         )
         parser.add_argument(
             "--map",
