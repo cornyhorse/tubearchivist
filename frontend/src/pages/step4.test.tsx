@@ -504,6 +504,10 @@ describe('AddDialog', () => {
     expect(select.value).toBe('');
     expect(autoBox().checked).toBe(false);
     expect(screen.getByText('Rule: No Shorts')).toBeTruthy();
+    // dropping the rule doesn't ask for the same preview again
+    const calls = clientMock.previewAdd.mock.calls.length;
+    await act(() => new Promise(resolve => setTimeout(resolve, 700)));
+    expect(clientMock.previewAdd).toHaveBeenCalledTimes(calls);
   });
 
   it('previews again when only the newest videos are wanted', async () => {

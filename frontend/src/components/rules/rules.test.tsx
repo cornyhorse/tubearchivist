@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clientMock, resetClientMock } from '../../test/mockClient';
 import { failure, ok, verdict } from '../../test/fixtures';
 import { useNoticeStore } from '../../stores/NoticeStore';
+import { RuleBody } from '../../api/ux/client';
 import RuleEditor from './RuleEditor';
 import VerdictBadge from './VerdictBadge';
 import NumberingEditor from './NumberingEditor';
@@ -46,6 +47,22 @@ const preview = {
 };
 
 describe('RuleEditor', () => {
+  it('follows a rule that was changed elsewhere', () => {
+    const editor = (rule: Partial<RuleBody> | null) => (
+      <RuleEditor scope="channel" rule={rule as RuleBody | null} />
+    );
+    const minutes = () =>
+      (screen.getByLabelText('Shorter than (minutes)') as HTMLInputElement).value;
+    const { rerender } = render(editor({ max_duration: 3600 }));
+    fireEvent.change(screen.getByLabelText('Title contains (regex)'), { target: { value: 'x' } });
+    rerender(editor({ max_duration: 3600 }));
+    expect((screen.getByLabelText('Title contains (regex)') as HTMLInputElement).value).toBe('x');
+    rerender(editor({ max_duration: 600 }));
+    expect(minutes()).toBe('10');
+    rerender(editor(null));
+    expect(minutes()).toBe('');
+  });
+
   it('applies presets, previews, and saves through the rules API', async () => {
     clientMock.previewRule.mockResolvedValue(ok(preview));
     clientMock.saveRule.mockResolvedValue(ok({}));

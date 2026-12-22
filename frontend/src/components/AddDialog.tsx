@@ -53,6 +53,8 @@ const AddDialog = ({ onClose, onAdded, initialUrls = '' }: AddDialogProps) => {
   const [previewedFor, setPreviewedFor] = useState('');
   /** counts the previews: only the answer to the last one counts */
   const previews = useRef(0);
+  /** what the last preview was asked for */
+  const asked = useRef('');
 
   const newest = mode === 'newest_n' ? newestN : undefined;
 
@@ -61,13 +63,15 @@ const AddDialog = ({ onClose, onAdded, initialUrls = '' }: AddDialogProps) => {
     // choices made for other links don't carry over
     const otherLinks = previewedFor !== '' && previewedFor !== urls;
     const thisPreview = ++previews.current;
+    const usedRule = otherLinks ? null : rule;
+    asked.current = JSON.stringify([usedRule, newest]);
     setLoading(true);
     setError('');
     try {
       const { data } = await previewAdd({
         urls,
         // without changes here, the rules that are in force decide
-        rule: otherLinks ? undefined : (rule ?? undefined),
+        rule: usedRule ?? undefined,
         newest_n: newest,
       });
       if (thisPreview !== previews.current) return;
@@ -103,6 +107,7 @@ const AddDialog = ({ onClose, onAdded, initialUrls = '' }: AddDialogProps) => {
   // a changed draft rule or limit re-runs the preview (the server caches the listing)
   useEffect(() => {
     if (!previewedFor || previewedFor !== urls) return;
+    if (asked.current === JSON.stringify([rule, newest])) return;
     const timer = setTimeout(runPreview, 500);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -230,16 +230,17 @@ def preview_item(
     """
     what an item is and what the rules would do; rule False uses the
     stored rules, None no rule, a DownloadRule the draft; LookupError
-    rules don't apply to a video added by its link
+    neither rules nor "always ignore" stop a video added by its link
     """
-    if kind == "video":
-        rule = None
     listing = _cached(f"{kind}:{item_id}", lambda: FETCH[kind](item_id))
     entries = listing["entries"]
     if newest_n:
         entries = entries[:newest_n]
     channel_id = listing["channel_id"]
     rules = RuleSet()
+    if kind == "video":
+        rule = None
+        rules.overrides = {}
     playlist_id = item_id if kind == "playlist" else None
     ref = _effective_rule(rules, rule, channel_id, playlist_id)
 

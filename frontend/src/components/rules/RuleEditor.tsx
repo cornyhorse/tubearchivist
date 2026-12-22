@@ -66,6 +66,13 @@ const RuleEditor = ({
 }: RuleEditorProps) => {
   const id = useId();
   const [draft, setDraft] = useState<RuleBody>({ ...EMPTY_RULE, ...(rule ?? {}) });
+  // the stored rule can change elsewhere on the page: an old one must not be saved back
+  const stored = JSON.stringify(rule);
+  const [shown, setShown] = useState(stored);
+  if (stored !== shown) {
+    setShown(stored);
+    setDraft({ ...EMPTY_RULE, ...(rule ?? {}) });
+  }
   const [presets, setPresets] = useState<RulePreset[]>(FALLBACK_PRESETS);
   const [askValue, setAskValue] = useState<RulePreset | null>(null);
   const [value, setValue] = useState('');

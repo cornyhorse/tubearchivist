@@ -9,7 +9,7 @@ from common.tests.docs import (
     playlist_doc,
     video_doc,
 )
-from download.models import Download, DownloadRule
+from download.models import Download, DownloadRule, VideoOverride
 from download.src import add as add_mod
 from download.src.add import add, parse_links, preview, preview_item
 from jobs.models import Job, Priority
@@ -232,6 +232,7 @@ def test_preview_single_video_ignores_rules(youtube, status, download, have):
     metas, _ = youtube
     metas["v00000001"] = {"id": "v00000001", "title": "One", "duration": 99}
     DownloadRule.objects.create(channel=None, min_duration=3600)
+    VideoOverride.objects.create(youtube_id="v00000001", override="ignore")
     if status == "video":
         Channel.save_doc(channel_doc())
         Video.save_doc(video_doc(youtube_id="v00000001"))

@@ -898,15 +898,19 @@ def test_release_lane(handlers):
         held_until=until, held_reason="blocked"
     )
     held, own = make("t_dl", "held"), make("t_dl", "own")
+    paused = make("t_dl", "paused")
     later = until + timedelta(hours=1)
     Job.objects.filter(pk=own.pk).update(not_before=later)
     pump()
+    Job.objects.filter(pk=paused.pk).update(status=JobStatus.PAUSED)
 
     release_lane("download")
 
     held.refresh_from_db()
     own.refresh_from_db()
+    paused.refresh_from_db()
     lane = Lane.objects.get(pk="download")
     assert (held.not_before, held.progress) == (None, None)
+    assert (paused.not_before, paused.status) == (None, JobStatus.PAUSED)
     assert own.not_before == later
     assert (lane.held_until, lane.held_reason) == (None, "")

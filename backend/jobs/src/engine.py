@@ -212,7 +212,7 @@ def release_lane(name: str) -> None:
         if not lane or not lane.held_until:
             return
         Job.objects.filter(
-            lane=name, status=JobStatus.QUEUED, not_before=lane.held_until
+            lane=name, status__in=WAITING, not_before=lane.held_until
         ).update(not_before=None, progress=None)
         lane.held_until = None
         lane.held_reason = ""
