@@ -82,8 +82,10 @@ describe('ChannelTable', () => {
     const onToggleSubscribe = vi.fn();
     const onSortChange = vi.fn();
     renderTable({ onToggleSubscribe, onSortChange });
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for Trains' }));
     fireEvent.click(screen.getByRole('button', { name: 'Unsubscribe' }));
     expect(onToggleSubscribe).toHaveBeenCalledWith(rows[0]);
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for Coasters' }));
     fireEvent.click(screen.getByRole('button', { name: 'Subscribe' }));
     expect(onToggleSubscribe).toHaveBeenLastCalledWith(rows[1]);
     fireEvent.click(screen.getByRole('button', { name: /Queued/ }));

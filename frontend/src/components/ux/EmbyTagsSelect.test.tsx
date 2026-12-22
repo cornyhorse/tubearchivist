@@ -57,7 +57,7 @@ describe('EmbyTagsSelect', () => {
       />,
     );
     expect(screen.getAllByRole('switch')).toHaveLength(2);
-    expect(screen.getByText('Visible to David')).toBeTruthy();
+    expect(screen.getByText('David')).toBeTruthy();
     expect(screen.getByText('Other')).toBeTruthy();
     const toggle = screen.getByRole('switch', { name: 'Visible to David: Coasters' });
     expect((toggle as HTMLInputElement).checked).toBe(false);

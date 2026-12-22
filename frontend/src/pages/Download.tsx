@@ -1,28 +1,27 @@
 import iconRescan from '/img/icon-rescan.svg';
 import iconDownload from '/img/icon-download.svg';
 import iconAdd from '/img/icon-add.svg';
-import iconSubstract from '/img/icon-substract.svg';
-import iconGridView from '/img/icon-gridview.svg';
-import iconListView from '/img/icon-listview.svg';
-import { Fragment, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useOutletContext, useSearchParams } from 'react-router-dom';
 import { ConfigType } from './Home';
 import loadDownloadQueue from '../api/loader/loadDownloadQueue';
 import { OutletContextType } from './Base';
 import Pagination, { PaginationType } from '../components/Pagination';
-import { ViewStylesEnum, ViewStylesType } from '../configuration/constants/ViewStyle';
 import updateDownloadQueue from '../api/actions/updateDownloadQueue';
 import updateTaskByName from '../api/actions/updateTaskByName';
 import Notifications from '../components/Notifications';
 import ScrollToTopOnNavigate from '../components/ScrollToTop';
 import Button from '../components/Button';
+import ConfirmDialog from '../components/ux/ConfirmDialog';
 import Modal from '../components/ux/Modal';
-import { ToolbarButton } from '../components/ux/Controls';
+import { SearchBox, Tabs, ToolbarButton, ViewToggle } from '../components/ux/Controls';
 import DownloadListItem from '../components/DownloadListItem';
+import LoadingIndicator from '../components/LoadingIndicator';
 import loadDownloadAggs, { DownloadAggsType } from '../api/loader/loadDownloadAggs';
 import { useUserConfigStore } from '../stores/UserConfigStore';
 import updateUserConfig, { UserConfigType } from '../api/actions/updateUserConfig';
 import { ApiResponseType } from '../functions/APIClient';
+import { BulkFilter } from '../functions/bulkFilter';
 import deleteDownloadQueueByFilter from '../api/actions/deleteDownloadQueueByFilter';
 import updateDownloadQueueByFilter, {
   DownloadQueueStatus,
@@ -54,121 +53,147 @@ export type DownloadResponseType = {
   paginate?: PaginationType;
 };
 
+type BulkAction = {
+  label: string;
+  /** a status to set, or forget to remove them from the list */
+  status: DownloadQueueStatus | 'forget';
+  effect: string;
+  danger?: boolean;
+};
+
+const FORGET: BulkAction = {
+  label: 'Forget',
+  status: 'forget',
+  effect:
+    'They leave this list. Nothing on disk is deleted, and a later check may find them again.',
+  danger: true,
+};
+
+const BULK_ACTIONS: Record<'pending' | 'ignore', BulkAction[]> = {
+  pending: [
+    {
+      label: 'Download now',
+      status: 'priority',
+      effect: 'They move to the front and start downloading.',
+    },
+    { label: 'Try failed again', status: 'clear_error', effect: 'Their errors are cleared.' },
+    { label: 'Ignore', status: 'ignore', effect: 'They are set aside and won’t download.' },
+    FORGET,
+  ],
+  ignore: [
+    {
+      label: 'Stop ignoring',
+      status: 'pending',
+      effect: 'They go back to waiting, so they download with the next run.',
+    },
+    FORGET,
+  ],
+};
+
+/** the server counts up to this many */
+const MAX_COUNT = 10000;
+
+/** the list for servers without the found videos API; FoundVideos falls back to it */
 const Download = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const { userConfig, setUserConfig } = useUserConfigStore();
   const { currentPage, setCurrentPage } = useOutletContext() as OutletContextType;
 
-  const channelFilterFromUrl = searchParams.get('channel');
-  const ignoredOnlyParam = searchParams.get('ignored');
-  const vidTypeFilterFromUrl = searchParams.get('vid-type');
-  const errorFilterFromUrl = searchParams.get('error');
+  const channelFilter = searchParams.get('channel');
+  const ignoredParam = searchParams.get('ignored');
+  const typeFilter = searchParams.get('vid-type');
+  const errorFilter = searchParams.get('error');
 
   const [refreshNonce, setRefreshNonce] = useState(0);
   const [showHiddenForm, setShowHiddenForm] = useState(false);
   const [addAsAutoStart, setAddAsAutoStart] = useState(false);
   const [addAsFlat, setAddAsFlat] = useState(false);
   const [addAsForce, setAddAsForce] = useState(false);
-  const [showQueueActions, setShowQueueActions] = useState(false);
   const [searchInput, setSearchInput] = useState('');
-  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [confirm, setConfirm] = useState<BulkAction | null>(null);
   const [downloadPending, setDownloadPending] = useState(false);
   const [rescanPending, setRescanPending] = useState(false);
-
   const [lastVideoCount, setLastVideoCount] = useState(0);
-
   const [downloadQueueText, setDownloadQueueText] = useState('');
 
   const [downloadResponse, setDownloadResponse] = useState<ApiResponseType<DownloadResponseType>>();
   const [downloadAggsResponse, setDownloadAggsResponse] =
     useState<ApiResponseType<DownloadAggsType>>();
 
-  const { data: downloadResponseData } = downloadResponse ?? {};
-  const { data: downloadAggsResponseData } = downloadAggsResponse ?? {};
+  const downloadList = downloadResponse?.data?.data;
+  const pagination = downloadResponse?.data?.paginate;
+  const channelAggsList = downloadAggsResponse?.data?.buckets;
 
-  const downloadList = downloadResponseData?.data;
-  const pagination = downloadResponseData?.paginate;
-  const channelAggsList = downloadAggsResponseData?.buckets;
+  const count = pagination?.total_hits ?? 0;
+  const countText = `${count.toLocaleString()}${count === MAX_COUNT ? '+' : ''}`;
+  const videos = `${countText} video${count === 1 ? '' : 's'}`;
 
-  const downloadCount = pagination?.total_hits;
-
-  const channel_filter_name =
-    downloadResponseData?.data?.length && downloadResponseData?.data?.length > 0
-      ? downloadResponseData?.data[0].channel_name
-      : '';
-
-  const viewStyle = userConfig.view_style_downloads;
-  const gridItems = userConfig.grid_items;
+  const viewStyle = userConfig.view_style_downloads === 'grid' ? 'grid' : 'list';
   const showIgnored =
-    ignoredOnlyParam !== null ? ignoredOnlyParam === 'true' : userConfig.show_ignored_only;
+    ignoredParam !== null ? ignoredParam === 'true' : userConfig.show_ignored_only;
+  const status = showIgnored ? 'ignore' : 'pending';
 
-  const showIgnoredFilter = showIgnored ? 'ignore' : 'pending';
-
-  const isGridView = viewStyle === ViewStylesEnum.Grid;
-  const gridView = isGridView ? `boxed-${gridItems}` : '';
-  const gridViewGrid = isGridView ? `grid-${gridItems}` : '';
+  const bulkFilter: BulkFilter = {
+    filter: status,
+    channel: channelFilter,
+    vid_type: typeFilter,
+    error: errorFilter,
+    q: searchInput,
+  };
 
   const handleUserConfigUpdate = async (config: Partial<UserConfigType>) => {
-    const updatedUserConfig = await updateUserConfig(config);
-    const { data: updatedUserConfigData } = updatedUserConfig;
-
-    if (updatedUserConfigData) {
-      setUserConfig(updatedUserConfigData);
-    }
+    const { data } = await updateUserConfig(config);
+    if (data) setUserConfig(data);
   };
 
   const refreshDownloadQueue = () => {
     setRefreshNonce(current => current + 1);
   };
 
+  const setParam = (key: string, value: string) => {
+    setSearchParams(params => {
+      const next = new URLSearchParams(params);
+      if (value) next.set(key, value);
+      else next.delete(key);
+      return next;
+    });
+    setCurrentPage(0);
+  };
+
   useEffect(() => {
+    let current = true;
     (async () => {
-      const videosResponse = await loadDownloadQueue(
+      const response = await loadDownloadQueue(
         currentPage,
-        channelFilterFromUrl,
-        vidTypeFilterFromUrl,
-        errorFilterFromUrl,
+        channelFilter,
+        typeFilter,
+        errorFilter,
         showIgnored,
         searchInput,
       );
-      const { data: channelResponseData } = videosResponse ?? {};
-      const videoCount = channelResponseData?.paginate?.total_hits;
-
-      if (videoCount && lastVideoCount !== videoCount) {
-        setLastVideoCount(videoCount);
-      }
-
-      setDownloadResponse(videosResponse);
+      // an answer to older filters must not replace a newer one
+      if (!current) return;
+      setLastVideoCount(response.data?.paginate?.total_hits ?? 0);
+      setDownloadResponse(response);
     })();
-
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    channelFilterFromUrl,
-    vidTypeFilterFromUrl,
-    errorFilterFromUrl,
-    currentPage,
-    showIgnored,
-    searchInput,
-    refreshNonce,
-  ]);
+    return () => {
+      current = false;
+    };
+  }, [channelFilter, typeFilter, errorFilter, currentPage, showIgnored, searchInput, refreshNonce]);
 
   useEffect(() => {
     (async () => {
-      const downloadAggs = await loadDownloadAggs(showIgnored);
-
-      setDownloadAggsResponse(downloadAggs);
+      setDownloadAggsResponse(await loadDownloadAggs(showIgnored));
     })();
   }, [lastVideoCount, showIgnored]);
 
-  const handleBulkStatusUpdate = async (status: DownloadQueueStatus) => {
-    await updateDownloadQueueByFilter(
-      showIgnoredFilter,
-      channelFilterFromUrl,
-      vidTypeFilterFromUrl,
-      errorFilterFromUrl,
-      status,
-    );
+  const runBulk = async (action: BulkAction) => {
+    const result =
+      action.status === 'forget'
+        ? await deleteDownloadQueueByFilter(bulkFilter)
+        : await updateDownloadQueueByFilter(bulkFilter, action.status);
     refreshDownloadQueue();
+    return result;
   };
 
   return (
@@ -176,8 +201,39 @@ const Download = () => {
       <title>TA | Downloads</title>
       <ScrollToTopOnNavigate />
       <div className="boxed-content">
-        <div className="title-bar">
-          <h1>Downloads {channelFilterFromUrl && ` for ${channel_filter_name}`}</h1>
+        <div className="title-split">
+          <div className="title-bar">
+            <h1>Downloads</h1>
+          </div>
+          <div className="ux-toolbar" role="toolbar" aria-label="Download actions">
+            <ToolbarButton
+              label="Check channels for new videos"
+              help="Queues a check of every subscribed channel and playlist. Found videos appear here, and the ones your rules allow start downloading as they're found."
+              icon={iconRescan}
+              busy={rescanPending}
+              onClick={async () => {
+                setRescanPending(true);
+                await updateTaskByName('update_subscribed');
+              }}
+            />
+            <ToolbarButton
+              label="Download all allowed"
+              help="Queues downloads for every found video that isn't ignored."
+              icon={iconDownload}
+              busy={downloadPending}
+              onClick={async () => {
+                setDownloadPending(true);
+                await updateTaskByName('download_pending');
+              }}
+            />
+            <ToolbarButton
+              label="Add…"
+              help="Paste a video, channel or playlist link."
+              icon={iconAdd}
+              primary
+              onClick={() => setShowHiddenForm(true)}
+            />
+          </div>
         </div>
         <Notifications
           pageName="download"
@@ -190,36 +246,6 @@ const Download = () => {
             }
           }}
         />
-        <div id="downloadControl"></div>
-        <div className="ux-toolbar" role="toolbar" aria-label="Download actions">
-          <ToolbarButton
-            label="Check channels for new videos"
-            help="Queues a check of every subscribed channel and playlist. Found videos appear here, and the ones your rules allow start downloading as they're found."
-            icon={iconRescan}
-            busy={rescanPending}
-            onClick={async () => {
-              setRescanPending(true);
-              await updateTaskByName('update_subscribed');
-            }}
-          />
-          <ToolbarButton
-            label="Download all allowed"
-            help="Queues downloads for every found video that isn't ignored."
-            icon={iconDownload}
-            busy={downloadPending}
-            primary
-            onClick={async () => {
-              setDownloadPending(true);
-              await updateTaskByName('download_pending');
-            }}
-          />
-          <ToolbarButton
-            label="Add…"
-            help="Paste a video, channel or playlist link."
-            icon={iconAdd}
-            onClick={() => setShowHiddenForm(true)}
-          />
-        </div>
 
         {showHiddenForm && (
           <Modal title="Add videos" onClose={() => setShowHiddenForm(false)}>
@@ -281,286 +307,113 @@ const Download = () => {
             </div>
           </Modal>
         )}
-        <div className="view-controls three">
-          <div className="toggle">
-            <span title="Ignored videos were set aside by a rule or by you. They don't download.">
-              Show only ignored videos:
-            </span>
-            <div className="toggleBox">
-              <input
-                id="showIgnored"
-                onChange={() => {
-                  handleUserConfigUpdate({ show_ignored_only: !showIgnored });
-                  const newParams = new URLSearchParams();
-                  newParams.set('ignored', String(!showIgnored));
-                  setSearchParams(newParams);
-                  refreshDownloadQueue();
-                }}
-                type="checkbox"
-                checked={showIgnored}
-              />
-              {!showIgnored && (
-                <label htmlFor="" className="ofbtn">
-                  Off
-                </label>
-              )}
-              {showIgnored && (
-                <label htmlFor="" className="onbtn">
-                  On
-                </label>
-              )}
-            </div>
-          </div>
-          <div className="view-icons">
-            <Button onClick={() => setShowQueueActions(!showQueueActions)}>
-              {showQueueActions ? 'Hide search and bulk actions' : 'Search and bulk actions'}
-            </Button>
 
-            {isGridView && (
-              <div className="grid-count">
-                {gridItems < 7 && (
-                  <img
-                    src={iconAdd}
-                    onClick={() => {
-                      handleUserConfigUpdate({ grid_items: gridItems + 1 });
-                    }}
-                    alt="grid plus row"
-                  />
-                )}
-                {gridItems > 3 && (
-                  <img
-                    src={iconSubstract}
-                    onClick={() => {
-                      handleUserConfigUpdate({ grid_items: gridItems - 1 });
-                    }}
-                    alt="grid minus row"
-                  />
-                )}
-              </div>
-            )}
+        <Tabs
+          label="Downloads"
+          value={status}
+          onChange={value => {
+            handleUserConfigUpdate({ show_ignored_only: value === 'ignore' });
+            setParam('ignored', String(value === 'ignore'));
+          }}
+          tabs={[
+            { value: 'pending', label: 'Waiting', count: showIgnored ? undefined : count },
+            { value: 'ignore', label: 'Ignored', count: showIgnored ? count : undefined },
+          ]}
+        />
 
-            <img
-              src={iconGridView}
-              onClick={() => {
-                handleUserConfigUpdate({
-                  view_style_downloads: ViewStylesEnum.Grid as ViewStylesType,
-                });
-              }}
-              alt="grid view"
-            />
-            <img
-              src={iconListView}
-              onClick={() => {
-                handleUserConfigUpdate({
-                  view_style_downloads: ViewStylesEnum.List as ViewStylesType,
-                });
-              }}
-              alt="list view"
-            />
-          </div>
+        <div className="ux-filterbar">
+          <SearchBox
+            label="Search found videos"
+            placeholder="Search by title…"
+            value={searchInput}
+            onChange={value => {
+              setSearchInput(value);
+              setCurrentPage(0);
+            }}
+          />
+          {channelAggsList && channelAggsList.length > 0 && (
+            <select
+              aria-label="Channel"
+              value={channelFilter ?? ''}
+              onChange={event => setParam('channel', event.target.value)}
+            >
+              <option value="">All channels</option>
+              {channelAggsList.map(channel => {
+                const [name, id] = channel.key;
+                return (
+                  <option key={id} value={id}>
+                    {name} ({channel.doc_count})
+                  </option>
+                );
+              })}
+            </select>
+          )}
+          <select
+            aria-label="Type"
+            value={typeFilter ?? ''}
+            onChange={event => setParam('vid-type', event.target.value)}
+          >
+            <option value="">Any type</option>
+            <option value="videos">Videos</option>
+            <option value="streams">Livestreams</option>
+            <option value="shorts">Shorts</option>
+          </select>
+          <select
+            aria-label="Errors"
+            value={errorFilter ?? ''}
+            onChange={event => setParam('error', event.target.value)}
+          >
+            <option value="">With or without an error</option>
+            <option value="true">Has an error</option>
+            <option value="false">No error</option>
+          </select>
+          <ViewToggle
+            views={['grid', 'list']}
+            value={viewStyle}
+            onChange={view => handleUserConfigUpdate({ view_style_downloads: view })}
+          />
         </div>
-        <h3>
-          Total videos in queue: {downloadCount}
-          {downloadCount == 10000 && '+'}{' '}
-          {channelFilterFromUrl && (
-            <>
-              {' - from channel '}
-              <i>{channel_filter_name}</i>
-            </>
-          )}
-          {vidTypeFilterFromUrl && (
-            <>
-              {' - by type '}
-              <i>{vidTypeFilterFromUrl}</i>
-            </>
-          )}
-        </h3>
-        {showQueueActions && (
-          <div className="settings-group">
-            <h3>Search & Filter</h3>
-            <select
-              name="vid_type_filter"
-              id="vid_type_filter"
-              value={vidTypeFilterFromUrl || 'all'}
-              onChange={async event => {
-                const value = event.currentTarget.value;
-                const params = searchParams;
-                if (value !== 'all') {
-                  params.set('vid-type', value);
-                } else {
-                  params.delete('vid-type');
-                }
-                setSearchParams(params);
-              }}
-            >
-              <option value="all">all types</option>
-              <option value="videos">Videos</option>
-              <option value="streams">Streams</option>
-              <option value="shorts">Shorts</option>
-            </select>
-            {channelAggsList && channelAggsList.length > 1 && (
-              <select
-                name="channel_filter"
-                id="channel_filter"
-                value={channelFilterFromUrl || 'all'}
-                onChange={async event => {
-                  const value = event.currentTarget.value;
 
-                  const params = searchParams;
-                  if (value !== 'all') {
-                    params.set('channel', value);
-                  } else {
-                    params.delete('channel');
-                  }
-
-                  setSearchParams(params);
-                }}
-              >
-                <option value="all">all channels</option>
-                {channelAggsList.map(channel => {
-                  const [name, id] = channel.key;
-                  const count = channel.doc_count;
-
-                  return (
-                    <option key={id} value={id}>
-                      {name} ({count})
-                    </option>
-                  );
-                })}
-              </select>
-            )}
-            <select
-              name="error_filter"
-              id="error_filter"
-              value={errorFilterFromUrl || 'all'}
-              onChange={async event => {
-                const value = event.currentTarget.value;
-                const params = searchParams;
-                if (value !== 'all') {
-                  params.set('error', value);
-                } else {
-                  params.delete('error');
-                }
-                setSearchParams(params);
-              }}
-            >
-              <option value="all">all error state</option>
-              <option value="true">has error</option>
-              <option value="false">has no error</option>
-            </select>
-            <input
-              type="text"
-              placeholder="Search..."
-              value={searchInput}
-              onChange={e => setSearchInput(e.target.value)}
-            />
-            {searchInput && <Button onClick={() => setSearchInput('')}>Clear</Button>}
-
-            <h3>Bulk actions</h3>
-            <p>
-              Applied filtered by status <i>'{showIgnoredFilter}'</i>
-              {vidTypeFilterFromUrl && (
-                <span>
-                  {' '}
-                  and by type: <i>'{vidTypeFilterFromUrl}'</i>
-                </span>
-              )}
-              {channelFilterFromUrl && (
-                <span>
-                  {' '}
-                  and by channel: <i>'{channel_filter_name}'</i>
-                </span>
-              )}
-              {errorFilterFromUrl && (
-                <span>
-                  {' '}
-                  and by error state: <i>'{errorFilterFromUrl}'</i>
-                </span>
-              )}
-            </p>
-            <div>
-              {showIgnored ? (
-                <div className="button-box">
-                  <Button
-                    title="Move every video matching the filters back to waiting, so it downloads"
-                    onClick={() => handleBulkStatusUpdate('pending')}
-                  >
-                    Stop ignoring all
-                  </Button>
-                </div>
-              ) : (
-                <div className="button-box">
-                  <Button
-                    title="Set aside every video matching the filters; they won't download"
-                    onClick={() => handleBulkStatusUpdate('ignore')}
-                  >
-                    Ignore all
-                  </Button>
-                  <Button
-                    title="Move every video matching the filters to the front and start downloading"
-                    onClick={() => handleBulkStatusUpdate('priority')}
-                  >
-                    Download all now
-                  </Button>
-                  <Button
-                    title="Clear the error on every video matching the filters so it is tried again"
-                    onClick={() => handleBulkStatusUpdate('clear_error')}
-                  >
-                    Retry failed
-                  </Button>
-                </div>
-              )}
-            </div>
-            <div className="button-box">
-              {showDeleteConfirm ? (
-                <>
-                  <Button
-                    className="danger-button"
-                    onClick={async () => {
-                      await deleteDownloadQueueByFilter(
-                        showIgnoredFilter,
-                        channelFilterFromUrl,
-                        vidTypeFilterFromUrl,
-                      );
-                      refreshDownloadQueue();
-                      setShowDeleteConfirm(false);
-                    }}
-                  >
-                    Confirm
-                  </Button>
-                  <Button onClick={() => setShowDeleteConfirm(false)}>Cancel</Button>
-                </>
-              ) : (
-                <Button
-                  title="Remove every video matching the filters from this list. Nothing on disk is deleted."
-                  onClick={() => setShowDeleteConfirm(!showDeleteConfirm)}
-                >
-                  Forget all
-                </Button>
-              )}
-            </div>
+        {count > 0 && (
+          <div className="ux-toolbar" role="group" aria-label="Actions on all matching videos">
+            <span className="ux-muted">All {videos} matching:</span>
+            {BULK_ACTIONS[status].map(action => (
+              <button key={action.status} type="button" onClick={() => setConfirm(action)}>
+                {action.label}…
+              </button>
+            ))}
           </div>
         )}
-      </div>
 
-      <div className={`boxed-content ${gridView}`}>
-        <div className={`video-list ${viewStyle} ${gridViewGrid}`}>
-          {downloadList &&
-            downloadList?.map(download => {
-              return (
-                <Fragment
-                  key={`${download.channel_id}_${download.timestamp}_${download.youtube_id}`}
-                >
-                  <DownloadListItem download={download} setRefresh={refreshDownloadQueue} />
-                </Fragment>
-              );
-            })}
+        {downloadList === undefined && <LoadingIndicator />}
+        {downloadList?.length === 0 && <p className="ux-empty-state">No videos match.</p>}
+        <div className={`video-list ${viewStyle}`}>
+          {downloadList?.map(download => (
+            <DownloadListItem
+              key={`${download.channel_id}_${download.timestamp}_${download.youtube_id}`}
+              download={download}
+              setRefresh={refreshDownloadQueue}
+            />
+          ))}
         </div>
-      </div>
-
-      <div className="boxed-content">
         {pagination && <Pagination pagination={pagination} setPage={setCurrentPage} />}
       </div>
+
+      {confirm && (
+        <ConfirmDialog
+          title={`${confirm.label}: ${videos}?`}
+          onClose={() => setConfirm(null)}
+          choices={[
+            {
+              label: `${confirm.label}: ${videos}`,
+              danger: confirm.danger,
+              run: () => runBulk(confirm),
+            },
+          ]}
+        >
+          <p>This applies to every video the filters match, on all pages. {confirm.effect}</p>
+        </ConfirmDialog>
+      )}
     </>
   );
 };

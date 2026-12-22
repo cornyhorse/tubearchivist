@@ -1,9 +1,11 @@
-import { Link, Outlet, useOutletContext, useParams } from 'react-router-dom';
+import { NavLink, Outlet, useOutletContext, useParams } from 'react-router-dom';
 import Routes from '../configuration/routes/RouteList';
 import { OutletContextType } from './Base';
 import Notifications from '../components/Notifications';
 import { useEffect, useState } from 'react';
 import ChannelBanner from '../components/ChannelBanner';
+import ChannelOverview from '../components/ChannelOverview';
+import LoadingIndicator from '../components/LoadingIndicator';
 import loadChannelNav, { ChannelNavResponseType } from '../api/loader/loadChannelNav';
 import loadChannelById, { ChannelResponseType } from '../api/loader/loadChannelById';
 import useIsAdmin from '../functions/useIsAdmin';
@@ -19,6 +21,14 @@ import useEmbyTags from '../functions/useEmbyTags';
 
 type ChannelParams = {
   channelId: string;
+};
+
+export type ChannelOutletContextType = OutletContextType & {
+  channel: ChannelResponseType;
+  /** load the channel again after a change */
+  reloadChannel: () => void;
+  startNotification: boolean;
+  setStartNotification: (status: boolean) => void;
 };
 
 const ChannelBase = () => {
@@ -70,108 +80,109 @@ const ChannelBase = () => {
     return <NotFound failType="channel" />;
   }
 
-  if (!channelId) {
-    return [];
+  // an answer for another channel is on its way out
+  if (!channel || channel.channel_id !== channelId) {
+    return (
+      <div className="boxed-content">
+        <LoadingIndicator />
+      </div>
+    );
   }
+
+  const reloadChannel = () => setRefreshChannel(current => current + 1);
+  const tabs = [
+    { to: Routes.ChannelVideo(channelId), label: 'Videos', show: true },
+    { to: Routes.ChannelStream(channelId), label: 'Livestreams', show: has_streams },
+    { to: Routes.ChannelShorts(channelId), label: 'Shorts', show: has_shorts },
+    { to: Routes.ChannelPlaylist(channelId), label: 'Playlists', show: has_playlists },
+    { to: Routes.ChannelAbout(channelId), label: 'About', show: true },
+    {
+      to: Routes.DownloadsByChannelId(channelId),
+      label: 'Found videos',
+      show: has_pending && isAdmin,
+    },
+    { to: Routes.IgnoredByChannelId(channelId), label: 'Ignored', show: has_ignored && isAdmin },
+  ];
 
   return (
     <>
       <div className="boxed-content">
         <div className="channel-banner">
-          <Link to={Routes.ChannelVideo(channelId)}>
-            <ChannelBanner channelId={channelId} channelBannerUrl={channel?.channel_banner_url} />
-          </Link>
+          <ChannelBanner channelBannerUrl={channel.channel_banner_url} />
         </div>
-        {channel && (
-          <div className="ux-header-badges">
-            <span className="ux-header-name">{channel.channel_name}</span>
-            <span className="ux-badge-label">Rule</span>
-            <RuleBadge
-              channelId={channelId}
-              channelName={channel.channel_name}
-              rule={channel.download_rule}
-              defaultRule={defaultRule}
-              canEdit={isAdmin}
-              onSaved={() => setRefreshChannel(current => current + 1)}
-            />
-            <span className="ux-badge-label">Emby numbering</span>
-            <NumberingBadge
-              kind="channel"
-              id={channelId}
-              name={channel.channel_name}
-              value={channel.emby_numbering}
-              options={['date', 'year_frozen', 'absolute_frozen']}
-              canEdit={isAdmin}
-              onSaved={() => setRefreshChannel(current => current + 1)}
-            />
-            <span className="ux-badge-label" title={EMBY_SHOW_HELP}>
-              Emby show
-            </span>
-            <EmbyShowSelect
-              id={channelId}
-              name={channel.channel_name}
-              value={channel.emby_show}
-              canEdit={isAdmin}
-              onSaved={() => setRefreshChannel(current => current + 1)}
-            />
-            <span className="ux-badge-label" title={AUTO_DOWNLOAD_HELP}>
-              Auto-download
-            </span>
-            <AutoDownloadSwitch
-              kind="channel"
-              id={channelId}
-              name={channel.channel_name}
-              value={channel.auto_download}
-              canEdit={isAdmin}
-              onSaved={() => setRefreshChannel(current => current + 1)}
-            />
-            <span className="ux-badge-label" title={EMBY_TAGS_HELP}>
-              Visible to
-            </span>
-            <EmbyTagsSelect
-              kind="channel"
-              id={channelId}
-              name={channel.channel_name}
-              value={channel.emby_tags}
-              knownTags={embyTags}
-              canEdit={isAdmin}
-              onSaved={() => setRefreshChannel(current => current + 1)}
-            />
-          </div>
-        )}
-        <div className="info-box-item child-page-nav">
-          <Link to={Routes.ChannelVideo(channelId)}>
-            <h3>Videos</h3>
-          </Link>
-          {has_streams && (
-            <Link to={Routes.ChannelStream(channelId)}>
-              <h3>Streams</h3>
-            </Link>
-          )}
-          {has_shorts && (
-            <Link to={Routes.ChannelShorts(channelId)}>
-              <h3>Shorts</h3>
-            </Link>
-          )}
-          {has_playlists && (
-            <Link to={Routes.ChannelPlaylist(channelId)}>
-              <h3>Playlists</h3>
-            </Link>
-          )}
-          <Link to={Routes.ChannelAbout(channelId)}>
-            <h3>About</h3>
-          </Link>
-          {has_pending && isAdmin && (
-            <Link to={Routes.DownloadsByChannelId(channelId)}>
-              <h3>Downloads</h3>
-            </Link>
-          )}
-          {has_ignored && isAdmin && (
-            <Link to={Routes.IgnoredByChannelId(channelId)}>
-              <h3>Ignored</h3>
-            </Link>
-          )}
+        <ChannelOverview
+          channelId={channelId}
+          channelname={channel.channel_name}
+          channelSubs={channel.channel_subs}
+          channelSubscribed={channel.channel_subscribed}
+          channelThumbUrl={channel.channel_thumb_url}
+          archived={channel.source === 'archive'}
+          heading
+          setRefresh={reloadChannel}
+        />
+        <div className="ux-header-badges">
+          <span className="ux-badge-label">Rule</span>
+          <RuleBadge
+            channelId={channelId}
+            channelName={channel.channel_name}
+            rule={channel.download_rule}
+            defaultRule={defaultRule}
+            canEdit={isAdmin}
+            onSaved={reloadChannel}
+          />
+          <span className="ux-badge-label">Emby numbering</span>
+          <NumberingBadge
+            kind="channel"
+            id={channelId}
+            name={channel.channel_name}
+            value={channel.emby_numbering}
+            options={['date', 'year_frozen', 'absolute_frozen']}
+            canEdit={isAdmin}
+            onSaved={reloadChannel}
+          />
+          <span className="ux-badge-label" title={EMBY_SHOW_HELP}>
+            Emby show
+          </span>
+          <EmbyShowSelect
+            id={channelId}
+            name={channel.channel_name}
+            value={channel.emby_show}
+            canEdit={isAdmin}
+            onSaved={reloadChannel}
+          />
+          <span className="ux-badge-label" title={AUTO_DOWNLOAD_HELP}>
+            Auto-download
+          </span>
+          <AutoDownloadSwitch
+            kind="channel"
+            id={channelId}
+            name={channel.channel_name}
+            value={channel.auto_download}
+            canEdit={isAdmin}
+            onSaved={reloadChannel}
+          />
+          <span className="ux-badge-label" title={EMBY_TAGS_HELP}>
+            Visible to
+          </span>
+          <EmbyTagsSelect
+            kind="channel"
+            id={channelId}
+            name={channel.channel_name}
+            value={channel.emby_tags}
+            knownTags={embyTags}
+            canEdit={isAdmin}
+            onSaved={reloadChannel}
+          />
         </div>
+        <nav className="page-tabs" aria-label={channel.channel_name}>
+          {tabs
+            .filter(tab => tab.show)
+            .map(tab => (
+              <NavLink key={tab.to} to={tab.to} end>
+                {tab.label}
+              </NavLink>
+            ))}
+        </nav>
 
         <Notifications
           pageName="channel"
@@ -182,12 +193,16 @@ const ChannelBase = () => {
       </div>
 
       <Outlet
-        context={{
-          currentPage,
-          setCurrentPage,
-          startNotification,
-          setStartNotification,
-        }}
+        context={
+          {
+            currentPage,
+            setCurrentPage,
+            channel,
+            reloadChannel,
+            startNotification,
+            setStartNotification,
+          } satisfies ChannelOutletContextType
+        }
       />
     </>
   );

@@ -25,7 +25,7 @@ const loadRecentVideos = async ({ limit, q, watch, type }: RecentQuery): Promise
 
   const first = await APIClient<VideoListByFilterResponseType>(`/api/video/?${params}`);
   const videos = [...(first.data?.data ?? [])];
-  const lastPage = first.data?.paginate?.last_page ?? 0;
+  const lastPage = first.data?.paginate?.last_page || 0;
 
   for (let page = 2; videos.length < limit && page <= Math.min(lastPage, MAX_PAGES); page++) {
     const next = await loadVideoListByFilter({

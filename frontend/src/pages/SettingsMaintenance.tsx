@@ -5,274 +5,287 @@ import updateTaskByName from '../api/actions/updateTaskByName';
 import queueBackup from '../api/actions/queueBackup';
 import restoreBackup from '../api/actions/restoreBackup';
 import Notifications from '../components/Notifications';
-import Button from '../components/Button';
-import { ApiResponseType } from '../functions/APIClient';
-import ToggleConfig from '../components/ToggleConfig';
 import queueStartFilesystemRescan from '../api/actions/queueStartFilesystemRescan';
 import queueManualImport from '../api/actions/queueManualImport';
 import SnapshotSettings from '../components/settings/SnapshotSettings';
+import SettingsSection from '../components/settings/SettingsSection';
+import { SettingRow } from '../components/settings/SettingField';
+import ConfirmDialog from '../components/ux/ConfirmDialog';
+import DataTable from '../components/ux/DataTable';
+import humanFileSize from '../functions/humanFileSize';
+import { FileSizeUnits } from '../api/actions/updateUserConfig';
+import { useUserConfigStore } from '../stores/UserConfigStore';
+
+type Backup = BackupListType[number];
+type Job = 'import' | 'embed' | 'emby' | 'backup' | 'restore' | 'rescan';
+
+type OptionsProps = {
+  preferLocal: boolean;
+  onPreferLocal: (value: boolean) => void;
+  ignoreErrors: boolean;
+  onIgnoreErrors: (value: boolean) => void;
+};
+
+/** where the details of files come from, for the import and the rescan */
+const FileOptions = ({
+  preferLocal,
+  onPreferLocal,
+  ignoreErrors,
+  onIgnoreErrors,
+}: OptionsProps) => (
+  <fieldset className="ux-options">
+    <legend>Options</legend>
+    <label>
+      <input
+        type="checkbox"
+        checked={preferLocal}
+        onChange={event => onPreferLocal(event.target.checked)}
+      />{' '}
+      Use the details inside the files before asking YouTube
+    </label>
+    <label>
+      <input
+        type="checkbox"
+        checked={ignoreErrors}
+        onChange={event => onIgnoreErrors(event.target.checked)}
+      />{' '}
+      Go on when a video’s details can’t be found
+    </label>
+  </fieldset>
+);
 
 const SettingsMaintenance = () => {
-  const [deleteIgnored, setDeleteIgnored] = useState(false);
-  const [deletePending, setDeletePending] = useState(false);
-  const [processingImports, setProcessingImports] = useState(false);
-  const [reSyncMeta, setReSyncMeta] = useState(false);
-  const [embySync, setEmbySync] = useState(false);
-  const [backupStarted, setBackupStarted] = useState(false);
-  const [isRestoringBackup, setIsRestoringBackup] = useState(false);
-  const [reScanningFileSystem, setReScanningFileSystem] = useState(false);
+  const { userConfig } = useUserConfigStore();
+  const [started, setStarted] = useState<Partial<Record<Job, boolean>>>({});
   const [rescanIgnoreErrors, setRescanIgnoreErrors] = useState(false);
   const [rescanPreferLocal, setRescanPreferLocal] = useState(false);
   const [manualPreferLocal, setManualPreferLocal] = useState(false);
   const [manualIgnoreErrors, setManualIgnoreErrors] = useState(false);
-
-  const [backupListResponse, setBackupListResponse] = useState<ApiResponseType<BackupListType>>();
-
-  const { data: backupListResponseData } = backupListResponse ?? {};
-
-  const backups = backupListResponseData;
-  const hasBackups = !!backups && backups?.length > 0;
+  const [backups, setBackups] = useState<BackupListType>();
+  const [restore, setRestore] = useState<Backup | null>(null);
+  const [confirmRescan, setConfirmRescan] = useState(false);
 
   useEffect(() => {
     (async () => {
-      const backupListResponse = await loadBackupList();
-
-      setBackupListResponse(backupListResponse);
+      const { data } = await loadBackupList();
+      setBackups(data);
     })();
   }, []);
+
+  /** run it, then show it as started until the notifications say it's done */
+  const start = async (job: Job, action: () => Promise<unknown>) => {
+    const result = await action();
+    setStarted(current => ({ ...current, [job]: true }));
+    return result;
+  };
+
+  const jobButton = (job: Job, label: string, action: () => Promise<unknown>) => (
+    <button type="button" disabled={started[job]} onClick={() => start(job, action)}>
+      {started[job] ? 'Started' : label}
+    </button>
+  );
 
   return (
     <>
       <title>TA | Maintenance</title>
-      <div className="boxed-content">
+      <div className="boxed-content readable">
         <SettingsNavigation />
+        <div className="title-bar">
+          <h1>Maintenance</h1>
+          <p className="ux-help">Each of these runs in the background; progress shows here.</p>
+        </div>
         <Notifications
           pageName={'all'}
-          update={
-            deleteIgnored ||
-            deletePending ||
-            processingImports ||
-            reSyncMeta ||
-            backupStarted ||
-            isRestoringBackup ||
-            reScanningFileSystem
-          }
-          setShouldRefresh={() => {
-            setDeleteIgnored(false);
-            setDeletePending(false);
-            setProcessingImports(false);
-            setReSyncMeta(false);
-            setBackupStarted(false);
-            setIsRestoringBackup(false);
-            setReScanningFileSystem(false);
+          update={Object.values(started).some(Boolean)}
+          setShouldRefresh={isDone => {
+            if (isDone) setStarted({});
           }}
         />
 
-        <div className="title-bar">
-          <h1>Maintenance</h1>
-          <p className="ux-help">
-            Repairs and backups. Each one runs in the background; you can follow it in the
-            notifications above.
-          </p>
-        </div>
+        <SettingsSection id="repairs" title="Maintenance">
+          <SettingRow
+            label="Write metadata into video files"
+            help="Puts the title, description and other details into each file as mp4 tags."
+          >
+            {jobButton('embed', 'Write metadata', () => updateTaskByName('resync_metadata'))}
+          </SettingRow>
+          <SettingRow
+            label="Rewrite the Emby library"
+            help="Writes the episode files, thumbnails and links Emby reads. Runs on its own after downloads when TA_EMBY_ROOT is set; only changed files are written."
+          >
+            {jobButton('emby', 'Rewrite the library', () => updateTaskByName('emby_sync'))}
+          </SettingRow>
+        </SettingsSection>
+
+        <SettingsSection id="import" title="Import">
+          <SettingRow
+            label="Import video files"
+            help={
+              <>
+                Put the files in the <code>cache/import</code> folder first, named as the{' '}
+                <a
+                  href="https://docs.tubearchivist.com/settings/actions/#manual-media-files-import"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  user guide
+                </a>{' '}
+                describes.
+              </>
+            }
+          >
+            <FileOptions
+              preferLocal={manualPreferLocal}
+              onPreferLocal={setManualPreferLocal}
+              ignoreErrors={manualIgnoreErrors}
+              onIgnoreErrors={setManualIgnoreErrors}
+            />
+            {jobButton('import', 'Start import', () =>
+              queueManualImport(manualIgnoreErrors, manualPreferLocal),
+            )}
+          </SettingRow>
+        </SettingsSection>
+
         <SnapshotSettings />
-        <div className="settings-group">
-          <h2>Import video files</h2>
-          <p>
-            Add files to the <span className="settings-current">cache/import</span> folder. Make
-            sure to follow the instructions in the{' '}
-            <a
-              href="https://docs.tubearchivist.com/settings/actions/#manual-media-files-import"
-              target="_blank"
+
+        <SettingsSection id="backups" title="Zip file backups">
+          <SettingRow
+            label="Back up to a zip file"
+            help={
+              <>
+                Stored in <code>cache/backup</code>. Slow for large archives, and changes made
+                meanwhile can be missed, so prefer snapshots and run nothing else at the same time.
+              </>
+            }
+          >
+            {jobButton('backup', 'Start backup', queueBackup)}
+          </SettingRow>
+        </SettingsSection>
+
+        <section className="ux-settings-section danger-area" aria-labelledby="danger-title">
+          <h2 id="danger-title">Danger area</h2>
+          <p className="ux-help">
+            These replace or remove what TA knows. Both ask before they run.
+          </p>
+          <SettingRow
+            label="Match the archive to the files on disk"
+            help={
+              <>
+                Adds files TA doesn’t know, and{' '}
+                <strong>forgets every video whose file is missing</strong>. Check first that the
+                media folder is mounted.
+              </>
+            }
+          >
+            <FileOptions
+              preferLocal={rescanPreferLocal}
+              onPreferLocal={setRescanPreferLocal}
+              ignoreErrors={rescanIgnoreErrors}
+              onIgnoreErrors={setRescanIgnoreErrors}
+            />
+            <button
+              type="button"
+              className="danger-button"
+              disabled={started.rescan}
+              onClick={() => setConfirmRescan(true)}
             >
-              Docs
-            </a>
-            .
-          </p>
-          <div id="manual-import">
-            <div className="settings-box-wrapper">
-              <div>
-                <p>Prefer embedded metadata</p>
-              </div>
-              <ToggleConfig
-                name="manual_prefer_local"
-                value={manualPreferLocal}
-                updateCallback={() => setManualPreferLocal(!manualPreferLocal)}
-              />
-            </div>
-            <div className="settings-box-wrapper">
-              <div>
-                <p>Ignore missing metadata errors</p>
-              </div>
-              <ToggleConfig
-                name="manual_ignore_error"
-                value={manualIgnoreErrors}
-                updateCallback={() => setManualIgnoreErrors(!manualIgnoreErrors)}
-              />
-            </div>
-            {processingImports && <p>Processing import</p>}
-            {!processingImports && (
-              <Button
-                label="Start import"
-                onClick={async () => {
-                  await queueManualImport(manualIgnoreErrors, manualPreferLocal);
-                  setProcessingImports(true);
-                }}
+              {started.rescan ? 'Started' : 'Rescan the files…'}
+            </button>
+          </SettingRow>
+          <SettingRow
+            label="Restore from a zip file"
+            help="Replaces everything TA knows with what’s in the backup."
+          >
+            {started.restore && <p role="status">Restoring from the backup…</p>}
+            {!started.restore && backups?.length === 0 && (
+              <p className="ux-muted">No backups found.</p>
+            )}
+            {!started.restore && backups && backups.length > 0 && (
+              <DataTable
+                caption="Backups"
+                rows={backups}
+                rowKey={backup => backup.filename}
+                columns={[
+                  { key: 'time', header: 'Made', render: backup => backup.timestamp },
+                  {
+                    key: 'reason',
+                    header: 'Kind',
+                    render: backup => backup.reason || <span className="ux-muted">–</span>,
+                  },
+                  {
+                    key: 'size',
+                    header: 'Size',
+                    className: 'ux-num',
+                    render: backup =>
+                      humanFileSize(
+                        backup.file_size,
+                        userConfig.file_size_unit === FileSizeUnits.Metric,
+                      ),
+                  },
+                  {
+                    key: 'restore',
+                    header: 'Actions',
+                    render: backup => (
+                      <button
+                        type="button"
+                        className="ux-row-button danger"
+                        aria-label={`Restore ${backup.filename}`}
+                        title={backup.filename}
+                        onClick={() => setRestore(backup)}
+                      >
+                        Restore…
+                      </button>
+                    ),
+                  },
+                ]}
               />
             )}
-          </div>
-        </div>
-        <div className="settings-group">
-          <h2>Write metadata into video files</h2>
-          <p>Embed metadata into media files as mp4 tags.</p>
-          <div id="re-meta">
-            {reSyncMeta && <p>Processing video metadata</p>}
-            {!reSyncMeta && (
-              <Button
-                label="Start process"
-                onClick={async () => {
-                  await updateTaskByName('resync_metadata');
-                  setReSyncMeta(true);
-                }}
-              />
-            )}
-          </div>
-        </div>
-        <div className="settings-group">
-          <h2>Rewrite the Emby library</h2>
-          <p>
-            Write the Emby library tree (episode NFOs, thumbnails and media links). Runs on its own
-            after downloads and refreshes when TA_EMBY_ROOT is set; only changed files are written.
-          </p>
-          <div id="emby-sync">
-            {embySync && <p>Emby sync started</p>}
-            {!embySync && (
-              <Button
-                label="Start sync"
-                onClick={async () => {
-                  await updateTaskByName('emby_sync');
-                  setEmbySync(true);
-                }}
-              />
-            )}
-          </div>
-        </div>
-        <div className="settings-group">
-          <h2>Back up to a zip file now</h2>
-          <p>
-            Export your database to a zip file stored at{' '}
-            <span className="settings-current">cache/backup</span>.
-          </p>
-          <p>
-            <i>
-              Zip file backups are very slow for large archives and consistency is not guaranteed,
-              use snapshots instead. Make sure no other tasks are running when creating a Zip file
-              backup.
-            </i>
-          </p>
-          <div id="db-backup">
-            {backupStarted && <p>Backing up archive</p>}
-            {!backupStarted && (
-              <Button
-                label="Start backup"
-                onClick={async () => {
-                  await queueBackup();
-                  setBackupStarted(true);
-                }}
-              />
-            )}
-          </div>
-        </div>
-        <div className="settings-group">
-          <h2>Restore from backup</h2>
-          <p>
-            <span className="danger-zone">Danger Zone</span>: This will replace your existing index
-            with the backup.
-          </p>
-          <p>
-            Restore from available backup files from{' '}
-            <span className="settings-current">cache/backup</span>.
-          </p>
-          {!hasBackups && <p>No backups found.</p>}
-          {hasBackups && (
-            <>
-              <div className="backup-grid-row">
-                <span></span>
-                <span>Timestamp</span>
-                <span>Source</span>
-                <span>Filename</span>
-              </div>
-              {isRestoringBackup && <p>Restoring from backup</p>}
-              {!isRestoringBackup &&
-                backups.map(backup => {
-                  return (
-                    <div key={backup.filename} id={backup.filename} className="backup-grid-row">
-                      <Button
-                        label="Restore"
-                        onClick={async () => {
-                          await restoreBackup(backup.filename);
-                          setIsRestoringBackup(true);
-                        }}
-                      />
-                      <span>{backup.timestamp}</span>
-                      <span>{backup.reason}</span>
-                      <span>{backup.filename}</span>
-                    </div>
-                  );
-                })}
-            </>
-          )}
-        </div>
-        <div className="settings-group">
-          <h2>Match the archive to the files on disk</h2>
-          <p>
-            <span className="danger-zone">Danger Zone</span>: This will delete the metadata of
-            deleted videos from the filesystem.
-          </p>
-          <p>
-            Rescan your media folder looking for missing videos and clean up index. More info on the{' '}
-            <a
-              href="https://docs.tubearchivist.com/settings/actions/#rescan-filesystem"
-              target="_blank"
-            >
-              Docs
-            </a>
-            .
-          </p>
-          <div id="fs-rescan">
-            <div className="settings-box-wrapper">
-              <div>
-                <p>Prefer embedded metadata</p>
-              </div>
-              <ToggleConfig
-                name="prefer_local"
-                value={rescanPreferLocal}
-                updateCallback={() => setRescanPreferLocal(!rescanPreferLocal)}
-              />
-            </div>
-            <div className="settings-box-wrapper">
-              <div>
-                <p>Ignore missing metadata errors</p>
-              </div>
-              <ToggleConfig
-                name="ignore_error"
-                value={rescanIgnoreErrors}
-                updateCallback={() => setRescanIgnoreErrors(!rescanIgnoreErrors)}
-              />
-            </div>
-            {reScanningFileSystem && <p>File system scan in progress</p>}
-            {!reScanningFileSystem && (
-              <Button
-                label="Rescan filesystem"
-                onClick={async () => {
-                  await queueStartFilesystemRescan(rescanIgnoreErrors, rescanPreferLocal);
-                  setReScanningFileSystem(true);
-                }}
-              />
-            )}
-          </div>
-        </div>
+          </SettingRow>
+        </section>
       </div>
+
+      {restore && (
+        <ConfirmDialog
+          title="Replace the database with this backup?"
+          onClose={() => setRestore(null)}
+          choices={[
+            {
+              label: 'Replace the database',
+              danger: true,
+              run: () => start('restore', () => restoreBackup(restore.filename)),
+            },
+          ]}
+        >
+          <p>
+            <code>{restore.filename}</code>
+          </p>
+          <p>
+            Everything recorded since <strong>{restore.timestamp}</strong> is lost: new videos,
+            watched marks, playlists and settings. This can’t be undone.
+          </p>
+        </ConfirmDialog>
+      )}
+      {confirmRescan && (
+        <ConfirmDialog
+          title="Match the archive to the files on disk?"
+          onClose={() => setConfirmRescan(false)}
+          choices={[
+            {
+              label: 'Rescan the files',
+              danger: true,
+              run: () =>
+                start('rescan', () =>
+                  queueStartFilesystemRescan(rescanIgnoreErrors, rescanPreferLocal),
+                ),
+            },
+          ]}
+        >
+          <p>
+            Videos whose file isn’t found are removed from the archive, with their watched marks and
+            comments. If the media folder isn’t mounted, that is <strong>all of them</strong>.
+          </p>
+        </ConfirmDialog>
+      )}
     </>
   );
 };

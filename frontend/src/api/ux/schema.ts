@@ -1688,6 +1688,11 @@ export interface components {
     /** @description serialize channel */
     Channel: {
       channel_id: string;
+      /** @description archive: made from files on disk, nothing to refresh, check or download from YouTube
+       *
+       *     * `youtube` - youtube
+       *     * `archive` - archive */
+      source?: components['schemas']['SourceA85Enum'];
       channel_active: boolean;
       channel_banner_url?: string | null;
       channel_thumb_url?: string | null;
@@ -1751,6 +1756,11 @@ export interface components {
     /** @description a channel table row */
     ChannelListItem: {
       channel_id: string;
+      /** @description archive: made from files on disk, nothing to refresh, check or download from YouTube
+       *
+       *     * `youtube` - youtube
+       *     * `archive` - archive */
+      source?: components['schemas']['SourceA85Enum'];
       channel_active: boolean;
       channel_banner_url?: string | null;
       channel_thumb_url?: string | null;
@@ -2710,6 +2720,8 @@ export interface components {
       playlist_channel_id: string;
       playlist_description?: string | null;
       playlist_entries: components['schemas']['PlaylistEntry'][];
+      /** @description list only: total length of the downloaded videos */
+      playlist_duration_str?: string;
       playlist_id: string;
       playlist_last_refresh: string;
       playlist_name: string;
@@ -3238,6 +3250,12 @@ export interface components {
      * @enum {string}
      */
     Source67bEnum: 'user' | 'auto';
+    /**
+     * @description * `youtube` - youtube
+     *     * `archive` - archive
+     * @enum {string}
+     */
+    SourceA85Enum: 'youtube' | 'archive';
     /** @description serialize sponsorblock */
     SponsorBlock: {
       is_enabled: boolean;
@@ -3514,6 +3532,11 @@ export interface components {
     /** @description serialize video item */
     Video: {
       active: boolean;
+      /** @description archive: a file on disk, no YouTube page to open
+       *
+       *     * `youtube` - youtube
+       *     * `archive` - archive */
+      source?: components['schemas']['SourceA85Enum'];
       category: string[];
       channel?: components['schemas']['Channel'];
       comment_count?: number | null;
@@ -4645,9 +4668,12 @@ export interface operations {
       query: {
         /** @description channel ID */
         channel?: string;
+        error?: boolean | null;
         /** @description * `pending` - pending
          *     * `ignore` - ignore */
         filter: 'pending' | 'ignore';
+        /** @description Search Query */
+        q?: string;
         /** @description * `videos` - videos
          *     * `streams` - streams
          *     * `shorts` - shorts */
@@ -4686,6 +4712,8 @@ export interface operations {
          *     * `ignore` - ignore
          *     * `priority` - priority */
         filter: 'pending' | 'ignore' | 'priority';
+        /** @description Search Query */
+        q?: string;
         /** @description * `videos` - videos
          *     * `streams` - streams
          *     * `shorts` - shorts */
@@ -4822,9 +4850,12 @@ export interface operations {
       query: {
         /** @description channel ID */
         channel?: string;
+        error?: boolean | null;
         /** @description * `pending` - pending
          *     * `ignore` - ignore */
         filter: 'pending' | 'ignore';
+        /** @description Search Query */
+        q?: string;
         /** @description * `videos` - videos
          *     * `streams` - streams
          *     * `shorts` - shorts */

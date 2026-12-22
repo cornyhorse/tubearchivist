@@ -7,7 +7,6 @@ const getURL = () => {
 };
 
 function shiftCurrentTime(contentCurrentTime: number | undefined) {
-  console.log(contentCurrentTime);
   if (contentCurrentTime === undefined) {
     return 0;
   }
@@ -30,7 +29,6 @@ async function castVideoProgress(
   onWatchStateChanged?: (status: boolean) => void,
 ) {
   if (!video) {
-    console.log('castVideoProgress: Video to cast not found...');
     return;
   }
   const videoId = video.youtube_id;
@@ -67,7 +65,6 @@ async function castVideoPaused(
   video: VideoType | undefined,
 ) {
   if (!video) {
-    console.log('castVideoPaused: Video to cast not found...');
     return;
   }
 
@@ -190,11 +187,9 @@ const GoogleCast = ({ video, setRefresh, onWatchStateChanged }: GoogleCastProps)
     // request.activeTrackIds = contentActiveSubtitle; // Set active subtitle based on video player
 
     castSession.loadMedia(request).then(
-      function () {
-        console.log('media loaded');
-      },
+      function () {},
       function (error: { code: string }) {
-        console.log('Error', error, 'Error code: ' + error.code);
+        console.error('cast failed', error, 'Error code: ' + error.code);
       },
     ); // Send request to cast device
 
@@ -203,7 +198,6 @@ const GoogleCast = ({ video, setRefresh, onWatchStateChanged }: GoogleCastProps)
   }, [video?.media_url, video?.subtitles, video?.title, video?.vid_thumb_url]);
 
   useEffect(() => {
-    console.log('isConnected', isConnected);
     if (isConnected) {
       startPlayback();
     }

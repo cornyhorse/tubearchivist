@@ -19,7 +19,7 @@ const ShelvesHome = ({ videos, now }: { videos: VideoType[]; now?: number }) => 
         >
           <header className="ux-shelf-head">
             <span className="ux-shelf-avatar" aria-hidden="true">
-              <ChannelIcon channelId={shelf.channelId} channelThumbUrl={shelf.channelThumbUrl} />
+              <ChannelIcon channelThumbUrl={shelf.channelThumbUrl} />
             </span>
             <h2 id={`shelf-${shelf.channelId}`}>
               <Link to={Routes.Channel(shelf.channelId)}>{shelf.channelName}</Link>

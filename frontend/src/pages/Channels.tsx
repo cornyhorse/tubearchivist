@@ -257,7 +257,7 @@ const Channels = () => {
     <>
       <title>TA | Channels</title>
       <ScrollToTopOnNavigate />
-      <div className="boxed-content ux-wide">
+      <div className="boxed-content">
         <div className="title-split">
           <div className="title-bar">
             <h1>Channels</h1>
@@ -523,16 +523,10 @@ const Channels = () => {
             />
           )
         ) : (
-          <div className={`channel-list ${viewStyle}`}>
-            <ChannelList channelList={channels} refreshChannelList={setRefresh} />
-          </div>
+          <ChannelList channelList={channels} refreshChannelList={setRefresh} />
         )}
 
-        {pagination && (
-          <div className="boxed-content">
-            <Pagination pagination={pagination} setPage={setCurrentPage} />
-          </div>
-        )}
+        {pagination && <Pagination pagination={pagination} setPage={setCurrentPage} />}
       </div>
     </>
   );

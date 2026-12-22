@@ -15,7 +15,8 @@ const VideoThumbnail = ({ videoThumbUrl }: VideoThumbailProps) => {
   return (
     <img
       src={src}
-      alt="video_thumb"
+      alt=""
+      loading="lazy"
       onError={({ currentTarget }) => {
         currentTarget.onerror = null; // prevents looping
         currentTarget.src = defaultVideoThumb;

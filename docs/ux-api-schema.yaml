@@ -984,6 +984,12 @@ paths:
           * `priority` - priority
         required: true
       - in: query
+        name: q
+        schema:
+          type: string
+          minLength: 1
+        description: Search Query
+      - in: query
         name: vid_type
         schema:
           enum:
@@ -1026,6 +1032,11 @@ paths:
           minLength: 1
         description: channel ID
       - in: query
+        name: error
+        schema:
+          type: boolean
+          nullable: true
+      - in: query
         name: filter
         schema:
           enum:
@@ -1037,6 +1048,12 @@ paths:
           * `pending` - pending
           * `ignore` - ignore
         required: true
+      - in: query
+        name: q
+        schema:
+          type: string
+          minLength: 1
+        description: Search Query
       - in: query
         name: vid_type
         schema:
@@ -1172,6 +1189,11 @@ paths:
           minLength: 1
         description: channel ID
       - in: query
+        name: error
+        schema:
+          type: boolean
+          nullable: true
+      - in: query
         name: filter
         schema:
           enum:
@@ -1183,6 +1205,12 @@ paths:
           * `pending` - pending
           * `ignore` - ignore
         required: true
+      - in: query
+        name: q
+        schema:
+          type: string
+          minLength: 1
+        description: Search Query
       - in: query
         name: vid_type
         schema:
@@ -6430,6 +6458,9 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PlaylistEntry'
+        playlist_duration_str:
+          type: string
+          description: 'list only: total length of the downloaded videos'
         playlist_id:
           type: string
         playlist_last_refresh:

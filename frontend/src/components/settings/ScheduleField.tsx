@@ -6,6 +6,7 @@ import {
   parseSchedule,
   presetToCron,
   SchedulePreset,
+  WEEKDAYS,
 } from '../../functions/cron';
 import { SettingRow } from './SettingField';
 
@@ -36,6 +37,7 @@ const PRESETS: { value: SchedulePreset; label: string }[] = [
   { value: 'hourly', label: 'Every hour' },
   { value: 'every6h', label: 'Every 6 hours' },
   { value: 'daily', label: 'Daily at…' },
+  { value: 'weekly', label: 'Weekly on…' },
   { value: 'auto', label: 'TA’s default' },
   { value: 'custom', label: 'Custom…' },
 ];
@@ -56,11 +58,13 @@ const ScheduleField = ({
   const current = parseSchedule(schedule);
   const [preset, setPreset] = useState<SchedulePreset>(current.preset);
   const [time, setTime] = useState(current.time ?? '03:00');
+  const [weekday, setWeekday] = useState(current.weekday ?? 0);
   const [custom, setCustom] = useState(current.preset === 'custom' ? (schedule ?? '') : '');
   const [extraValue, setExtraValue] = useState<number | undefined>(extra?.value);
   const [status, setStatus] = useState('');
 
-  const draftCron = preset === 'custom' ? custom.trim() || null : presetToCron(preset, time);
+  const draftCron =
+    preset === 'custom' ? custom.trim() || null : presetToCron(preset, time, weekday);
   const savedCron = current.preset === 'off' ? null : (schedule ?? null);
   const dirty =
     draftCron !== savedCron || (extra !== undefined && (extraValue ?? 0) !== (extra.value ?? 0));
@@ -119,7 +123,20 @@ const ScheduleField = ({
             </option>
           ))}
         </select>
-        {preset === 'daily' && (
+        {preset === 'weekly' && (
+          <select
+            aria-label={`${label}: day of the week`}
+            value={weekday}
+            onChange={event => setWeekday(Number(event.target.value))}
+          >
+            {WEEKDAYS.map((name, day) => (
+              <option key={name} value={day}>
+                {name}
+              </option>
+            ))}
+          </select>
+        )}
+        {(preset === 'daily' || preset === 'weekly') && (
           <input
             type="time"
             aria-label={`${label}: time of day`}

@@ -14,6 +14,9 @@ describe('parseSchedule', () => {
     ['0 */6 *', { preset: 'every6h' }],
     ['30 3 *', { preset: 'daily', time: '03:30' }],
     ['0 18 *', { preset: 'daily', time: '18:00' }],
+    ['30 8 6', { preset: 'weekly', time: '08:30', weekday: 6 }],
+    ['0 4 7', { preset: 'weekly', time: '04:00', weekday: 0 }],
+    ['0 */2 1', { preset: 'custom' }],
     ['30 8 */2', { preset: 'custom' }],
     ['0 */2 *', { preset: 'custom' }],
     ['* * * * *', { preset: 'custom' }],
@@ -30,6 +33,7 @@ describe('presetToCron', () => {
     expect(presetToCron('auto')).toBe('auto');
     expect(presetToCron('daily', '18:05')).toBe('5 18 *');
     expect(presetToCron('daily')).toBe('0 3 *');
+    expect(presetToCron('weekly', '04:15', 3)).toBe('15 4 3');
     expect(presetToCron('custom')).toBeNull();
   });
 
@@ -96,6 +100,7 @@ describe('describeSchedule', () => {
     ['0 * *', 'Every hour'],
     ['0 */6 *', 'Every 6 hours'],
     ['0 3 *', 'Daily at 03:00'],
+    ['15 4 3', 'Every Wednesday at 04:15'],
     ['30 8 */2', 'Custom: 30 8 */2'],
   ])('%s', (schedule, text) => {
     expect(describeSchedule(schedule)).toBe(text);

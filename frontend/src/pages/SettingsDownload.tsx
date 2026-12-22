@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import Notifications from '../components/Notifications';
-import PaginationDummy from '../components/PaginationDummy';
 import SettingsNavigation from '../components/SettingsNavigation';
 import SettingsSection from '../components/settings/SettingsSection';
 import DownloadRuleForm from '../components/DownloadRuleForm';
@@ -32,7 +31,7 @@ const SettingsDownload = () => {
   return (
     <>
       <title>TA | What to download</title>
-      <div className="boxed-content">
+      <div className="boxed-content readable">
         <SettingsNavigation />
         <Notifications pageName={'all'} />
         <div className="title-bar">
@@ -109,7 +108,6 @@ const SettingsDownload = () => {
           onSave={save}
         />
       </div>
-      <PaginationDummy />
     </>
   );
 };

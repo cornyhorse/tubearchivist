@@ -1,47 +1,45 @@
+import { useId } from 'react';
+
 type ToggleConfigProps = {
   name: string;
   value: boolean;
   text?: string;
+  /** names the switch when the visible label sits elsewhere */
+  label?: string;
   updateCallback: (name: string, value: boolean) => void;
   resetCallback?: (arg0: boolean) => void;
-  onValue?: boolean | string;
-  offValue?: boolean | string;
 };
 
+/** an on/off switch that saves at once */
 const ToggleConfig = ({
   name,
   value,
   text,
+  label,
   updateCallback,
   resetCallback = undefined,
 }: ToggleConfigProps) => {
+  const id = useId();
   return (
     <div className="toggle">
-      {text && <p>{text}</p>}
-      <div className="toggleBox">
+      {text && <label htmlFor={id}>{text}</label>}
+      <label className="ux-switch">
         <input
+          id={id}
           name={name}
           type="checkbox"
+          role="switch"
+          aria-label={label ?? text ?? name.replaceAll('_', ' ')}
           checked={value}
-          onChange={event => {
-            updateCallback(name, event.target.checked);
-          }}
+          onChange={event => updateCallback(name, event.target.checked)}
         />
-
-        {!value && (
-          <label htmlFor="" className="ofbtn">
-            Off
-          </label>
-        )}
-
-        {value && (
-          <label htmlFor="" className="onbtn">
-            On
-          </label>
-        )}
-      </div>
-
-      {resetCallback !== undefined && <button onClick={() => resetCallback(false)}>Reset</button>}
+        <span aria-hidden="true">{value ? 'On' : 'Off'}</span>
+      </label>
+      {resetCallback !== undefined && (
+        <button type="button" className="ux-link-button" onClick={() => resetCallback(false)}>
+          Use the default
+        </button>
+      )}
     </div>
   );
 };

@@ -1,60 +1,99 @@
-import { Link, useNavigate } from 'react-router-dom';
-import iconSearch from '/img/icon-search.svg';
-import iconGear from '/img/icon-gear.svg';
-import iconExit from '/img/icon-exit.svg';
+import { FormEvent, useState } from 'react';
+import { Link, NavLink, useNavigate, useSearchParams, useLocation } from 'react-router-dom';
 import Routes from '../configuration/routes/RouteList';
-import NavigationItem from './NavigationItem';
-import logOut from '../api/actions/logOut';
 import useIsAdmin from '../functions/useIsAdmin';
-import ThemePicker from './ThemePicker';
 import QueueIndicator from './QueueIndicator';
+import UserMenu from './UserMenu';
+import Icon, { IconName } from './ux/Icon';
 
-const Navigation = () => {
-  const isAdmin = useIsAdmin();
+type NavEntry = { to: string; label: string; icon: IconName; admin?: boolean; phone?: boolean };
+
+const ENTRIES: NavEntry[] = [
+  { to: Routes.Home, label: 'Home', icon: 'home', phone: true },
+  { to: Routes.Channels, label: 'Channels', icon: 'channels', phone: true },
+  { to: Routes.Playlists, label: 'Playlists', icon: 'playlists', phone: true },
+  { to: Routes.Downloads, label: 'Found videos', icon: 'found', admin: true, phone: true },
+  { to: Routes.Queue, label: 'Queue', icon: 'queue', admin: true, phone: true },
+  // five fit in the phone's tab bar; Rules is in the user menu there
+  { to: Routes.Rules, label: 'Rules', icon: 'rules', admin: true },
+];
+
+/** search from any page; on the search page it shows what was searched */
+const HeaderSearch = () => {
   const navigate = useNavigate();
-  const handleLogout = async (event: { preventDefault: () => void }) => {
+  const { pathname } = useLocation();
+  const [searchParams] = useSearchParams();
+  const current = pathname === Routes.Search ? (searchParams.get('q') ?? '') : '';
+  const [draft, setDraft] = useState({ from: current, text: current });
+  // follow the address when it changes, keep what's typed otherwise
+  const text = draft.from === current ? draft.text : current;
+
+  const submit = (event: FormEvent) => {
     event.preventDefault();
-    await logOut();
-    navigate(Routes.Login);
+    if (!text.trim()) return;
+    navigate(`${Routes.Search}?q=${encodeURIComponent(text.trim())}`);
   };
 
   return (
-    <div className="boxed-content">
-      <div className="top-nav">
-        <Link to={Routes.Home} className="nav-logo">
-          <div></div>
-        </Link>
-        <div className="nav-items">
-          <div className="nav-item-group">
-            <NavigationItem label="home" navigateTo={Routes.Home} />
-            <NavigationItem label="channels" navigateTo={Routes.Channels} />
-          </div>
-          <div className="nav-item-group">
-            <NavigationItem label="playlists" navigateTo={Routes.Playlists} />
-            {isAdmin && <NavigationItem label="found videos" navigateTo={Routes.Downloads} />}
-          </div>
-          {isAdmin && (
-            <div className="nav-item-group">
-              <NavigationItem label="queue" navigateTo={Routes.Queue} />
-              <NavigationItem label="rules" navigateTo={Routes.Rules} />
-            </div>
-          )}
-        </div>
-        <div className="nav-icons">
+    <form className="nav-search" role="search" onSubmit={submit}>
+      <Icon name="search" size={18} />
+      <input
+        type="search"
+        aria-label="Search your archive"
+        placeholder="Search"
+        value={text}
+        onChange={event => setDraft({ from: current, text: event.target.value })}
+      />
+    </form>
+  );
+};
+
+const Navigation = () => {
+  const isAdmin = useIsAdmin();
+  const { pathname } = useLocation();
+  const entries = ENTRIES.filter(entry => !entry.admin || isAdmin);
+  const onSearchPage = pathname === Routes.Search;
+
+  return (
+    <header className="top-nav">
+      <a href="#content" className="skip-link">
+        Skip to content
+      </a>
+      <div className="top-nav-inner">
+        <Link to={Routes.Home} className="nav-logo" aria-label="TubeArchivist home" />
+        <nav className="nav-items" aria-label="Main">
+          {entries.map(entry => (
+            <NavLink
+              key={entry.to}
+              to={entry.to}
+              end={entry.to === Routes.Home}
+              className={({ isActive }) =>
+                `nav-item ${isActive ? 'active' : ''} ${entry.phone ? '' : 'not-phone'}`
+              }
+            >
+              <Icon name={entry.icon} />
+              <span>{entry.label}</span>
+            </NavLink>
+          ))}
+        </nav>
+        <div className="nav-tools">
+          {!onSearchPage && <HeaderSearch />}
+          <NavLink to={Routes.Search} className="nav-tool nav-search-link" aria-label="Search">
+            <Icon name="search" />
+          </NavLink>
           {isAdmin && <QueueIndicator />}
-          <ThemePicker />
-          <Link to={Routes.Search} title="Search videos, channels and playlists">
-            <img src={iconSearch} alt="Search" />
-          </Link>
-          <Link to={Routes.SettingsDashboard} title="Settings">
-            <img src={iconGear} alt="Settings" />
-          </Link>
-          <button type="button" className="ux-icon-only" title="Log out" onClick={handleLogout}>
-            <img className="alert-hover" src={iconExit} alt="Log out" />
-          </button>
+          <NavLink
+            to={Routes.SettingsDashboard}
+            className="nav-tool not-phone"
+            aria-label="Settings"
+            title="Settings"
+          >
+            <Icon name="settings" />
+          </NavLink>
+          <UserMenu />
         </div>
       </div>
-    </div>
+    </header>
   );
 };
 

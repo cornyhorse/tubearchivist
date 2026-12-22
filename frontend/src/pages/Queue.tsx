@@ -192,7 +192,7 @@ const Queue = () => {
     <>
       <title>TA | Queue</title>
       <ScrollToTopOnNavigate />
-      <div className="boxed-content ux-wide">
+      <div className="boxed-content">
         <div className="title-bar">
           <h1>Queue</h1>
           <p className="ux-help">

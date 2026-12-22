@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import APIClient, { ApiError } from '../functions/APIClient';
+import ConfirmDialog from './ux/ConfirmDialog';
 import LoadingIndicator from './LoadingIndicator';
 
 type ApiTokenResponse = {
@@ -27,7 +28,8 @@ type ProfileResponseType = {
   is_connected: boolean;
 };
 
-export default function MembershipAppsettings({ show_help_text }: { show_help_text: boolean }) {
+export default function MembershipAppsettings() {
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [inputType, setInputType] = useState('password');
   const [membershipApiToken, setMembershipApiToken] = useState<string | null>(null);
   const [newToken, setNewToken] = useState<string | null>(null);
@@ -118,45 +120,47 @@ export default function MembershipAppsettings({ show_help_text }: { show_help_te
   return (
     <>
       <h2>Membership</h2>
-      {show_help_text && (
-        <div className="help-text">
-          <p>
-            Unlock additional perks by sponsoring this project. More details on{' '}
-            <a href="https://members.tubearchivist.com/" target="_blank" rel="noopener noreferrer">
-              members.tubearchivist.com
+      <p className="ux-help">
+        For sponsors of the original TubeArchivist project. Not needed for anything else here.
+      </p>
+      <details className="ux-panel">
+        <summary>How it works</summary>
+        <p>
+          Unlock additional perks by sponsoring this project. More details on{' '}
+          <a href="https://members.tubearchivist.com/" target="_blank" rel="noopener noreferrer">
+            members.tubearchivist.com
+          </a>
+          .
+        </p>
+        <ul>
+          <li>
+            Enter the API token from{' '}
+            <a href="https://members.tubearchivist.com/profile">
+              members.tubearchivist.com/profile
             </a>
             .
-          </p>
+          </li>
+          <li>Click on validate to verify everything is working.</li>
+          <li>
+            Setup the{' '}
+            <a href="https://github.com/tubearchivist/members" target="_blank">
+              Client Container
+            </a>
+            .
+          </li>
+          <li>
+            If you are subscribed to fewer channels than your sponsor tier allows, you can directly
+            sync all your subscriptions here.
+          </li>
           <ul>
+            <li>Repeat the sync after changing subscriptions here.</li>
             <li>
-              Enter the API token from{' '}
-              <a href="https://members.tubearchivist.com/profile">
-                members.tubearchivist.com/profile
-              </a>
-              .
+              That will unsubscribe from channels on the membership platform if you are no longer
+              subscribed here.
             </li>
-            <li>Click on validate to verify everything is working.</li>
-            <li>
-              Setup the{' '}
-              <a href="https://github.com/tubearchivist/members" target="_blank">
-                Client Container
-              </a>
-              .
-            </li>
-            <li>
-              If you are subscribed to less channels than your sponsor tier allows, you can directly
-              sync all your subscriptions here.
-            </li>
-            <ul>
-              <li>Repeat the sync after changing subscriptions here.</li>
-              <li>
-                That will unsubscribe from channels on the membership platform if you are no longer
-                subscribed here.
-              </li>
-            </ul>
           </ul>
-        </div>
-      )}
+        </ul>
+      </details>
       <div className="settings-box-wrapper">
         <div>
           <p>Membership API key</p>
@@ -164,6 +168,8 @@ export default function MembershipAppsettings({ show_help_text }: { show_help_te
         <div>
           <input
             type={inputType}
+            aria-label="Membership API key"
+            autoComplete="off"
             value={newToken || membershipApiToken || ''}
             onChange={e => handleInputChange(e.target.value)}
           />
@@ -178,8 +184,8 @@ export default function MembershipAppsettings({ show_help_text }: { show_help_te
               </>
             )}
             {membershipApiToken && (
-              <button className="danger-button" onClick={deleteMembershipToken}>
-                Delete
+              <button className="danger-button" onClick={() => setConfirmDelete(true)}>
+                Delete…
               </button>
             )}
           </div>
@@ -234,6 +240,15 @@ export default function MembershipAppsettings({ show_help_text }: { show_help_te
           </>
         )}
       </div>
+      {confirmDelete && (
+        <ConfirmDialog
+          title="Delete the membership key?"
+          onClose={() => setConfirmDelete(false)}
+          choices={[{ label: 'Delete key', danger: true, run: deleteMembershipToken }]}
+        >
+          <p>The connection to the membership platform stops until you enter a key again.</p>
+        </ConfirmDialog>
+      )}
     </>
   );
 }

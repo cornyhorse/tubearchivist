@@ -27,6 +27,10 @@ class PlaylistSerializer(serializers.Serializer):
         allow_null=True, required=False
     )
     playlist_entries = PlaylistEntrySerializer(many=True)
+    playlist_duration_str = serializers.CharField(
+        required=False,
+        help_text="list only: total length of the downloaded videos",
+    )
     playlist_id = serializers.CharField()
     playlist_last_refresh = serializers.CharField()
     playlist_name = serializers.CharField()

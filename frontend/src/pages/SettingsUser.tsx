@@ -1,170 +1,181 @@
-import updateUserConfig, { FileSizeUnits, UserConfigType } from '../api/actions/updateUserConfig';
-import { applyTheme, THEMES, ThemeSlug } from '../configuration/theme/theme';
+import { useState } from 'react';
+import updateUserConfig, {
+  FileSizeUnits,
+  HomeLayoutType,
+  UserConfigType,
+} from '../api/actions/updateUserConfig';
 import SettingsNavigation from '../components/SettingsNavigation';
-import Notifications from '../components/Notifications';
-import Button from '../components/Button';
+import ThemePicker from '../components/ThemePicker';
+import ToggleConfig from '../components/ToggleConfig';
+import SettingsSection from '../components/settings/SettingsSection';
+import { SettingRow } from '../components/settings/SettingField';
+import useHomeLayout, { HOME_LAYOUTS } from '../functions/useHomeLayout';
 import useIsAdmin from '../functions/useIsAdmin';
 import { useUserConfigStore } from '../stores/UserConfigStore';
-import { useEffect, useState } from 'react';
-import ToggleConfig from '../components/ToggleConfig';
 
+const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+
+/** kept in this browser by the player, so changed here too */
+const useBrowserSetting = (key: string, fallback: string) => {
+  const [value, setValue] = useState(localStorage.getItem(key) || fallback);
+  const save = (next: string) => {
+    localStorage.setItem(key, next);
+    setValue(next);
+  };
+  return [value, save] as const;
+};
+
+const PageSizeField = ({ saved, onSave }: { saved: number; onSave: (value: number) => void }) => {
+  const [text, setText] = useState(String(saved));
+  const size = Number(text);
+  const valid = Number.isInteger(size) && size > 0;
+  return (
+    <form
+      className="ux-inline-form"
+      onSubmit={event => {
+        event.preventDefault();
+        if (valid) onSave(size);
+      }}
+    >
+      <input
+        id="page-size"
+        type="number"
+        min={1}
+        value={text}
+        onChange={event => setText(event.target.value)}
+      />
+      {valid && size !== saved && <button type="submit">Save</button>}
+    </form>
+  );
+};
+
+/** everything that is about you rather than the archive */
 const SettingsUser = () => {
   const { userConfig, setUserConfig } = useUserConfigStore();
   const isAdmin = useIsAdmin();
+  const [layout, setLayout] = useHomeLayout();
+  const [speed, setSpeed] = useBrowserSetting('playerSpeed', '1');
+  const [autoplay, setAutoplay] = useBrowserSetting('playlistAutoplay', 'false');
+  const [status, setStatus] = useState('');
 
-  const [styleSheet, setStyleSheet] = useState<ThemeSlug>(userConfig.stylesheet);
-  const [pageSize, setPageSize] = useState<number>(userConfig.page_size);
-  const [showHelpText, setShowHelpText] = useState(userConfig.show_help_text);
-  const [selectedFileSizeUnit, setSelectedFileSizeUnit] = useState(FileSizeUnits.Binary);
-
-  useEffect(() => {
-    (async () => {
-      setStyleSheet(userConfig.stylesheet);
-      setPageSize(userConfig.page_size);
-      setShowHelpText(userConfig.show_help_text);
-      setSelectedFileSizeUnit(userConfig.file_size_unit);
-    })();
-  }, [
-    userConfig.page_size,
-    userConfig.stylesheet,
-    userConfig.show_help_text,
-    userConfig.file_size_unit,
-  ]);
-
-  const handleStyleSheetChange = async (selectedStyleSheet: ThemeSlug) => {
-    applyTheme(selectedStyleSheet);
-    setStyleSheet(selectedStyleSheet);
-    handleUserConfigUpdate({ stylesheet: selectedStyleSheet });
-  };
-
-  const handlePageSizeChange = async () => {
-    handleUserConfigUpdate({ page_size: pageSize });
-  };
-
-  const handleShowHelpTextChange = async (configKey: string, configValue: boolean) => {
-    handleUserConfigUpdate({ [configKey]: configValue });
-  };
-
-  const handleFileSizeUnitChange = async (configKey: string, configValue: string) => {
-    handleUserConfigUpdate({ [configKey]: configValue });
-  };
-
-  const handleUserConfigUpdate = async (config: Partial<UserConfigType>) => {
-    const updatedUserConfig = await updateUserConfig(config);
-    const { data: updatedUserConfigData } = updatedUserConfig;
-
-    if (updatedUserConfigData) {
-      setUserConfig(updatedUserConfigData);
+  const update = async (config: Partial<UserConfigType>) => {
+    try {
+      const { data } = await updateUserConfig(config);
+      if (data) setUserConfig(data);
+      setStatus('Saved');
+    } catch (error) {
+      setStatus(`Not saved: ${(error as { message?: string })?.message ?? 'something went wrong'}`);
     }
   };
 
   return (
     <>
-      <title>TA | User Settings</title>
-      <div className="boxed-content">
+      <title>TA | Your preferences</title>
+      <div className="boxed-content readable">
         <SettingsNavigation />
-        <Notifications pageName={'all'} />
-
         <div className="title-bar">
-          <h1>User Configurations</h1>
+          <h1>Your preferences</h1>
+          <p className="ux-help">Only for you; other people keep theirs. Changes save at once.</p>
+          <p role="status" className="ux-muted">
+            {status}
+          </p>
         </div>
-        <div className="info-box">
-          <div className="info-box-item">
-            <h2>Customize user Interface</h2>
-            <div className="settings-box-wrapper">
-              <div>
-                <p>Theme</p>
-              </div>
-              <div>
-                <select
-                  name="stylesheet"
-                  id="id_stylesheet"
-                  value={styleSheet}
-                  onChange={event => {
-                    handleStyleSheetChange(event.target.value as ThemeSlug);
-                  }}
-                >
-                  {THEMES.map(theme => (
-                    <option key={theme.slug} value={theme.slug}>
-                      {theme.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
 
-            <div className="settings-box-wrapper">
-              <div>
-                <p>Archive view page size</p>
-              </div>
-              <div>
-                <input
-                  type="number"
-                  name="page_size"
-                  id="id_page_size"
-                  value={pageSize || 12}
-                  onChange={event => {
-                    setPageSize(Number(event.target.value));
-                  }}
-                />
-
-                <div className="button-box">
-                  {userConfig.page_size !== pageSize && (
-                    <>
-                      <button onClick={handlePageSizeChange}>Update</button>
-                      <button onClick={() => setPageSize(userConfig.page_size)}>Cancel</button>
-                    </>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            <div className="settings-box-wrapper">
-              <div>
-                <p>Show help text</p>
-              </div>
-
-              <ToggleConfig
-                name="show_help_text"
-                value={showHelpText}
-                updateCallback={handleShowHelpTextChange}
-              />
-            </div>
-
-            <div
-              className="settings-box-wrapper"
-              title="Metric (SI) units, aka powers of 1000. Binary (IEC), aka powers of 1024."
+        <SettingsSection id="appearance" title="Appearance">
+          <SettingRow label="Theme" help="Also in the menu at the top right.">
+            <ThemePicker />
+          </SettingRow>
+          <SettingRow
+            label="Home page"
+            help="How Home shows your videos."
+            htmlFor="home-layout"
+            effect={HOME_LAYOUTS.find(item => item.value === layout)?.help}
+          >
+            <select
+              id="home-layout"
+              value={layout}
+              onChange={event => setLayout(event.target.value as HomeLayoutType)}
             >
-              <div>
-                <p>File size units:</p>
-              </div>
+              {HOME_LAYOUTS.map(item => (
+                <option key={item.value} value={item.value}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+          </SettingRow>
+          <SettingRow
+            label="Items per page"
+            help="In lists of videos, channels and playlists."
+            htmlFor="page-size"
+          >
+            <PageSizeField
+              key={userConfig.page_size}
+              saved={userConfig.page_size}
+              onSave={page_size => update({ page_size })}
+            />
+          </SettingRow>
+          <SettingRow
+            label="File sizes"
+            help="Whether a kilobyte is 1000 or 1024 bytes."
+            htmlFor="file-size-unit"
+          >
+            <select
+              id="file-size-unit"
+              value={userConfig.file_size_unit}
+              onChange={event =>
+                update({ file_size_unit: event.target.value as UserConfigType['file_size_unit'] })
+              }
+            >
+              <option value={FileSizeUnits.Metric}>1000 (MB, GB)</option>
+              <option value={FileSizeUnits.Binary}>1024 (MiB, GiB)</option>
+            </select>
+          </SettingRow>
+        </SettingsSection>
 
-              <select
-                value={selectedFileSizeUnit}
-                onChange={event => {
-                  handleFileSizeUnitChange('file_size_unit', event.currentTarget.value);
-                }}
-              >
-                <option value={FileSizeUnits.Metric}>SI units</option>
-                <option value={FileSizeUnits.Binary}>Binary units</option>
-              </select>
-            </div>
-          </div>
-        </div>
+        <SettingsSection id="playback" title="Playback" intro="Kept in this browser.">
+          <SettingRow
+            label="Speed"
+            help="Videos start at this speed. Changing it in the player changes it here."
+            htmlFor="player-speed"
+          >
+            <select
+              id="player-speed"
+              value={speed}
+              onChange={event => setSpeed(event.target.value)}
+            >
+              {Array.from(new Set([...SPEEDS, Number(speed)]))
+                .sort((a, b) => a - b)
+                .map(option => (
+                  <option key={option} value={String(option)}>
+                    {option === 1 ? 'Normal' : `${option}×`}
+                  </option>
+                ))}
+            </select>
+          </SettingRow>
+          <SettingRow
+            label="Go on through a playlist"
+            help="Play the next video of the playlist you started when one ends."
+          >
+            <ToggleConfig
+              name="playlistAutoplay"
+              label="Go on through a playlist"
+              value={autoplay === 'true'}
+              updateCallback={(_, on) => setAutoplay(String(on))}
+            />
+          </SettingRow>
+        </SettingsSection>
 
         {isAdmin && (
-          <>
-            <div className="settings-group">
-              <h2>User Management</h2>
-              <p>
-                Access the admin interface for basic user management functionality like adding and
-                deleting users, changing passwords and more.
-              </p>
-              <a href="/admin/">
-                <Button label="Admin Interface" />
+          <SettingsSection id="users" title="People">
+            <SettingRow
+              label="User accounts"
+              help="Add or remove people and change passwords in the admin pages."
+            >
+              <a className="button-link" href="/admin/">
+                Manage users
               </a>
-            </div>
-          </>
+            </SettingRow>
+          </SettingsSection>
         )}
       </div>
     </>

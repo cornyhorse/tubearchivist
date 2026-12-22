@@ -6,6 +6,7 @@ from common.serializers import (
     AsyncTaskResponseSerializer,
     ErrorResponseSerializer,
 )
+from common.src.helper import get_duration_str
 from common.views_base import AdminWriteOnly, ApiBaseView
 from download.src.auto_download import set_auto_download
 from drf_spectacular.utils import OpenApiResponse, extend_schema
@@ -64,10 +65,21 @@ class PlaylistApiListView(ApiBaseView):
             return Response(error.data, status=400)
 
         self.get_document_list(request, "ta_playlist", playlists)
+        self._add_durations()
 
         response_serializer = PlaylistListSerializer(self.response)
 
         return Response(response_serializer.data)
+
+    def _add_durations(self):
+        """total length of the downloaded videos, one query for the page"""
+        docs = self.response["data"]
+        seconds = Playlist.downloaded_seconds(
+            [doc["playlist_id"] for doc in docs]
+        )
+        for doc in docs:
+            if total := seconds.get(doc["playlist_id"]):
+                doc["playlist_duration_str"] = get_duration_str(total)
 
     @extend_schema(
         request=PlaylistBulkAddSerializer(),

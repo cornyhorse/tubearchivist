@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import loadSnapshots, { SnapshotListType } from '../../api/loader/loadSnapshots';
+import loadSnapshots, { SnapshotListType, SnapshotType } from '../../api/loader/loadSnapshots';
 import queueSnapshot from '../../api/actions/queueSnapshot';
 import restoreSnapshot from '../../api/actions/restoreSnapshot';
 import useAppSettings from '../../functions/useAppSettings';
 import { SNAPSHOT_FIELDS } from '../../configuration/settingsFields';
+import ConfirmDialog from '../ux/ConfirmDialog';
 import SettingsSection from './SettingsSection';
 
 /** database snapshots: the setting, "make one now", and restore */
@@ -13,7 +14,7 @@ const SnapshotSettings = () => {
   const [visible, setVisible] = useState(10);
   const [queued, setQueued] = useState(false);
   const [restoring, setRestoring] = useState(false);
-  const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<SnapshotType | null>(null);
 
   const reload = useCallback(async () => {
     const { data } = await loadSnapshots();
@@ -39,8 +40,8 @@ const SnapshotSettings = () => {
       {enabled && snapshots && (
         <>
           <p className="ux-setting-effect">
-            Next snapshot {snapshots.next_exec_str}; snapshots are kept for {snapshots.expire_after}
-            .
+            {snapshots.next_exec_str && `Next snapshot ${snapshots.next_exec_str}. `}
+            Snapshots are kept for {snapshots.expire_after}.
           </p>
           <div className="button-box">
             <button
@@ -75,36 +76,14 @@ const SnapshotSettings = () => {
                     <td>{snapshot.duration_s} s</td>
                     <td>{snapshot.state}</td>
                     <td>
-                      {confirmId === snapshot.id ? (
-                        <>
-                          <button
-                            type="button"
-                            className="danger-button"
-                            onClick={async () => {
-                              setRestoring(true);
-                              await restoreSnapshot(snapshot.id);
-                            }}
-                          >
-                            Replace the database
-                          </button>{' '}
-                          <button
-                            type="button"
-                            className="ux-link-button"
-                            onClick={() => setConfirmId(null)}
-                          >
-                            Cancel
-                          </button>
-                        </>
-                      ) : (
-                        <button
-                          type="button"
-                          className="ux-row-button"
-                          title="Replaces the current database with this snapshot"
-                          onClick={() => setConfirmId(snapshot.id)}
-                        >
-                          Restore…
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        className="ux-row-button"
+                        title="Replaces the current database with this snapshot"
+                        onClick={() => setConfirm(snapshot)}
+                      >
+                        Restore…
+                      </button>
                     </td>
                   </tr>
                 ))}
@@ -117,6 +96,28 @@ const SnapshotSettings = () => {
             </button>
           )}
         </>
+      )}
+      {confirm && (
+        <ConfirmDialog
+          title="Replace the database?"
+          onClose={() => setConfirm(null)}
+          choices={[
+            {
+              label: 'Replace the database',
+              danger: true,
+              run: async () => {
+                const result = await restoreSnapshot(confirm.id);
+                setRestoring(true);
+                return result;
+              },
+            },
+          ]}
+        >
+          <p>
+            Everything recorded since <strong>{confirm.start_date}</strong> is lost: new videos,
+            watched marks, playlists and settings. This can’t be undone.
+          </p>
+        </ConfirmDialog>
       )}
     </SettingsSection>
   );

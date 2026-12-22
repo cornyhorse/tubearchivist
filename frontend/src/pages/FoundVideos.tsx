@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import iconRescan from '/img/icon-rescan.svg';
 import iconDownload from '/img/icon-download.svg';
-import iconAdd from '/img/icon-add.svg';
 import {
   createJob,
   foundAction,
@@ -32,6 +31,7 @@ import {
   ViewToggle,
 } from '../components/ux/Controls';
 import VerdictBadge from '../components/rules/VerdictBadge';
+import ConfirmDialog from '../components/ux/ConfirmDialog';
 import AddDialog from '../components/AddDialog';
 import VideoThumbnail from '../components/VideoThumbail';
 import ScrollToTopOnNavigate from '../components/ScrollToTop';
@@ -112,6 +112,18 @@ const BULK_ACTIONS: Record<FoundTab, [FoundActionName, string][]> = {
   downloaded: [],
 };
 
+/** these take many videos out of sight at once, so they ask first */
+const CONFIRMED: Partial<Record<FoundActionName, string>> = {
+  forget:
+    'They leave this list. Nothing on disk is deleted, and a later check may find them again.',
+  always_ignore:
+    'They never download again, whatever the rules say, until you change that by hand.',
+};
+
+type Confirm = { label: string; effect: string; danger?: boolean; run: () => Promise<unknown> };
+
+const plural = (count: number) => `${count.toLocaleString()} video${count === 1 ? '' : 's'}`;
+
 const FoundVideos = () => {
   const isAdmin = useIsAdmin();
   const [searchParams] = useSearchParams();
@@ -134,7 +146,9 @@ const FoundVideos = () => {
   const [allMatching, setAllMatching] = useState(false);
   const [nonce, setNonce] = useState(0);
   const [message, setMessage] = useState('');
+  const [pasted, setPasted] = useState('');
   const [showAdd, setShowAdd] = useState(false);
+  const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [checking, setChecking] = useState(false);
 
   const viewStyle: ViewStylesType = userConfig.view_style_downloads === 'grid' ? 'grid' : 'table';
@@ -190,6 +204,14 @@ const FoundVideos = () => {
     }
     setSelected(new Set());
     setAllMatching(false);
+    reload();
+    return result;
+  };
+
+  const downloadAll = async () => {
+    const result = await foundAction({ action: 'download', filter: { tab: 'waiting' } });
+    if (notBuilt(result)) await updateTaskByName('download_pending');
+    setMessage(result.data ? `${result.data.changed} downloads queued.` : 'Downloads started.');
     reload();
   };
 
@@ -254,7 +276,7 @@ const FoundVideos = () => {
       sortKey: 'found',
       help: 'When TA found it, and how',
       render: video => (
-        <span title={formatDate(video.found_at)}>
+        <span title={formatDate(video.found_at)} className="ux-nowrap">
           {video.found_by.label}
           <br />
           <span className="ux-muted">{ago(video.found_at)}</span>
@@ -316,7 +338,7 @@ const FoundVideos = () => {
     <>
       <title>TA | Found videos</title>
       <ScrollToTopOnNavigate />
-      <div className="boxed-content ux-wide">
+      <div className="boxed-content">
         <div className="title-split">
           <div className="title-bar">
             <h1>Found videos</h1>
@@ -348,30 +370,62 @@ const FoundVideos = () => {
                 label="Download all allowed"
                 help="Queues downloads for every found video that isn't ignored."
                 icon={iconDownload}
-                primary
-                onClick={async () => {
-                  const result = await foundAction({
-                    action: 'download',
-                    filter: { tab: 'waiting' },
-                  });
-                  if (notBuilt(result)) await updateTaskByName('download_pending');
-                  setMessage(
-                    result.data ? `${result.data.changed} downloads queued.` : 'Downloads started.',
-                  );
-                  reload();
-                }}
-              />
-              <ToolbarButton
-                label="Add…"
-                help="Paste a video, channel or playlist link."
-                icon={iconAdd}
-                onClick={() => setShowAdd(true)}
+                disabled={!counts?.waiting}
+                onClick={() =>
+                  setConfirm({
+                    label: `Download ${plural(counts?.waiting ?? 0)}`,
+                    effect:
+                      'Every waiting video joins the queue, not only the ones the filters show.',
+                    run: downloadAll,
+                  })
+                }
               />
             </div>
           )}
         </div>
 
-        {showAdd && <AddDialog onClose={() => setShowAdd(false)} onAdded={reload} />}
+        {isAdmin && (
+          <form
+            className="paste-box"
+            onSubmit={event => {
+              event.preventDefault();
+              setShowAdd(true);
+            }}
+          >
+            <label htmlFor="paste-links">Add by link</label>
+            <input
+              id="paste-links"
+              type="text"
+              placeholder="Paste a video, channel or playlist link"
+              value={pasted}
+              onChange={event => setPasted(event.target.value)}
+            />
+            <button type="submit" className="primary">
+              Add…
+            </button>
+          </form>
+        )}
+
+        {showAdd && (
+          <AddDialog
+            initialUrls={pasted}
+            onClose={() => setShowAdd(false)}
+            onAdded={() => {
+              setPasted('');
+              reload();
+            }}
+          />
+        )}
+
+        {confirm && (
+          <ConfirmDialog
+            title={`${confirm.label}?`}
+            onClose={() => setConfirm(null)}
+            choices={[{ label: confirm.label, danger: confirm.danger, run: confirm.run }]}
+          >
+            <p>{confirm.effect}</p>
+          </ConfirmDialog>
+        )}
 
         {message && (
           <p className="ux-toast" role="status">
@@ -525,7 +579,20 @@ const FoundVideos = () => {
               <button
                 key={action}
                 type="button"
-                onClick={() => run(action, allMatching ? undefined : Array.from(selected))}
+                onClick={() => {
+                  const ids = allMatching ? undefined : Array.from(selected);
+                  const effect = CONFIRMED[action];
+                  if (!effect) {
+                    run(action, ids);
+                    return;
+                  }
+                  setConfirm({
+                    label: `${label} ${plural(selectedCount)}`,
+                    effect,
+                    danger: true,
+                    run: () => run(action, ids),
+                  });
+                }}
               >
                 {label} {selectedCount.toLocaleString()}
               </button>

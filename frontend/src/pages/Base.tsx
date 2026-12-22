@@ -48,9 +48,10 @@ const Base = () => {
 
   useEffect(() => {
     setAuth(auth);
-    setUserConfig(userConfig);
-    setUserAccount(userAccount);
-    setAppSettingsConfig(appSettings);
+    // what the server couldn't send keeps its default, so the page still works
+    if (userConfig) setUserConfig(userConfig);
+    if (userAccount) setUserAccount(userAccount);
+    if (appSettings) setAppSettingsConfig(appSettings);
 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -73,11 +74,11 @@ const Base = () => {
   return (
     <>
       <ThemeSync />
-      <div className="main-content">
-        <Navigation />
+      <Navigation />
+      <main className="main-content" id="content" tabIndex={-1}>
         {/** Outlet: https://reactrouter.com/en/main/components/outlet */}
         <Outlet context={{ currentPage, setCurrentPage }} />
-      </div>
+      </main>
       <Footer />
     </>
   );

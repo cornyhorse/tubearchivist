@@ -99,7 +99,7 @@ const Playlists = () => {
     <>
       <title>TA | Playlists</title>
       <ScrollToTopOnNavigate />
-      <div className={`boxed-content ${isTable ? 'ux-wide' : ''}`}>
+      <div className="boxed-content">
         <div className="title-split">
           <div className="title-bar">
             <h1>Playlists</h1>
@@ -295,13 +295,9 @@ const Playlists = () => {
             />
           )
         ) : (
-          <div className={`playlist-list ${viewStyle}`}>
-            <PlaylistList playlistList={playlistList} setRefresh={setRefresh} />
-          </div>
+          <PlaylistList playlistList={playlistList} setRefresh={setRefresh} />
         )}
-      </div>
 
-      <div className="boxed-content">
         {pagination && <Pagination pagination={pagination} setPage={setCurrentPage} />}
       </div>
     </>

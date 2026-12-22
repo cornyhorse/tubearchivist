@@ -34,6 +34,7 @@ import Queue from './pages/Queue';
 import Rules from './pages/Rules';
 import loadUserAccount from './api/loader/loadUserAccount';
 import loadAppsettingsConfig from './api/loader/loadAppsettingsConfig';
+import AdminPages from './components/AdminPages';
 import NotFound from './pages/NotFound';
 
 const router = createBrowserRouter(
@@ -41,8 +42,6 @@ const router = createBrowserRouter(
     {
       path: Routes.Home,
       loader: async () => {
-        console.log('------------ after reload');
-
         let authData = null;
 
         try {
@@ -53,14 +52,12 @@ const router = createBrowserRouter(
 
           authData = await auth.json();
         } catch (error) {
-          console.log(error);
-
+          console.error('could not reach the server', error);
           return redirect(Routes.Login);
         }
 
-        const { data: userConfig } = await loadUserMeConfig();
-        const { data: userAccount } = await loadUserAccount();
-        const { data: appSettings } = await loadAppsettingsConfig();
+        const [{ data: userConfig }, { data: userAccount }, { data: appSettings }] =
+          await Promise.all([loadUserMeConfig(), loadUserAccount(), loadAppsettingsConfig()]);
 
         return { userConfig, userAccount, appSettings, auth: authData };
       },
@@ -115,16 +112,45 @@ const router = createBrowserRouter(
           element: <Playlist />,
         },
         {
-          path: Routes.Downloads,
-          element: <FoundVideos />,
-        },
-        {
-          path: Routes.Queue,
-          element: <Queue />,
-        },
-        {
-          path: Routes.Rules,
-          element: <Rules />,
+          element: <AdminPages />,
+          children: [
+            {
+              path: Routes.Downloads,
+              element: <FoundVideos />,
+            },
+            {
+              path: Routes.Queue,
+              element: <Queue />,
+            },
+            {
+              path: Routes.Rules,
+              element: <Rules />,
+            },
+            {
+              path: Routes.SettingsDownload,
+              element: <SettingsDownload />,
+            },
+            {
+              path: Routes.SettingsWhen,
+              element: <SettingsWhen />,
+            },
+            {
+              path: Routes.SettingsMediaServer,
+              element: <SettingsMediaServer />,
+            },
+            {
+              path: Routes.SettingsYouTube,
+              element: <SettingsYouTube />,
+            },
+            {
+              path: Routes.SettingsNotifications,
+              element: <SettingsNotifications />,
+            },
+            {
+              path: Routes.SettingsMaintenance,
+              element: <SettingsMaintenance />,
+            },
+          ],
         },
         {
           path: Routes.Search,
@@ -133,30 +159,6 @@ const router = createBrowserRouter(
         {
           path: Routes.SettingsDashboard,
           element: <SettingsDashboard />,
-        },
-        {
-          path: Routes.SettingsDownload,
-          element: <SettingsDownload />,
-        },
-        {
-          path: Routes.SettingsWhen,
-          element: <SettingsWhen />,
-        },
-        {
-          path: Routes.SettingsMediaServer,
-          element: <SettingsMediaServer />,
-        },
-        {
-          path: Routes.SettingsYouTube,
-          element: <SettingsYouTube />,
-        },
-        {
-          path: Routes.SettingsNotifications,
-          element: <SettingsNotifications />,
-        },
-        {
-          path: Routes.SettingsMaintenance,
-          element: <SettingsMaintenance />,
         },
         {
           path: Routes.SettingsApplication,

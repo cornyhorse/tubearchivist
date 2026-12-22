@@ -25,15 +25,15 @@ const VideoList = ({
     return <LoadingIndicator />;
   }
   if (videoList.length === 0) {
-    return <h2>No videos found...</h2>;
+    return <p className="ux-empty-state">No videos match.</p>;
   }
 
   if (viewStyle === ViewStylesEnum.Table) {
-    return <VideoListItemTable videoList={videoList} viewStyle={viewStyle} />;
+    return <VideoListItemTable videoList={videoList} refreshVideoList={refreshVideoList} />;
   }
 
   return (
-    <>
+    <div className={`video-list ${viewStyle}`}>
       {videoList.map(video => {
         return (
           <VideoListItem
@@ -47,7 +47,7 @@ const VideoList = ({
           />
         );
       })}
-    </>
+    </div>
   );
 };
 

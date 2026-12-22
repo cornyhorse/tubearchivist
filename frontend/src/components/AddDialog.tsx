@@ -28,12 +28,14 @@ const KIND_LABEL = { video: 'Video', channel: 'Channel', playlist: 'Playlist' };
 type AddDialogProps = {
   onClose: () => void;
   onAdded?: () => void;
+  /** links pasted elsewhere: previewed at once */
+  initialUrls?: string;
 };
 
 /** paste links, see what the rules would do, then subscribe or download once */
-const AddDialog = ({ onClose, onAdded }: AddDialogProps) => {
+const AddDialog = ({ onClose, onAdded, initialUrls = '' }: AddDialogProps) => {
   const id = useId();
-  const [urls, setUrls] = useState('');
+  const [urls, setUrls] = useState(initialUrls);
   const [preview, setPreview] = useState<PreviewResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [legacy, setLegacy] = useState(false);
@@ -77,6 +79,12 @@ const AddDialog = ({ onClose, onAdded }: AddDialogProps) => {
     }
     setLoading(false);
   };
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (initialUrls) runPreview();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // a changed draft rule re-runs the preview (the server caches the listing)
   useEffect(() => {
@@ -222,10 +230,7 @@ const AddDialog = ({ onClose, onAdded }: AddDialogProps) => {
               {items.map(item => (
                 <article key={item.url} className="ux-add-item">
                   <span className="ux-shelf-avatar" aria-hidden="true">
-                    <ChannelIcon
-                      channelId={item.channel_id ?? item.id}
-                      channelThumbUrl={item.thumb_url ?? undefined}
-                    />
+                    <ChannelIcon channelThumbUrl={item.thumb_url ?? undefined} />
                   </span>
                   <div>
                     <h3>

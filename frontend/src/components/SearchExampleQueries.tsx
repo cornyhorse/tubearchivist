@@ -1,6 +1,6 @@
 const SearchExampleQueries = () => {
   return (
-    <div id="multi-search-results-placeholder">
+    <div className="search-examples">
       <div>
         <h2>Example queries</h2>
         <ul>
@@ -64,7 +64,7 @@ const SearchExampleQueries = () => {
               </ul>
             </li>
             <li>
-              <span>channel:</span> — search in channel name and channel description
+              <span>channel:</span> — search in channel names
               <ul>
                 <li>
                   <span>subscribed:</span>
@@ -78,7 +78,7 @@ const SearchExampleQueries = () => {
               </ul>
             </li>
             <li>
-              <span>playlist:</span> — search in channel name and channel description
+              <span>playlist:</span> — search in playlist names
               <ul>
                 <li>
                   <span>subscribed:</span>

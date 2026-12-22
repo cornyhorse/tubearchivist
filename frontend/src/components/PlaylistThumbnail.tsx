@@ -2,11 +2,10 @@ import getApiUrl from '../configuration/getApiUrl';
 import defaultPlaylistThumbnail from '/img/default-playlist-thumb.jpg';
 
 type PlaylistThumbnailProps = {
-  playlistId: string;
   playlistThumbnail: string | undefined;
 };
 
-const PlaylistThumbnail = ({ playlistId, playlistThumbnail }: PlaylistThumbnailProps) => {
+const PlaylistThumbnail = ({ playlistThumbnail }: PlaylistThumbnailProps) => {
   let src = `${getApiUrl()}${playlistThumbnail}`;
 
   if (playlistThumbnail === undefined) {
@@ -16,7 +15,8 @@ const PlaylistThumbnail = ({ playlistId, playlistThumbnail }: PlaylistThumbnailP
   return (
     <img
       src={src}
-      alt={`${playlistId}-thumbnail`}
+      alt=""
+      loading="lazy"
       onError={({ currentTarget }) => {
         currentTarget.onerror = null; // prevents looping
         currentTarget.src = defaultPlaylistThumbnail;

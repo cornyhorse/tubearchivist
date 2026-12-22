@@ -1,8 +1,7 @@
 import { Link } from 'react-router-dom';
 import Routes from '../configuration/routes/RouteList';
 import updateChannelSubscription from '../api/actions/updateChannelSubscription';
-import FormattedNumber from './FormattedNumber';
-import Button from './Button';
+import formatNumbers from '../functions/formatNumbers';
 import ChannelIcon from './ChannelIcon';
 import useIsAdmin from '../functions/useIsAdmin';
 import CheckSourceButton from './CheckSourceButton';
@@ -15,9 +14,12 @@ type ChannelOverviewProps = {
   channelThumbUrl: string;
   /** an archived channel has no subscribers and can't be subscribed */
   archived?: boolean;
+  /** the channel's own pages show its name as the page heading */
+  heading?: boolean;
   setRefresh: (status: boolean) => void;
 };
 
+/** avatar, name, subscribers, and for admins the subscribe button */
 const ChannelOverview = ({
   channelId,
   channelSubs,
@@ -25,57 +27,49 @@ const ChannelOverview = ({
   channelname,
   channelThumbUrl,
   archived = false,
+  heading = false,
   setRefresh,
 }: ChannelOverviewProps) => {
   const isAdmin = useIsAdmin();
+  const name = <Link to={Routes.Channel(channelId)}>{channelname}</Link>;
 
   return (
-    <>
-      <div className="info-box-item">
-        <div className="round-img">
-          <Link to={Routes.Channel(channelId)}>
-            <ChannelIcon channelId={channelId} channelThumbUrl={channelThumbUrl} />
-          </Link>
-        </div>
-        <div>
-          <h3>
-            <Link to={Routes.ChannelVideo(channelId)}>{channelname}</Link>
-          </h3>
-
-          {!archived && channelSubs !== null && (
-            <FormattedNumber text="Subscribers:" number={channelSubs} />
-          )}
-
-          {isAdmin && !archived && (
-            <>
-              {channelSubscribed ? (
-                <Button
-                  label="Unsubscribe"
-                  className="unsubscribe"
-                  type="button"
-                  title={`Unsubscribe from ${channelname}`}
-                  onClick={async () => {
-                    await updateChannelSubscription(channelId, false);
-                    setRefresh(true);
-                  }}
-                />
-              ) : (
-                <Button
-                  label="Subscribe"
-                  type="button"
-                  title={`Subscribe to ${channelname}`}
-                  onClick={async () => {
-                    await updateChannelSubscription(channelId, true);
-                    setRefresh(true);
-                  }}
-                />
-              )}{' '}
-              <CheckSourceButton kind="channel" id={channelId} name={channelname} />
-            </>
-          )}
-        </div>
+    <div className="channel-overview">
+      <Link
+        to={Routes.Channel(channelId)}
+        className="channel-avatar"
+        tabIndex={-1}
+        aria-hidden="true"
+      >
+        <ChannelIcon channelThumbUrl={channelThumbUrl} />
+      </Link>
+      <div className="channel-overview-text">
+        {heading ? <h1>{name}</h1> : <p className="channel-name">{name}</p>}
+        {!archived && channelSubs !== null && (
+          <p className="ux-muted">{formatNumbers(channelSubs)} Subscribers</p>
+        )}
       </div>
-    </>
+      {isAdmin && !archived && (
+        <div className="channel-overview-actions">
+          <button
+            type="button"
+            className={channelSubscribed ? '' : 'primary'}
+            title={
+              channelSubscribed
+                ? `Unsubscribe from ${channelname}`
+                : `Check ${channelname} for new videos on the schedule`
+            }
+            onClick={async () => {
+              await updateChannelSubscription(channelId, !channelSubscribed);
+              setRefresh(true);
+            }}
+          >
+            {channelSubscribed ? 'Unsubscribe' : 'Subscribe'}
+          </button>
+          {heading && <CheckSourceButton kind="channel" id={channelId} name={channelname} />}
+        </div>
+      )}
+    </div>
   );
 };
 

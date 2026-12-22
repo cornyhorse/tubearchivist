@@ -4,9 +4,13 @@
  * more often than once an hour.
  */
 
-export type SchedulePreset = 'off' | 'hourly' | 'every6h' | 'daily' | 'auto' | 'custom';
+export type SchedulePreset = 'off' | 'hourly' | 'every6h' | 'daily' | 'weekly' | 'auto' | 'custom';
 
-export type ParsedSchedule = { preset: SchedulePreset; time?: string };
+export type ParsedSchedule = {
+  preset: SchedulePreset;
+  time?: string;
+  /** 0 = Sunday */ weekday?: number;
+};
 
 const pad = (value: number) => String(value).padStart(2, '0');
 
@@ -18,17 +22,25 @@ export const parseSchedule = (schedule: string | null | undefined): ParsedSchedu
   const parts = value.split(/\s+/);
   if (parts.length !== 3) return { preset: 'custom' };
   const [minute, hour, weekday] = parts;
+  const atOneTime = /^\d{1,2}$/.test(minute) && /^\d{1,2}$/.test(hour);
+  const time = `${pad(Number(hour))}:${pad(Number(minute))}`;
+  if (atOneTime && /^[0-7]$/.test(weekday)) {
+    return { preset: 'weekly', time, weekday: Number(weekday) % 7 };
+  }
   if (weekday !== '*') return { preset: 'custom' };
   if (minute === '0' && hour === '*') return { preset: 'hourly' };
   if (minute === '0' && hour === '*/6') return { preset: 'every6h' };
-  if (/^\d{1,2}$/.test(minute) && /^\d{1,2}$/.test(hour)) {
-    return { preset: 'daily', time: `${pad(Number(hour))}:${pad(Number(minute))}` };
-  }
+  if (atOneTime) return { preset: 'daily', time };
   return { preset: 'custom' };
 };
 
 /** the cron for a preset; null means remove the schedule */
-export const presetToCron = (preset: SchedulePreset, time = '03:00'): string | null => {
+export const presetToCron = (
+  preset: SchedulePreset,
+  time = '03:00',
+  weekday = 0,
+): string | null => {
+  const [hour, minute] = time.split(':').map(Number);
   switch (preset) {
     case 'off':
       return null;
@@ -38,10 +50,10 @@ export const presetToCron = (preset: SchedulePreset, time = '03:00'): string | n
       return '0 */6 *';
     case 'auto':
       return 'auto';
-    case 'daily': {
-      const [hour, minute] = time.split(':').map(Number);
+    case 'daily':
       return `${minute} ${hour} *`;
-    }
+    case 'weekly':
+      return `${minute} ${hour} ${weekday}`;
     default:
       return null;
   }
@@ -97,7 +109,15 @@ export const nextRun = (schedule: string | null | undefined, from = new Date()):
   return null;
 };
 
-const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+export const WEEKDAYS = [
+  'Sunday',
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+];
 
 /** "today 18:00", "tomorrow 03:00", "Saturday 08:30", or a date beyond a week */
 export const formatNextRun = (when: Date, now = new Date()): string => {
@@ -125,6 +145,8 @@ export const describeSchedule = (schedule: string | null | undefined): string =>
       return 'Every 6 hours';
     case 'daily':
       return `Daily at ${parsed.time}`;
+    case 'weekly':
+      return `Every ${WEEKDAYS[parsed.weekday ?? 0]} at ${parsed.time}`;
     default:
       return `Custom: ${schedule}`;
   }

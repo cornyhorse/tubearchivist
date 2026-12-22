@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import Routes from '../configuration/routes/RouteList';
 import { useNavigate } from 'react-router-dom';
-import Button from '../components/Button';
+import { FORK_REPO } from '../configuration/project';
 import signIn from '../api/actions/signIn';
 import loadAuth from '../api/loader/loadAuth';
 import LoadingIndicator from '../components/LoadingIndicator';
@@ -12,6 +12,7 @@ const Login = () => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [saveLogin, setSaveLogin] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [waitingForBackend, setWaitingForBackend] = useState(false);
   const [waitedCount, setWaitedCount] = useState(0);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -24,17 +25,19 @@ const Login = () => {
     }
 
     setErrorMessage(null);
-
-    const loginResponse = await signIn(username, password, saveLogin);
-
-    const signedIn = loginResponse.status === 204;
-
-    if (signedIn) {
-      navigate(Routes.Home);
-    } else {
-      const data = await loginResponse.json();
-      setErrorMessage(data?.error || 'Unknown Error');
-      navigate(Routes.Login);
+    setBusy(true);
+    try {
+      const loginResponse = await signIn(username, password, saveLogin);
+      if (loginResponse.status === 204) {
+        navigate(Routes.Home);
+        return;
+      }
+      const data = await loginResponse.json().catch(() => null);
+      setErrorMessage(data?.error || 'the server gave no reason.');
+    } catch {
+      setErrorMessage('the server can’t be reached.');
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -58,8 +61,7 @@ const Login = () => {
 
           navigate(Routes.Home);
         }
-      } catch (error) {
-        console.log('Checking backend availability: ', error);
+      } catch {
         retryCount += 1;
         setWaitedCount(retryCount);
         setWaitingForBackend(true);
@@ -73,120 +75,85 @@ const Login = () => {
 
   return (
     <>
-      <title>TA | Welcome</title>
-      <div className="boxed-content login-page">
-        <img alt="tube-archivist-logo" />
-        <h1>Tube Archivist</h1>
-        <h2>Your Self Hosted YouTube Media Server</h2>
+      <title>TA | Sign in</title>
+      <main className="login-page">
+        <div className="login-logo" role="img" aria-label="TubeArchivist" />
+        <h1>Sign in</h1>
 
         {errorMessage !== null && (
-          <p className="danger-zone">
-            Failed to login.
-            <br />
-            {errorMessage}
+          <p className="ux-error-text" role="alert">
+            You’re not signed in: {errorMessage}
           </p>
         )}
 
         <form onSubmit={handleSubmit}>
+          <label htmlFor="id_username">Username</label>
           <input
             type="text"
             name="username"
             id="id_username"
-            placeholder="Username"
             autoComplete="username"
+            autoCapitalize="none"
             maxLength={150}
-            required={true}
+            required
+            autoFocus
             value={username}
             onChange={event => setUsername(event.target.value)}
           />
 
-          <br />
-
+          <label htmlFor="id_password">Password</label>
           <input
             type="password"
             name="password"
             id="id_password"
-            placeholder="Password"
             autoComplete="current-password"
-            required={true}
+            required
             value={password}
             onChange={event => setPassword(event.target.value)}
           />
 
-          <br />
-
-          <p>
-            Remember me:{' '}
+          <label className="ux-check">
             <input
               type="checkbox"
               name="remember_me"
-              id="id_remember_me"
               checked={saveLogin}
-              onChange={() => {
-                setSaveLogin(!saveLogin);
-              }}
+              onChange={() => setSaveLogin(!saveLogin)}
             />
-          </p>
+            Keep me signed in
+          </label>
 
-          <input type="hidden" name="next" value={Routes.Home} />
-
-          {waitingForBackend && (
-            <>
-              <p>
-                Waiting for backend <LoadingIndicator />
-              </p>
-            </>
+          {waitingForBackend ? (
+            <p role="status">
+              Waiting for the server… <LoadingIndicator />
+            </p>
+          ) : (
+            <button type="submit" className="primary" disabled={busy}>
+              {busy ? 'Signing in…' : 'Sign in'}
+            </button>
           )}
-
-          {!waitingForBackend && <Button label="Login" type="submit" />}
         </form>
 
-        {waitedCount > 10 && (
-          <div className="info-box">
-            <div className="info-box-item">
-              <h2>Having issues?</h2>
-
-              <div className="help-text left-align">
-                <p>Please verify that you setup your environment correctly:</p>
-                <ul>
-                  <li
-                    onClick={() => {
-                      navigator.clipboard.writeText(`TA_HOST=${window.location.origin}`);
-                    }}
-                  >
-                    TA_HOST={window.location.origin}
-                  </li>
-                  <li
-                    onClick={() => {
-                      navigator.clipboard.writeText('REDIS_CON=redis://archivist-redis:6379');
-                    }}
-                  >
-                    REDIS_CON=redis://archivist-redis:6379
-                  </li>
-                </ul>
-              </div>
-            </div>
-          </div>
+        {waitingForBackend && waitedCount > 10 && (
+          <section className="ux-panel">
+            <h2>The server isn’t answering</h2>
+            <p>It can take a minute to start. If it stays like this, check these settings:</p>
+            <ul>
+              <li>
+                <code>TA_HOST={window.location.origin}</code>
+              </li>
+              <li>
+                <code>REDIS_CON=redis://archivist-redis:6379</code>
+              </li>
+            </ul>
+          </section>
         )}
 
-        <p className="login-links">
-          <span>
-            <a href="https://github.com/tubearchivist/tubearchivist" target="_blank">
-              Github
-            </a>
-          </span>{' '}
-          <span>
-            <a href="https://github.com/tubearchivist/tubearchivist#donate" target="_blank">
-              Donate
-            </a>
-          </span>
+        <p className="ux-muted">
+          <a href={FORK_REPO} target="_blank" rel="noreferrer">
+            Source code
+          </a>
         </p>
-      </div>
-      <div className="footer-colors">
-        <div className="col-1"></div>
-        <div className="col-2"></div>
-        <div className="col-3"></div>
-      </div>
+      </main>
     </>
   );
 };

@@ -30,10 +30,6 @@ const signIn = async (username: string, password: string, saveLogin: boolean) =>
     }),
   });
 
-  if (response.status === 403) {
-    console.log('Might be already logged in.', await response.json());
-  }
-
   return response;
 };
 
