@@ -4,6 +4,7 @@ import Routes from '../configuration/routes/RouteList';
 import { DownloadRuleType } from '../api/actions/updateDownloadRule';
 import formatDate from '../functions/formatDates';
 import ChannelIcon from './ChannelIcon';
+import Menu, { MenuItem } from './ux/Menu';
 import DataTable, { Column, SortState } from './ux/DataTable';
 import { NumberingBadge, RuleBadge } from './ux/Badges';
 import AutoDownloadSwitch from './ux/AutoDownloadSwitch';
@@ -53,7 +54,7 @@ const ChannelTable = ({
       className: 'ux-col-avatar',
       render: channel => (
         <Link to={Routes.Channel(channel.channel_id)} tabIndex={-1} aria-hidden="true">
-          <ChannelIcon channelId={channel.channel_id} channelThumbUrl={channel.channel_thumb_url} />
+          <ChannelIcon channelThumbUrl={channel.channel_thumb_url} />
         </Link>
       ),
     },
@@ -208,31 +209,36 @@ const ChannelTable = ({
       header: 'Actions',
       className: 'ux-col-actions',
       render: channel => (
-        <div className="ux-row-actions">
-          {onCheckNow && (
-            <button
-              type="button"
-              className="ux-row-button"
-              title="Check this channel for new videos now, at high priority"
-              aria-label={`Check ${channel.channel_name} now`}
-              onClick={() => onCheckNow(channel)}
-            >
-              Check now
-            </button>
+        <Menu label={`Actions for ${channel.channel_name}`}>
+          {close => (
+            <>
+              {onCheckNow && (
+                <MenuItem
+                  title="Check this channel for new videos now, at high priority"
+                  onClick={() => {
+                    close();
+                    onCheckNow(channel);
+                  }}
+                >
+                  Check now
+                </MenuItem>
+              )}
+              <MenuItem
+                title={
+                  channel.channel_subscribed
+                    ? 'Stop checking this channel for new videos. Downloaded videos stay.'
+                    : 'Check this channel for new videos on the schedule.'
+                }
+                onClick={() => {
+                  close();
+                  onToggleSubscribe(channel);
+                }}
+              >
+                {channel.channel_subscribed ? 'Unsubscribe' : 'Subscribe'}
+              </MenuItem>
+            </>
           )}
-          <button
-            type="button"
-            className="ux-row-button"
-            title={
-              channel.channel_subscribed
-                ? 'Stop checking this channel for new videos. Downloaded videos stay.'
-                : 'Check this channel for new videos on the schedule.'
-            }
-            onClick={() => onToggleSubscribe(channel)}
-          >
-            {channel.channel_subscribed ? 'Unsubscribe' : 'Subscribe'}
-          </button>
-        </div>
+        </Menu>
       ),
     });
   }
@@ -240,6 +246,7 @@ const ChannelTable = ({
   return (
     <DataTable
       caption="Channels"
+      wide
       rows={channels}
       columns={columns}
       rowKey={channel => channel.channel_id}

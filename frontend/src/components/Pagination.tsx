@@ -1,7 +1,5 @@
-import { Link, useSearchParams } from 'react-router-dom';
-import { Fragment } from 'react/jsx-runtime';
-import Routes from '../configuration/routes/RouteList';
-import { useCallback, useEffect } from 'react';
+import { useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
 
 export type PaginationType = {
   page_size?: number;
@@ -10,8 +8,8 @@ export type PaginationType = {
   current_page: number;
   max_hits?: boolean;
   params?: string;
-  last_page?: number;
-  next_pages?: [];
+  last_page?: number | false;
+  next_pages?: number[];
   total_hits?: number;
 };
 
@@ -20,207 +18,64 @@ interface Props {
   setPage: (page: number) => void;
 }
 
+/** the pages around the current one; the arrow keys turn them too */
 const Pagination = ({ pagination, setPage }: Props) => {
-  const { total_hits, params, prev_pages, current_page, next_pages, last_page, max_hits } =
-    pagination;
   const [searchParams] = useSearchParams();
+  const playing = searchParams.get('videoId') !== null;
 
-  const videoId = searchParams.get('videoId');
-
-  const totalHits = Number(total_hits);
-  const currentPage = Number(current_page);
-  const hasMaxHits = Number(max_hits) > 0;
-  const lastPage = Number(last_page);
-
-  let hasParams = false;
-
-  if (params) {
-    hasParams = params.length > 0;
-  }
-
-  const handleKeyEvent = useCallback(
-    (event: KeyboardEvent) => {
-      const { code } = event;
-
-      // arrow keys inside a text field move the cursor, not the page
-      const target = event.target as HTMLElement | null;
-      if (target?.closest?.('input, textarea, select, [contenteditable="true"]')) return;
-
-      if (code === 'ArrowRight' && videoId === null) {
-        if (currentPage === 0 && totalHits > 1) {
-          setPage(2);
-          return;
-        }
-
-        if (currentPage > lastPage) {
-          return;
-        }
-
-        setPage(currentPage + 1);
-      }
-
-      if (code === 'ArrowLeft' && videoId === null) {
-        if (currentPage === 0) {
-          return;
-        }
-
-        if (currentPage === 2) {
-          setPage(0);
-          return;
-        }
-
-        setPage(currentPage - 1);
-      }
-    },
-    [currentPage, lastPage, setPage, totalHits, videoId],
-  );
+  // the first page is 0 in the address and 1 to people
+  const current = Number(pagination.current_page) || 1;
+  const before = pagination.prev_pages || [];
+  const after = pagination.next_pages ?? [];
+  const last = Number(pagination.last_page) || 0;
+  // next_pages leaves out the last page
+  const next = after[0] ?? (last > current ? last : null);
 
   useEffect(() => {
-    window.addEventListener('keydown', handleKeyEvent);
-
-    return () => {
-      window.removeEventListener('keydown', handleKeyEvent);
+    const goTo = (page: number) => setPage(page === 1 ? 0 : page);
+    const onKey = (event: KeyboardEvent) => {
+      // the player uses the arrows itself, and in a field they move the cursor
+      if (playing || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target?.closest?.(
+          'input, textarea, select, video, [contenteditable="true"], [role="tablist"], [role="dialog"]',
+        )
+      ) {
+        return;
+      }
+      if (event.code === 'ArrowRight' && next !== null) goTo(next);
+      if (event.code === 'ArrowLeft' && current > 1) goTo(current - 1);
     };
-  }, [handleKeyEvent]);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [current, next, playing, setPage]);
+
+  if (current === 1 && next === null) return null;
+
+  const pageButton = (page: number, label?: string) => (
+    <button
+      key={label ?? page}
+      type="button"
+      aria-label={label ? undefined : `Page ${page}`}
+      onClick={() => setPage(page === 1 ? 0 : page)}
+    >
+      {label ?? page}
+    </button>
+  );
 
   return (
-    <div className="pagination">
-      <br />
-      {totalHits > 1 && (
-        <>
-          <span>
-            {currentPage > 1 && (
-              <>
-                <Link
-                  to={`${Routes.Home}?${params}`}
-                  className="pagination-item"
-                  onClick={event => {
-                    event.preventDefault();
-                    setPage(0);
-                  }}
-                >
-                  First
-                </Link>{' '}
-              </>
-            )}
-
-            {prev_pages !== false && prev_pages && (
-              <>
-                {prev_pages.map((page: number) => {
-                  if (hasParams) {
-                    return (
-                      <Fragment key={page}>
-                        <Link
-                          to={`${Routes.Home}?page=${page}&${params}`}
-                          className="pagination-item"
-                          onClick={event => {
-                            event.preventDefault();
-                            setPage(page);
-                          }}
-                        >
-                          {page}
-                        </Link>{' '}
-                      </Fragment>
-                    );
-                  } else {
-                    return (
-                      <Fragment key={page}>
-                        <Link
-                          to={`${Routes.Home}?page=${page}`}
-                          className="pagination-item"
-                          onClick={event => {
-                            event.preventDefault();
-                            setPage(page);
-                          }}
-                        >
-                          {page}
-                        </Link>{' '}
-                      </Fragment>
-                    );
-                  }
-                })}
-              </>
-            )}
-          </span>
-          {currentPage > 0 && (
-            <span>{`< Page ${currentPage} ${next_pages && next_pages.length > 0 ? '>' : ''}`}</span>
-          )}
-          <span>
-            <>
-              {next_pages && next_pages.length > 0 && (
-                <>
-                  {next_pages.map(page => {
-                    if (hasParams) {
-                      return (
-                        <Fragment key={page}>
-                          <a
-                            className="pagination-item"
-                            href={`?page=${page}&${params}`}
-                            onClick={event => {
-                              event.preventDefault();
-                              setPage(page);
-                            }}
-                          >
-                            {page}
-                          </a>{' '}
-                        </Fragment>
-                      );
-                    } else {
-                      return (
-                        <Fragment key={page}>
-                          <a
-                            className="pagination-item"
-                            href={`?page=${page}`}
-                            onClick={event => {
-                              event.preventDefault();
-                              setPage(page);
-                            }}
-                          >
-                            {page}
-                          </a>{' '}
-                        </Fragment>
-                      );
-                    }
-                  })}
-                </>
-              )}
-
-              {lastPage > 0 && (
-                <>
-                  {hasParams && (
-                    <a
-                      className="pagination-item"
-                      href={`?page=${lastPage}&${params}`}
-                      onClick={event => {
-                        event.preventDefault();
-                        setPage(lastPage || 0);
-                      }}
-                    >
-                      {hasMaxHits && `Max (${lastPage})`}
-                      {!hasMaxHits && `Last (${lastPage})`}
-                    </a>
-                  )}
-
-                  {!hasParams && (
-                    <a
-                      className="pagination-item"
-                      href={`?page=${lastPage}`}
-                      onClick={event => {
-                        event.preventDefault();
-                        setPage(lastPage || 0);
-                      }}
-                    >
-                      {hasMaxHits && `Max (${lastPage})`}
-                      {!hasMaxHits && `Last (${lastPage})`}
-                    </a>
-                  )}
-                </>
-              )}
-            </>
-          </span>
-        </>
-      )}
-    </div>
+    <nav className="pagination" aria-label="Pages">
+      {current > 1 && !before.includes(1) && pageButton(1, 'First')}
+      {before.map(page => pageButton(page))}
+      <button type="button" aria-current="page" aria-label={`Page ${current}, this page`}>
+        {current}
+      </button>
+      {after.map(page => pageButton(page))}
+      {last > current &&
+        !after.includes(last) &&
+        pageButton(last, pagination.max_hits ? `Page ${last}` : `Last (${last})`)}
+    </nav>
   );
 };
 

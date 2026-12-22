@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
 import Notifications from '../components/Notifications';
-import PaginationDummy from '../components/PaginationDummy';
 import SettingsNavigation from '../components/SettingsNavigation';
 import SettingsSection from '../components/settings/SettingsSection';
 import ScheduleField, { ScheduleExtra } from '../components/settings/ScheduleField';
@@ -25,14 +24,14 @@ const SCHEDULES: ScheduleDef[] = [
     label: 'Check channels for new videos',
     help: 'Checks every subscribed channel and playlist for new uploads. Found videos your rules allow are queued for download.',
     offText:
-      'Off. Channels are only checked when you press “Check channels for new videos” on the Downloads page.',
+      'Off. Channels are only checked when you press “Check channels for new videos” on Found videos.',
   },
   {
     name: 'download_pending',
     label: 'Download queued videos automatically',
     help: 'Downloads every found video that isn’t ignored.',
     offText:
-      'Off. Videos found by channel checks wait on the Downloads page until you press “Download all allowed”.',
+      'Off. Videos found by channel checks wait on Found videos until you press “Download all allowed”.',
   },
   {
     name: 'check_reindex',
@@ -91,7 +90,7 @@ const SettingsWhen = () => {
   return (
     <>
       <title>TA | When</title>
-      <div className="boxed-content">
+      <div className="boxed-content readable">
         <SettingsNavigation />
         <Notifications pageName={'all'} />
         <div className="title-bar">
@@ -136,7 +135,6 @@ const SettingsWhen = () => {
             })}
         </SettingsSection>
       </div>
-      <PaginationDummy />
     </>
   );
 };

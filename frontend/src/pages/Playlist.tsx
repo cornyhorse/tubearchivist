@@ -1,34 +1,38 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router-dom';
-import loadPlaylistById, { PlaylistResponseType } from '../api/loader/loadPlaylistById';
+import loadPlaylistById, {
+  PlaylistResponseType,
+  PlaylistType,
+} from '../api/loader/loadPlaylistById';
 import { OutletContextType } from './Base';
 import { VideoType } from './Home';
+import ConfirmDialog from '../components/ux/ConfirmDialog';
+import ExpandableText from '../components/ux/ExpandableText';
+import Icon from '../components/ux/Icon';
+import Menu, { MenuItem } from '../components/ux/Menu';
+import LoadingIndicator from '../components/LoadingIndicator';
+import MarkAllWatched from '../components/MarkAllWatched';
 import Filterbar from '../components/Filterbar';
 import loadChannelById, { ChannelResponseType } from '../api/loader/loadChannelById';
 import VideoList from '../components/VideoList';
 import Pagination, { PaginationType } from '../components/Pagination';
-import ChannelOverview from '../components/ChannelOverview';
 import Linkify from '../components/Linkify';
-import {
-  ViewStyleNames,
-  ViewStyleNamesType,
-  ViewStylesEnum,
-} from '../configuration/constants/ViewStyle';
+import { ViewStyleNames, ViewStyleNamesType } from '../configuration/constants/ViewStyle';
+import updateChannelSubscription from '../api/actions/updateChannelSubscription';
 import updatePlaylistSubscription from '../api/actions/updatePlaylistSubscription';
 import deletePlaylist from '../api/actions/deletePlaylist';
 import Routes from '../configuration/routes/RouteList';
 import formatDate from '../functions/formatDates';
 import queueReindex from '../api/actions/queueReindex';
 import CheckSourceButton from '../components/CheckSourceButton';
-import updateWatchedState from '../api/actions/updateWatchedState';
 import ScrollToTopOnNavigate from '../components/ScrollToTop';
 import EmbeddableVideoPlayer from '../components/EmbeddableVideoPlayer';
-import Button from '../components/Button';
 import loadVideoListByFilter, {
   VideoTypes,
   WatchTypes,
   WatchTypesEnum,
 } from '../api/loader/loadVideoListByPage';
+import apiFailure from '../functions/apiFailure';
 import useIsAdmin from '../functions/useIsAdmin';
 import { useUserConfigStore } from '../stores/UserConfigStore';
 import { ApiResponseType } from '../functions/APIClient';
@@ -59,10 +63,11 @@ const Playlist = () => {
   const { currentPage, setCurrentPage } = useOutletContext() as OutletContextType;
   const isAdmin = useIsAdmin();
 
-  const [descriptionExpanded, setDescriptionExpanded] = useState(false);
   const [refresh, setRefresh] = useState(false);
-  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
-  const [reindex, setReindex] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [message, setMessage] = useState('');
+  /** what's left to watch, whatever the filters show */
+  const [unwatched, setUnwatched] = useState<{ count: number; next?: string }>();
 
   const [playlistResponse, setPlaylistResponse] = useState<ApiResponseType<PlaylistResponseType>>();
   const [channelResponse, setChannelResponse] = useState<ApiResponseType<ChannelResponseType>>();
@@ -77,15 +82,9 @@ const Playlist = () => {
   const videos = videoResponseData?.data;
   const pagination = videoResponseData?.paginate;
 
-  const palylistEntries = playlistResponseData?.playlist_entries;
-  const videoArchivedCount = Number(palylistEntries?.filter(video => video.downloaded).length);
-  const videoInPlaylistCount = Number(palylistEntries?.length);
-
+  const entries = playlist?.playlist_entries ?? [];
+  const downloaded = entries.filter(entry => entry.downloaded);
   const viewStyle = userConfig.view_style_home; // its a list of videos, so view_style_home
-  const gridItems = userConfig.grid_items;
-  const isGridView = viewStyle === ViewStylesEnum.Grid || ViewStylesEnum.Table;
-  const gridView = isGridView ? `boxed-${gridItems}` : '';
-  const gridViewGrid = isGridView ? `grid-${gridItems}` : '';
 
   useEffect(() => {
     (async () => {
@@ -101,6 +100,12 @@ const Playlist = () => {
                 : WatchTypesEnum.Unwatched) as WatchTypes),
         type: userConfig.vid_type_filter as VideoTypes,
         height: filterHeight,
+      });
+
+      const left = await loadVideoListByFilter({ playlist: playlistId, watch: 'unwatched' });
+      setUnwatched({
+        count: left.data?.paginate?.total_hits ?? 0,
+        next: left.data?.data?.[0]?.youtube_id,
       });
 
       setPlaylistResponse(playlist);
@@ -132,9 +137,37 @@ const Playlist = () => {
     return <NotFound failType="playlist" />;
   }
 
-  if (!playlist || !playlistId) return [];
+  if (!playlist || !playlistId) {
+    return (
+      <div className="boxed-content">
+        <LoadingIndicator />
+      </div>
+    );
+  }
 
   const isCustomPlaylist = playlist.playlist_type === 'custom';
+  const isFiltered =
+    userConfig.hide_watched_playlist !== null ||
+    Boolean(userConfig.vid_type_filter) ||
+    filterHeight !== '';
+  const watchedCount = Math.max(0, downloaded.length - (unwatched?.count ?? 0));
+  const playId = unwatched?.next ?? downloaded[0]?.youtube_id;
+
+  /** open the next video to watch and go on through the playlist */
+  const play = () => {
+    localStorage.setItem('playlistAutoplay', 'true');
+    localStorage.setItem('playlistIdForAutoplay', playlistId);
+    navigate(Routes.Video(playId));
+  };
+
+  const refreshMetadata = async (withVideos: boolean) => {
+    await queueReindex([playlistId], 'playlist', withVideos);
+    setMessage(
+      withVideos
+        ? 'Refreshing the playlist and its videos from YouTube.'
+        : 'Refreshing the playlist from YouTube.',
+    );
+  };
 
   return (
     <>
@@ -143,7 +176,160 @@ const Playlist = () => {
       <div className="boxed-content">
         <div className="title-bar">
           <h1>{playlist.playlist_name}</h1>
+          <p className="video-facts">
+            {isCustomPlaylist ? (
+              <span>Your playlist</span>
+            ) : (
+              <Link to={Routes.Channel(playlist.playlist_channel_id)}>
+                {playlist.playlist_channel}
+              </Link>
+            )}
+            <span>
+              {downloaded.length} of {entries.length} videos downloaded
+            </span>
+            {!isCustomPlaylist &&
+              (playlist.playlist_active ? (
+                <a
+                  href={`https://www.youtube.com/playlist?list=${playlist.playlist_id}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Open on YouTube
+                </a>
+              ) : (
+                <span>No longer on YouTube</span>
+              ))}
+            <span>Refreshed {formatDate(playlist.playlist_last_refresh)}</span>
+          </p>
         </div>
+
+        {downloaded.length > 0 && unwatched && (
+          <div className="watch-progress">
+            <span>
+              {watchedCount} of {downloaded.length} watched
+            </span>
+            <progress
+              aria-label={`Watched ${watchedCount} of ${downloaded.length}`}
+              value={watchedCount}
+              max={downloaded.length}
+            />
+          </div>
+        )}
+
+        <div className="ux-toolbar">
+          {playId && (
+            <button type="button" className="primary" onClick={play}>
+              <Icon name="play" size={18} />
+              <span>{watchedCount > 0 && unwatched?.next ? 'Continue' : 'Play'}</span>
+            </button>
+          )}
+          {isAdmin && !isCustomPlaylist && (
+            <>
+              <button
+                type="button"
+                title={
+                  playlist.playlist_subscribed
+                    ? 'Stop checking this playlist for new videos. Downloaded videos stay.'
+                    : 'Check this playlist for new videos on the schedule'
+                }
+                onClick={async () => {
+                  await updatePlaylistSubscription(playlistId, !playlist.playlist_subscribed);
+                  setRefresh(true);
+                }}
+              >
+                {playlist.playlist_subscribed ? 'Unsubscribe' : 'Subscribe'}
+              </button>
+              <CheckSourceButton
+                kind="playlist"
+                id={playlist.playlist_id}
+                name={playlist.playlist_name}
+              />
+            </>
+          )}
+          {downloaded.length > 0 && (
+            <MarkAllWatched
+              id={playlistId}
+              name={playlist.playlist_name}
+              count={downloaded.length}
+              onDone={() => setRefresh(true)}
+            />
+          )}
+          {isAdmin && (
+            <Menu label={`More actions for ${playlist.playlist_name}`} text="More">
+              {close => (
+                <>
+                  {!isCustomPlaylist && (
+                    <>
+                      {channel && (
+                        <MenuItem
+                          onClick={async () => {
+                            close();
+                            await updateChannelSubscription(
+                              channel.channel_id,
+                              !channel.channel_subscribed,
+                            );
+                            setRefresh(true);
+                          }}
+                        >
+                          {channel.channel_subscribed ? 'Unsubscribe from' : 'Subscribe to'}{' '}
+                          {channel.channel_name}
+                        </MenuItem>
+                      )}
+                      <MenuItem
+                        onClick={() => {
+                          close();
+                          refreshMetadata(false);
+                        }}
+                      >
+                        Refresh metadata
+                      </MenuItem>
+                      <label className="ux-menu-field">
+                        Video order
+                        <select
+                          value={playlist.playlist_sort_order}
+                          onChange={async event => {
+                            await updatePlaylistSortOrder(
+                              playlist.playlist_id,
+                              event.target.value as PlaylistType['playlist_sort_order'],
+                            );
+                            setRefresh(true);
+                          }}
+                        >
+                          <option value="top">As on YouTube</option>
+                          <option value="bottom">Reversed</option>
+                        </select>
+                      </label>
+                    </>
+                  )}
+                  <MenuItem
+                    onClick={() => {
+                      close();
+                      refreshMetadata(true);
+                    }}
+                  >
+                    Refresh metadata of its videos
+                  </MenuItem>
+                  <MenuItem
+                    danger
+                    onClick={() => {
+                      close();
+                      setConfirmDelete(true);
+                    }}
+                  >
+                    Delete playlist…
+                  </MenuItem>
+                </>
+              )}
+            </Menu>
+          )}
+        </div>
+
+        {message && (
+          <p className="ux-toast" role="status">
+            {message}
+          </p>
+        )}
+
         {!isCustomPlaylist && (
           <div className="ux-header-badges">
             <span className="ux-badge-label" title={AUTO_DOWNLOAD_HELP}>
@@ -195,270 +381,90 @@ const Playlist = () => {
             )}
           </div>
         )}
-        <div className="info-box info-box-3">
-          {!isCustomPlaylist && channel && (
-            <ChannelOverview
-              channelId={channel?.channel_id}
-              channelname={channel?.channel_name}
-              channelSubs={channel?.channel_subs}
-              channelSubscribed={channel?.channel_subscribed}
-              channelThumbUrl={channel.channel_thumb_url}
-              archived={channel.source === 'archive'}
-              setRefresh={setRefresh}
-            />
-          )}
 
-          <div className="info-box-item">
-            <div>
-              <p>Last refreshed: {formatDate(playlist.playlist_last_refresh)}</p>
-              {!isCustomPlaylist && (
-                <>
-                  <p>
-                    Playlist:
-                    {playlist.playlist_subscribed && (
-                      <>
-                        {isAdmin && (
-                          <Button
-                            label="Unsubscribe"
-                            className="unsubscribe"
-                            type="button"
-                            title={`Unsubscribe from ${playlist.playlist_name}`}
-                            onClick={async () => {
-                              await updatePlaylistSubscription(playlistId, false);
-
-                              setRefresh(true);
-                            }}
-                          />
-                        )}
-                      </>
-                    )}{' '}
-                    {!playlist.playlist_subscribed && (
-                      <Button
-                        label="Subscribe"
-                        type="button"
-                        title={`Subscribe to ${playlist.playlist_name}`}
-                        onClick={async () => {
-                          await updatePlaylistSubscription(playlistId, true);
-
-                          setRefresh(true);
-                        }}
-                      />
-                    )}
-                  </p>
-                  {playlist.playlist_active && (
-                    <p>
-                      Youtube:{' '}
-                      <a
-                        href={`https://www.youtube.com/playlist?list=${playlist.playlist_id}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        Active
-                      </a>
-                    </p>
-                  )}
-                  {!playlist.playlist_active && <p>Youtube: Deactivated</p>}
-                </>
-              )}
-
-              {!showDeleteConfirm && (
-                <Button
-                  label="Delete Playlist"
-                  id="delete-item"
-                  onClick={() => setShowDeleteConfirm(!showDeleteConfirm)}
-                />
-              )}
-
-              {showDeleteConfirm && (
-                <div className="delete-confirm">
-                  <span>Delete {playlist.playlist_name}?</span>
-
-                  <Button
-                    label="Delete metadata"
-                    onClick={async () => {
-                      await deletePlaylist(playlistId, false);
-                      navigate(Routes.Playlists);
-                    }}
-                  />
-
-                  <Button
-                    label="Delete all"
-                    className="danger-button"
-                    onClick={async () => {
-                      await deletePlaylist(playlistId, true);
-                      navigate(Routes.Playlists);
-                    }}
-                  />
-
-                  <Button label="Cancel" onClick={() => setShowDeleteConfirm(!showDeleteConfirm)} />
-                </div>
-              )}
-            </div>
-          </div>
-          <div className="info-box-item">
-            <div>
-              {videoArchivedCount > 0 && (
-                <>
-                  <p>
-                    Total Videos archived: {videoArchivedCount}/{videoInPlaylistCount}
-                  </p>
-                  <div id="watched-button" className="button-box">
-                    <Button
-                      label="Mark as watched"
-                      title={`Mark all videos from ${playlist.playlist_name} as watched`}
-                      type="button"
-                      onClick={async () => {
-                        await updateWatchedState({
-                          id: playlistId,
-                          is_watched: true,
-                        });
-
-                        setRefresh(true);
-                      }}
-                    />{' '}
-                    <Button
-                      label="Mark as unwatched"
-                      title={`Mark all videos from ${playlist.playlist_name} as unwatched`}
-                      type="button"
-                      onClick={async () => {
-                        await updateWatchedState({
-                          id: playlistId,
-                          is_watched: false,
-                        });
-
-                        setRefresh(true);
-                      }}
-                    />
-                  </div>
-                </>
-              )}
-
-              {reindex && <p>Reindex scheduled</p>}
-              {!reindex && (
-                <div id="reindex-button" className="button-box">
-                  {!isCustomPlaylist && (
-                    <Button
-                      label="Reindex"
-                      title={`Reindex Playlist ${playlist.playlist_name}`}
-                      onClick={async () => {
-                        setReindex(true);
-
-                        await queueReindex([playlist.playlist_id], 'playlist');
-                      }}
-                    />
-                  )}{' '}
-                  <Button
-                    label="Reindex Videos"
-                    title={`Reindex Videos of ${playlist.playlist_name}`}
-                    onClick={async () => {
-                      setReindex(true);
-
-                      await queueReindex([playlist.playlist_id], 'playlist', true);
-                    }}
-                  />
-                </div>
-              )}
-              {isAdmin && !isCustomPlaylist && (
-                <div className="button-box">
-                  <CheckSourceButton
-                    kind="playlist"
-                    id={playlist.playlist_id}
-                    name={playlist.playlist_name}
-                  />
-                </div>
-              )}
-              {playlist.playlist_type !== 'custom' && (
-                <div className="toggle">
-                  <span>Switch sort order:</span>
-                  <div className="toggleBox">
-                    <input
-                      id="playlist_sort_order"
-                      type="checkbox"
-                      checked={playlist.playlist_sort_order === 'bottom'}
-                      onChange={async () => {
-                        const newSortOrder =
-                          playlist.playlist_sort_order === 'top' ? 'bottom' : 'top';
-                        await updatePlaylistSortOrder(playlist.playlist_id, newSortOrder);
-                        setRefresh(true);
-                      }}
-                    />
-                    {playlist.playlist_sort_order === 'bottom' ? (
-                      <label htmlFor="" className="onbtn">
-                        On
-                      </label>
-                    ) : (
-                      <label htmlFor="" className="ofbtn">
-                        Off
-                      </label>
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {playlist.playlist_description !== null && (
-          <div className="description-box">
-            <p
-              id={descriptionExpanded ? 'text-expand-expanded' : 'text-expand'}
-              className="description-text"
-            >
+        {playlist.playlist_description && (
+          <section className="ux-panel" aria-label="Description">
+            <ExpandableText>
               <Linkify>{playlist.playlist_description}</Linkify>
-            </p>
-
-            <Button
-              label="Show more"
-              id="text-expand-button"
-              onClick={() => setDescriptionExpanded(!descriptionExpanded)}
-            />
-          </div>
+            </ExpandableText>
+          </section>
         )}
       </div>
 
-      <div className={`boxed-content ${gridView}`}>
+      <EmbeddableVideoPlayer videoId={videoId} />
+
+      <div className="boxed-content">
         <Filterbar
           viewStyle={ViewStyleNames.Home as ViewStyleNamesType} // its a list of videos, so ViewStyleNames.Home
           hideWatched={HideWatchedName.Playlist as HideWatchedType}
           showSort={false}
           showTypeFilter={true}
         />
-      </div>
-
-      <EmbeddableVideoPlayer videoId={videoId} />
-
-      <div className={`boxed-content ${gridView}`}>
-        <div className={`video-list ${viewStyle} ${gridViewGrid}`}>
+        {videos?.length === 0 && !isFiltered ? (
+          <p className="ux-empty-state">
+            {isCustomPlaylist ? (
+              <>
+                Nothing in this playlist yet. Open a video and choose <em>Add to playlist</em>.
+              </>
+            ) : (
+              <>
+                Nothing downloaded from this playlist yet.
+                {isAdmin && (
+                  <>
+                    {' '}
+                    Videos already found are under <Link to={Routes.Downloads}>Found videos</Link>.
+                  </>
+                )}
+              </>
+            )}
+          </p>
+        ) : (
           <VideoList
             videoList={videos}
             viewStyle={viewStyle}
             playlistId={playlistId}
-            showReorderButton={isCustomPlaylist}
+            showReorderButton={isCustomPlaylist && Boolean(isAdmin)}
             refreshVideoList={setRefresh}
           />
-          {videoInPlaylistCount === 0 && (
-            <>
-              {isCustomPlaylist && (
-                <p>
-                  Try going to the <Link to={Routes.Home}>home page</Link> to add videos to this
-                  playlist.
-                </p>
-              )}
-              {!isCustomPlaylist && (
-                <p>
-                  Use <em>Check for new videos</em> above to look for this playlist's videos now, or
-                  see the <Link to={Routes.Downloads}>downloads page</Link> for videos already
-                  found.
-                </p>
-              )}
-            </>
-          )}
-        </div>
-      </div>
-
-      <div className="boxed-content">
+        )}
         {pagination && <Pagination pagination={pagination} setPage={setCurrentPage} />}
       </div>
+
+      {confirmDelete && (
+        <ConfirmDialog
+          title={`Delete ${playlist.playlist_name}?`}
+          onClose={() => setConfirmDelete(false)}
+          choices={[
+            {
+              label: 'Delete the playlist only',
+              run: async () => {
+                const result = await deletePlaylist(playlistId, false);
+                if (apiFailure(result) === null) navigate(Routes.Playlists);
+                return result;
+              },
+            },
+            ...(downloaded.length > 0
+              ? [
+                  {
+                    label: `Delete it and ${downloaded.length} video${downloaded.length === 1 ? '' : 's'}`,
+                    danger: true,
+                    run: async () => {
+                      const result = await deletePlaylist(playlistId, true);
+                      if (apiFailure(result) === null) navigate(Routes.Playlists);
+                      return result;
+                    },
+                  },
+                ]
+              : []),
+          ]}
+        >
+          <p>
+            Deleting only the playlist keeps its videos in the archive.
+            {downloaded.length > 0 &&
+              ' Deleting the videos too removes their files from the disk and can’t be undone.'}
+          </p>
+        </ConfirmDialog>
+      )}
     </>
   );
 };

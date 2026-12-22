@@ -43,7 +43,7 @@ const Linkify = ({ children, ignoreLineBreak = false, onTimestampClick }: Linkif
 
     if (isTimestamp(word) && onTimestampClick) {
       const seconds = parseTimestamp(word);
-      return `<span class="timestamp-link" data-timestamp="${seconds}">${word}</span>`;
+      return `<button type="button" class="timestamp-link" data-timestamp="${seconds}">${word}</button>`;
     }
 
     return word;

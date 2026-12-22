@@ -1,6 +1,7 @@
+import apiFailure from '../functions/apiFailure';
 import { useCallback, useEffect, useState } from 'react';
 import Notifications from '../components/Notifications';
-import PaginationDummy from '../components/PaginationDummy';
+import ConfirmDialog from '../components/ux/ConfirmDialog';
 import SettingsNavigation from '../components/SettingsNavigation';
 import SettingsSection from '../components/settings/SettingsSection';
 import { SettingRow } from '../components/settings/SettingField';
@@ -15,6 +16,7 @@ const SettingsYouTube = () => {
   const { config, save } = useAppSettings();
   const [cookie, setCookie] = useState<CookieStateType>();
   const [cookieText, setCookieText] = useState('');
+  const [confirmRemove, setConfirmRemove] = useState(false);
   const [showCookieForm, setShowCookieForm] = useState(false);
 
   const reload = useCallback(async () => {
@@ -30,7 +32,7 @@ const SettingsYouTube = () => {
   return (
     <>
       <title>TA | YouTube access</title>
-      <div className="boxed-content">
+      <div className="boxed-content readable">
         <SettingsNavigation />
         <Notifications pageName={'all'} />
         <div className="title-bar">
@@ -83,12 +85,9 @@ const SettingsYouTube = () => {
                     type="button"
                     className="danger-button"
                     title="Forgets the cookie; requests become anonymous"
-                    onClick={async () => {
-                      await deleteCookie();
-                      reload();
-                    }}
+                    onClick={() => setConfirmRemove(true)}
                   >
-                    Remove cookie
+                    Remove cookie…
                   </button>
                 </>
               )}
@@ -144,7 +143,28 @@ const SettingsYouTube = () => {
           onSave={save}
         />
       </div>
-      <PaginationDummy />
+      {confirmRemove && (
+        <ConfirmDialog
+          title="Remove your YouTube cookie?"
+          onClose={() => setConfirmRemove(false)}
+          choices={[
+            {
+              label: 'Remove cookie',
+              danger: true,
+              run: async () => {
+                const result = await deleteCookie();
+                if (apiFailure(result) === null) reload();
+                return result;
+              },
+            },
+          ]}
+        >
+          <p>
+            Requests become anonymous, so YouTube may block more downloads. To sign in again you
+            have to paste a new cookie.
+          </p>
+        </ConfirmDialog>
+      )}
     </>
   );
 };

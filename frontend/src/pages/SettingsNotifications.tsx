@@ -1,6 +1,7 @@
+import apiFailure from '../functions/apiFailure';
 import { useCallback, useEffect, useState } from 'react';
 import Notifications from '../components/Notifications';
-import PaginationDummy from '../components/PaginationDummy';
+import ConfirmDialog from '../components/ux/ConfirmDialog';
 import SettingsNavigation from '../components/SettingsNavigation';
 import SettingsSection from '../components/settings/SettingsSection';
 import MembershipAppsettings from '../components/MembershipAppsettings';
@@ -13,7 +14,6 @@ import createAppriseNotificationUrl, {
 import deleteAppriseNotificationUrl from '../api/actions/deleteAppriseNotificationUrl';
 import testAppriseNotificationUrl from '../api/actions/testAppriseNotificationUrl';
 import { ApiError } from '../functions/APIClient';
-import { useUserConfigStore } from '../stores/UserConfigStore';
 
 const EVENTS: { value: AppriseTaskNameType; label: string }[] = [
   { value: 'update_subscribed', label: 'A channel check finished' },
@@ -23,9 +23,9 @@ const EVENTS: { value: AppriseTaskNameType; label: string }[] = [
 ];
 
 const SettingsNotifications = () => {
-  const { userConfig } = useUserConfigStore();
   const [stored, setStored] = useState<AppriseNotificationType>();
   const [event, setEvent] = useState<AppriseTaskNameType>('download_pending');
+  const [remove, setRemove] = useState<{ event: AppriseTaskNameType; url: string } | null>(null);
   const [url, setUrl] = useState('');
   const [message, setMessage] = useState<{ text: string; ok: boolean } | null>(null);
 
@@ -47,7 +47,7 @@ const SettingsNotifications = () => {
   return (
     <>
       <title>TA | Notifications</title>
-      <div className="boxed-content">
+      <div className="boxed-content readable">
         <SettingsNavigation />
         <Notifications pageName={'all'} />
         <div className="title-bar">
@@ -74,12 +74,9 @@ const SettingsNotifications = () => {
                       type="button"
                       className="ux-link-button"
                       aria-label={`Stop sending to ${item}`}
-                      onClick={async () => {
-                        await deleteAppriseNotificationUrl(key, item);
-                        reload();
-                      }}
+                      onClick={() => setRemove({ event: key, url: item })}
                     >
-                      Remove
+                      Remove…
                     </button>
                   </li>
                 ))}
@@ -156,10 +153,30 @@ const SettingsNotifications = () => {
         </SettingsSection>
 
         <section className="ux-settings-section">
-          <MembershipAppsettings show_help_text={userConfig.show_help_text} />
+          <MembershipAppsettings />
         </section>
       </div>
-      <PaginationDummy />
+      {remove && (
+        <ConfirmDialog
+          title="Stop sending this notification?"
+          onClose={() => setRemove(null)}
+          choices={[
+            {
+              label: 'Remove notification',
+              danger: true,
+              run: async () => {
+                const result = await deleteAppriseNotificationUrl(remove.event, remove.url);
+                if (apiFailure(result) === null) reload();
+                return result;
+              },
+            },
+          ]}
+        >
+          <p>
+            <code>{remove.url}</code> is forgotten. To send there again you have to enter it again.
+          </p>
+        </ConfirmDialog>
+      )}
     </>
   );
 };

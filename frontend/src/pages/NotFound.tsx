@@ -4,14 +4,18 @@ import Routes from '../configuration/routes/RouteList';
 const NotFound = ({ failType = 'page' }) => {
   return (
     <>
-      <title>404 | Not found</title>
-      <div id="error-page" style={{ margin: '10%' }}>
-        <h1>Oops!</h1>
-        <p>
-          <i>404</i>
-          <span>: That {failType} does not exist.</span>
+      <title>TA | Not found</title>
+      <div className="boxed-content message-page">
+        <h1>That {failType} isn’t here</h1>
+        <p>It may have been deleted, or the link may be wrong.</p>
+        <p className="button-box">
+          <Link className="button-link primary" to={Routes.Home}>
+            Go to Home
+          </Link>
+          <Link className="button-link" to={Routes.Search}>
+            Search the archive
+          </Link>
         </p>
-        <Link to={Routes.Home}>Go Home</Link>
       </div>
     </>
   );

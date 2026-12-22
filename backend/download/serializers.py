@@ -61,14 +61,21 @@ class DownloadListQuerySerializer(
     error = serializers.BooleanField(required=False, allow_null=True)
 
 
-class DownloadListQueueDeleteQuerySerializer(serializers.Serializer):
-    """serialize bulk delete download queue query string"""
+class DownloadListQueueDeleteQuerySerializer(
+    ValidateUnknownFieldsMixin, serializers.Serializer
+):
+    """serialize bulk delete download queue query string
+
+    an unknown filter is an error: ignoring it would delete more than asked
+    """
 
     filter = serializers.ChoiceField(choices=["pending", "ignore"])
     channel = serializers.CharField(required=False, help_text="channel ID")
     vid_type = serializers.ChoiceField(
         choices=VideoTypeEnum.values_known(), required=False
     )
+    q = serializers.CharField(required=False, help_text="Search Query")
+    error = serializers.BooleanField(required=False, allow_null=True)
 
 
 class AddDownloadItemSerializer(serializers.Serializer):
@@ -92,7 +99,9 @@ class AddToDownloadQuerySerializer(serializers.Serializer):
     force = serializers.BooleanField(required=False)
 
 
-class BulkUpdateDowloadQuerySerializer(serializers.Serializer):
+class BulkUpdateDowloadQuerySerializer(
+    ValidateUnknownFieldsMixin, serializers.Serializer
+):
     """serialize bulk update query"""
 
     filter = serializers.ChoiceField(choices=["pending", "ignore", "priority"])
@@ -100,6 +109,7 @@ class BulkUpdateDowloadQuerySerializer(serializers.Serializer):
     vid_type = serializers.ChoiceField(
         choices=VideoTypeEnum.values_known(), required=False
     )
+    q = serializers.CharField(required=False, help_text="Search Query")
     error = serializers.BooleanField(required=False, allow_null=True)
 
 

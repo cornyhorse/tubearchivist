@@ -1,66 +1,41 @@
-import iconUnseen from '/img/icon-unseen.svg';
-import iconSeen from '/img/icon-seen.svg';
-import { useEffect, useState } from 'react';
-import LoadingIndicator from './LoadingIndicator';
+import { useState } from 'react';
+import Icon from './ux/Icon';
 
 type WatchedCheckBoxProps = {
   watched: boolean;
-  onClick?: (status: boolean) => void;
+  /** names the video for screen readers */
+  title?: string;
+  onClick?: (status: boolean) => Promise<unknown> | void;
   onDone?: (status: boolean) => void;
 };
 
-const WatchedCheckBox = ({ watched, onClick, onDone }: WatchedCheckBoxProps) => {
-  const [loading, setLoading] = useState(false);
-  const [state, setState] = useState<boolean>(false);
+/** watched / not watched as one labelled button; onDone runs once the server answered */
+const WatchedCheckBox = ({ watched, title, onClick, onDone }: WatchedCheckBoxProps) => {
+  const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
-    if (loading) {
-      onClick?.(state);
-
-      const timeout = setTimeout(() => {
-        onDone?.(state);
-        setLoading(false);
-      }, 1000);
-
-      return () => {
-        clearTimeout(timeout);
-      };
+  const toggle = async () => {
+    setBusy(true);
+    try {
+      await onClick?.(!watched);
+      onDone?.(!watched);
+    } finally {
+      setBusy(false);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading]);
+  };
 
   return (
-    <>
-      {loading && (
-        <>
-          <LoadingIndicator />
-        </>
-      )}
-      {!loading && watched && (
-        <img
-          src={iconSeen}
-          alt="seen-icon"
-          className="watch-button"
-          title="Mark as unwatched"
-          onClick={async () => {
-            setState(false);
-            setLoading(true);
-          }}
-        />
-      )}
-      {!loading && !watched && (
-        <img
-          src={iconUnseen}
-          alt="unseen-icon"
-          className="watch-button"
-          title="Mark as watched"
-          onClick={async () => {
-            setState(true);
-            setLoading(true);
-          }}
-        />
-      )}
-    </>
+    <button
+      type="button"
+      className={`watched-button ${watched ? 'on' : ''}`}
+      aria-pressed={watched}
+      aria-label={title ? `Watched: ${title}` : 'Watched'}
+      title={watched ? 'Watched. Click to mark as not watched.' : 'Mark as watched'}
+      disabled={busy}
+      onClick={toggle}
+    >
+      <Icon name="check" size={18} />
+      <span>{watched ? 'Watched' : 'Mark as watched'}</span>
+    </button>
   );
 };
 

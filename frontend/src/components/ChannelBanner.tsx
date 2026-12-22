@@ -2,11 +2,10 @@ import getApiUrl from '../configuration/getApiUrl';
 import defaultChannelImage from '/img/default-channel-banner.jpg';
 
 type ChannelIconProps = {
-  channelId: string;
   channelBannerUrl: string | undefined;
 };
 
-const ChannelBanner = ({ channelId, channelBannerUrl }: ChannelIconProps) => {
+const ChannelBanner = ({ channelBannerUrl }: ChannelIconProps) => {
   let src = `${getApiUrl()}${channelBannerUrl}`;
 
   if (channelBannerUrl === undefined) {
@@ -16,7 +15,7 @@ const ChannelBanner = ({ channelId, channelBannerUrl }: ChannelIconProps) => {
   return (
     <img
       src={src}
-      alt={`${channelId}-banner`}
+      alt=""
       onError={({ currentTarget }) => {
         currentTarget.onerror = null; // prevents looping
         currentTarget.src = defaultChannelImage;

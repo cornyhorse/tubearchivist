@@ -1,10 +1,10 @@
 import { Link, useSearchParams } from 'react-router-dom';
 import Routes from '../configuration/routes/RouteList';
-import iconPlay from '/img/icon-play.svg';
+import Icon from './ux/Icon';
 import Linkify from './Linkify';
 import VideoThumbnail from './VideoThumbail';
 
-type SubtitleListType = {
+export type SubtitleListType = {
   subtitle_index: number;
   subtitle_line: string;
   subtitle_start: string;
@@ -26,68 +26,61 @@ type SubtitleListProps = {
   subtitleList: SubtitleListType[] | undefined;
 };
 
-const stripNanoSecs = (time: string) => {
-  return time.split('.').shift();
-};
+const withoutFraction = (time: string) => time.split('.')[0] || '00:00:00';
 
+/** what was said, with the matching words marked by the server; plays from that moment */
 const SubtitleList = ({ subtitleList }: SubtitleListProps) => {
   const [, setSearchParams] = useSearchParams();
 
-  if (!subtitleList || subtitleList.length === 0) {
-    return <p>No fulltext results found.</p>;
-  }
-
   return (
-    <>
-      {subtitleList.map(subtitle => {
+    <ul className="subtitle-results">
+      {subtitleList?.map(subtitle => {
+        const start = withoutFraction(subtitle.subtitle_start);
+        const moment = Routes.VideoAtTimestamp(subtitle.youtube_id, start);
         return (
-          <div className="video-item list">
-            <a
-              onClick={() => {
+          <li key={subtitle.subtitle_fragment_id}>
+            <Link
+              to={moment}
+              className="video-thumb"
+              aria-label={`Play ${subtitle.title} from ${start}`}
+              onClick={event => {
+                // let the browser open a new tab or window when asked to
+                if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                event.preventDefault();
                 setSearchParams(params => {
-                  params.set('videoId', subtitle.youtube_id);
-                  params.set('t', stripNanoSecs(subtitle.subtitle_start) || '00:00:00');
-
-                  return params;
+                  const next = new URLSearchParams(params);
+                  next.set('videoId', subtitle.youtube_id);
+                  next.set('t', start);
+                  return next;
                 });
               }}
             >
-              <div className="video-thumb-wrap list">
-                <div className="video-thumb">
-                  <VideoThumbnail videoThumbUrl={subtitle.vid_thumb_url} />
-                </div>
-                <div className="video-play">
-                  <img src={iconPlay} alt="play-icon" />
-                </div>
-              </div>
-            </a>
-            <div className="video-desc list">
-              <div>
-                <Link to={Routes.Channel(subtitle.subtitle_channel_id)}>
-                  <h3>{subtitle.subtitle_channel}</h3>
-                </Link>
-                <Link
-                  className="video-more"
-                  to={Routes.VideoAtTimestamp(
-                    subtitle.youtube_id,
-                    stripNanoSecs(subtitle.subtitle_start) || '00:00:00',
-                  )}
-                >
-                  <h2>{subtitle.title}</h2>
-                </Link>
-              </div>
-              <p>
-                {stripNanoSecs(subtitle.subtitle_start)} - {stripNanoSecs(subtitle.subtitle_end)}
-              </p>
-              <p>
+              <VideoThumbnail videoThumbUrl={subtitle.vid_thumb_url} />
+              <span className="video-play">
+                <Icon name="play" size={28} />
+              </span>
+              <span className="ux-duration">{start}</span>
+            </Link>
+            <div>
+              <p className="subtitle-line">
                 <Linkify ignoreLineBreak>{subtitle.subtitle_line}</Linkify>
               </p>
-              <span className="settings-current">Score: {subtitle._score}</span>
+              <p className="video-title">
+                <Link to={moment}>{subtitle.title}</Link>
+              </p>
+              <p className="video-meta">
+                <Link to={Routes.Channel(subtitle.subtitle_channel_id)}>
+                  {subtitle.subtitle_channel}
+                </Link>
+                <span>
+                  {start}–{withoutFraction(subtitle.subtitle_end)}
+                </span>
+              </p>
             </div>
-          </div>
+          </li>
         );
       })}
-    </>
+    </ul>
   );
 };
 

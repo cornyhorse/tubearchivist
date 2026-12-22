@@ -12,11 +12,7 @@ import VideoList from '../components/VideoList';
 import { ChannelType } from './Channels';
 import { OutletContextType } from './Base';
 import Filterbar from '../components/Filterbar';
-import {
-  ViewStyleNames,
-  ViewStyleNamesType,
-  ViewStylesEnum,
-} from '../configuration/constants/ViewStyle';
+import { ViewStyleNames, ViewStyleNamesType } from '../configuration/constants/ViewStyle';
 import ScrollToTopOnNavigate from '../components/ScrollToTop';
 import EmbeddableVideoPlayer from '../components/EmbeddableVideoPlayer';
 import { SponsorBlockType } from './Video';
@@ -24,6 +20,7 @@ import { useUserConfigStore } from '../stores/UserConfigStore';
 import { ApiResponseType } from '../functions/APIClient';
 import { useFilterBarTempConf } from '../stores/FilterbarTempConf';
 import { HideWatchedName, HideWatchedType } from '../configuration/constants/HideWatched';
+import useIsAdmin from '../functions/useIsAdmin';
 import useHomeLayout, { HOME_LAYOUTS } from '../functions/useHomeLayout';
 import { FilterChips } from '../components/ux/Controls';
 import loadRecentVideos from '../api/loader/loadRecentVideos';
@@ -149,7 +146,7 @@ const RecentHome = () => {
     <>
       <title>TubeArchivist</title>
       <ScrollToTopOnNavigate />
-      <div className="boxed-content ux-wide">
+      <div className="boxed-content">
         <div className="title-split">
           <div className="title-bar">
             <h1>{HOME_LAYOUTS.find(item => item.value === layout)?.label}</h1>
@@ -172,6 +169,7 @@ const Home = () => {
 };
 
 const ClassicHome = () => {
+  const isAdmin = useIsAdmin();
   const { userConfig } = useUserConfigStore();
   const { currentPage, setCurrentPage } = useOutletContext() as OutletContextType;
   const [searchParams] = useSearchParams();
@@ -193,12 +191,8 @@ const ClassicHome = () => {
   const pagination = videoResponseData?.paginate;
   const continueVideos = continueVideoResponseData?.data;
 
-  const hasVideos = videoResponseData?.data?.length !== 0;
-
-  const isGridView = userConfig.view_style_home === ViewStylesEnum.Grid || ViewStylesEnum.Table;
-  const gridView = isGridView ? `boxed-${userConfig.grid_items}` : '';
-  const gridViewGrid = isGridView ? `grid-${userConfig.grid_items}` : '';
-  const isTableView = userConfig.view_style_home === ViewStylesEnum.Table;
+  const isFiltered =
+    userConfig.hide_watched !== null || Boolean(userConfig.vid_type_filter) || filterHeight !== '';
 
   useEffect(() => {
     (async () => {
@@ -220,8 +214,7 @@ const ClassicHome = () => {
         const continueVideoResponse = await loadVideoListByFilter({ watch: 'continue' });
         setContinueVideoResponse(continueVideoResponse);
       } catch (error) {
-        console.log('Server error on continue vids?');
-        console.error(error);
+        console.error('could not load continue watching', error);
       }
 
       setVideoReponse(videos);
@@ -247,25 +240,21 @@ const ClassicHome = () => {
 
       <EmbeddableVideoPlayer videoId={videoId} />
 
-      <div className={`boxed-content ${gridView}`}>
-        {continueVideos && continueVideos.length > 0 && !isTableView && (
-          <>
-            <div className="title-bar">
-              <h1>Continue Watching</h1>
-            </div>
-            <div className={`video-list ${userConfig.view_style_home} ${gridViewGrid}`}>
-              <VideoList
-                videoList={continueVideos}
-                viewStyle={userConfig.view_style_home}
-                refreshVideoList={setRefreshVideoList}
-              />
-            </div>
-          </>
+      <div className="boxed-content">
+        {continueVideos && continueVideos.length > 0 && (
+          <section className="video-row" aria-labelledby="continue-watching">
+            <h2 id="continue-watching">Continue watching</h2>
+            <VideoList
+              videoList={continueVideos}
+              viewStyle="grid"
+              refreshVideoList={setRefreshVideoList}
+            />
+          </section>
         )}
 
         <div className="title-split">
           <div className="title-bar">
-            <h1>Recent Videos</h1>
+            <h1>Recent videos</h1>
           </div>
           <HomeLayoutPicker />
         </div>
@@ -275,23 +264,24 @@ const ClassicHome = () => {
           hideWatched={HideWatchedName.Home as HideWatchedType}
           showTypeFilter={true}
         />
-      </div>
 
-      <div className={`boxed-content ${gridView}`}>
-        <div className={`video-list ${userConfig.view_style_home} ${gridViewGrid}`}>
+        {videoList?.length === 0 && !isFiltered ? (
+          <p className="ux-empty-state">
+            No videos yet. Subscribe to a channel under <Link to={Routes.Channels}>Channels</Link>
+            {isAdmin && (
+              <>
+                , or paste a link under <Link to={Routes.Downloads}>Found videos</Link>
+              </>
+            )}
+            .
+          </p>
+        ) : (
           <VideoList
             videoList={videoList}
             viewStyle={userConfig.view_style_home}
             refreshVideoList={setRefreshVideoList}
           />
-          {!hasVideos && (
-            <p>
-              If you've already added a channel or playlist, try going to the{' '}
-              <Link to={Routes.Downloads}>downloads page</Link> to start the scan and download
-              tasks.
-            </p>
-          )}
-        </div>
+        )}
       </div>
 
       {pagination && (

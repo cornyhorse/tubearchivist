@@ -76,6 +76,22 @@ def test_list(client):
     assert response.data["paginate"]["total_hits"] == 3
 
 
+def test_list_duration(client):
+    """total length of the downloaded videos only"""
+    add_videos("vid00000001", "vid00000002")
+    Playlist.save_doc(
+        playlist_doc(PL, ["vid00000001", "vid00000002", "vidNotLoaded"])
+    )
+    Playlist.save_doc(
+        playlist_doc("PLnone", ["vidNotLoaded"], playlist_name="Zero")
+    )
+
+    data = client.get(LIST).data["data"]
+
+    by_id = {i["playlist_id"]: i.get("playlist_duration_str") for i in data}
+    assert by_id == {PL: "20s", "PLnone": None}
+
+
 @pytest.mark.parametrize(
     "params, expected",
     [

@@ -1,6 +1,7 @@
+import apiFailure from '../functions/apiFailure';
 import { useCallback, useEffect, useState } from 'react';
 import Notifications from '../components/Notifications';
-import PaginationDummy from '../components/PaginationDummy';
+import ConfirmDialog from '../components/ux/ConfirmDialog';
 import SettingsNavigation from '../components/SettingsNavigation';
 import SettingsSection from '../components/settings/SettingsSection';
 import { SettingRow } from '../components/settings/SettingField';
@@ -13,6 +14,7 @@ import MediaServerSettings from '../components/settings/MediaServerSettings';
 const SettingsMediaServer = () => {
   const { config, save } = useAppSettings();
   const [token, setToken] = useState<string>();
+  const [confirmToken, setConfirmToken] = useState(false);
   const [showToken, setShowToken] = useState(false);
 
   const reloadToken = useCallback(async () => {
@@ -28,7 +30,7 @@ const SettingsMediaServer = () => {
   return (
     <>
       <title>TA | Media server</title>
-      <div className="boxed-content">
+      <div className="boxed-content readable">
         <SettingsNavigation />
         <Notifications pageName={'all'} />
         <div className="title-bar">
@@ -59,13 +61,9 @@ const SettingsMediaServer = () => {
                   type="button"
                   className="danger-button"
                   title="Makes a new token; apps using the old one stop working"
-                  onClick={async () => {
-                    await deleteApiToken();
-                    setShowToken(false);
-                    reloadToken();
-                  }}
+                  onClick={() => setConfirmToken(true)}
                 >
-                  Replace token
+                  Replace token…
                 </button>
               )}
             </div>
@@ -80,7 +78,29 @@ const SettingsMediaServer = () => {
           onSave={save}
         />
       </div>
-      <PaginationDummy />
+      {confirmToken && (
+        <ConfirmDialog
+          title="Replace the API token?"
+          onClose={() => setConfirmToken(false)}
+          choices={[
+            {
+              label: 'Replace token',
+              danger: true,
+              run: async () => {
+                const result = await deleteApiToken();
+                if (apiFailure(result) !== null) return result;
+                setShowToken(false);
+                reloadToken();
+              },
+            },
+          ]}
+        >
+          <p>
+            Every app and script that uses the current token stops working until you give it the new
+            one.
+          </p>
+        </ConfirmDialog>
+      )}
     </>
   );
 };

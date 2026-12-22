@@ -67,6 +67,14 @@ const APIClient = async <T>(
   }
 
   if (response.status === 403) {
+    // signed in, but not allowed to do this: an error to show, not a reason to sign out
+    const detail = await response
+      .json()
+      .then(data => String(data?.detail ?? ''))
+      .catch(() => '');
+    if (/permission/i.test(detail)) {
+      throw { status: response.status, message: detail } as ApiError;
+    }
     logOut();
     window.location.href = Routes.Login;
     throw new Error('Forbidden: Access denied.');

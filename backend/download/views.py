@@ -55,11 +55,8 @@ class DownloadApiListView(ApiBaseView):
             channel_id=validated_data.get("channel"),
             vid_type=validated_data.get("vid_type"),
             error=validated_data.get("error"),
+            search=validated_data.get("q"),
         )
-        search_query = validated_data.get("q")
-        if search_query:
-            queue = queue.filter(title__icontains=search_query)
-
         queue = queue.with_channel_indexed().queue_order()
         self.get_document_list(request, "ta_download", queue)
         serializer = DownloadListSerializer(self.response)
@@ -139,6 +136,7 @@ class DownloadApiListView(ApiBaseView):
             vid_type=validated_query.get("vid_type"),
             new_status=validated_data["status"],
             error=validated_query.get("error"),
+            search=validated_query.get("q"),
         )
 
         if new_status == "priority":
@@ -166,15 +164,11 @@ class DownloadApiListView(ApiBaseView):
         query_filter = validated_query["filter"]
         channel = validated_query.get("channel")
         vid_type = validated_query.get("vid_type")
-        message = f"delete queue by status: {query_filter}"
-        if channel:
-            message += f" - filter by channel: {channel}"
-        if vid_type:
-            message += f" - filter by vid_type: {vid_type}"
-
-        print(message)
+        error = validated_query.get("error")
+        search = validated_query.get("q")
+        print(f"delete queue by filter: {dict(validated_query)}")
         PendingInteract(status=query_filter).delete_bulk(
-            channel_id=channel, vid_type=vid_type
+            channel_id=channel, vid_type=vid_type, error=error, search=search
         )
 
         return Response(status=204)

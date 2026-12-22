@@ -1,111 +1,139 @@
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import Routes from '../configuration/routes/RouteList';
-import { VideoType } from '../pages/Home';
-import { ViewStylesType } from '../configuration/constants/ViewStyle';
+import { StreamType, VideoType } from '../pages/Home';
 import humanFileSize from '../functions/humanFileSize';
+import formatDate from '../functions/formatDates';
 import { FileSizeUnits } from '../api/actions/updateUserConfig';
 import { useUserConfigStore } from '../stores/UserConfigStore';
 import { useVideoSelectionStore } from '../stores/VideoSelectionStore';
-import iconChecked from '/img/icon-seen.svg';
-import iconUnchecked from '/img/icon-unseen.svg';
 import bitsToBytes from '../functions/bitsToBytes';
+import DataTable, { Column } from './ux/DataTable';
+import { WatchedToggle } from './home/VideoBits';
 
-const StreamsTypeEmun = {
-  Video: 'video',
-  Audio: 'audio',
+const FILE_COLUMNS_KEY = 'ta-table-file-details';
+
+const TYPE_NAMES: Record<string, string> = {
+  videos: 'Video',
+  streams: 'Livestream',
+  shorts: 'Short',
 };
 
-type VideoListItemProps = {
-  videoList: VideoType[] | undefined;
-  viewStyle: ViewStylesType;
+const stream = (video: VideoType, type: 'video' | 'audio'): StreamType | undefined =>
+  video.streams?.find(item => item.type === type);
+
+type VideoListItemTableProps = {
+  videoList: VideoType[];
+  refreshVideoList: (refresh: boolean) => void;
 };
 
-const VideoListItemTable = ({ videoList, viewStyle }: VideoListItemProps) => {
+/** videos as a table; codecs and bitrates only on request */
+const VideoListItemTable = ({ videoList, refreshVideoList }: VideoListItemTableProps) => {
   const { userConfig } = useUserConfigStore();
-  const { showSelection, selectedVideoIds, removeVideoId, appendVideoId } =
-    useVideoSelectionStore();
+  const { showSelection, selectedVideoIds, setSelectedVideoIds } = useVideoSelectionStore();
+  const [fileDetails, setFileDetails] = useState(localStorage.getItem(FILE_COLUMNS_KEY) === 'true');
 
   const useSiUnits = userConfig.file_size_unit === FileSizeUnits.Metric;
+  const bitrate = (item: StreamType | undefined) =>
+    item?.bitrate ? `${humanFileSize(bitsToBytes(item.bitrate), useSiUnits)}/s` : '–';
 
-  let pageIds: string[] = [];
-  if (videoList) {
-    pageIds = videoList.map(video => video.youtube_id);
+  const columns: Column<VideoType>[] = [
+    {
+      key: 'title',
+      header: 'Title',
+      className: 'ux-col-title',
+      render: video => <Link to={Routes.Video(video.youtube_id)}>{video.title}</Link>,
+    },
+    {
+      key: 'channel',
+      header: 'Channel',
+      render: video => (
+        <Link to={Routes.Channel(video.channel.channel_id)}>{video.channel.channel_name}</Link>
+      ),
+    },
+    { key: 'published', header: 'Published', render: video => formatDate(video.published) },
+    {
+      key: 'duration',
+      header: 'Length',
+      className: 'ux-num',
+      render: video => video.player.duration_str,
+    },
+    {
+      key: 'watched',
+      header: 'Watched',
+      render: video => (
+        <WatchedToggle
+          key={String(video.player.watched)}
+          video={video}
+          onChanged={() => refreshVideoList(true)}
+        />
+      ),
+    },
+    {
+      key: 'size',
+      header: 'Size',
+      className: 'ux-num',
+      render: video => humanFileSize(video.media_size, useSiUnits),
+    },
+  ];
+
+  if (fileDetails) {
+    columns.push(
+      {
+        key: 'type',
+        header: 'Type',
+        render: video => TYPE_NAMES[video.vid_type] ?? video.vid_type,
+      },
+      {
+        key: 'resolution',
+        header: 'Resolution',
+        className: 'ux-num',
+        render: video => {
+          const item = stream(video, 'video');
+          return item?.width && item?.height ? `${item.width}×${item.height}` : '–';
+        },
+      },
+      {
+        key: 'video',
+        header: 'Video',
+        render: video => {
+          const item = stream(video, 'video');
+          return item ? `${item.codec}, ${bitrate(item)}` : '–';
+        },
+      },
+      {
+        key: 'audio',
+        header: 'Audio',
+        render: video => {
+          const item = stream(video, 'audio');
+          return item ? `${item.codec}, ${bitrate(item)}` : '–';
+        },
+      },
+    );
   }
 
-  const anySelected = pageIds.some(id => selectedVideoIds.includes(id));
-
-  const handleToggleAllCheck = () => {
-    if (anySelected) {
-      pageIds.forEach(id => removeVideoId(id));
-    } else {
-      pageIds.forEach(id => appendVideoId(id));
-    }
-  };
-
   return (
-    <div className={`video-item ${viewStyle}`}>
-      <table>
-        <thead>
-          <tr>
-            {showSelection && (
-              <th>
-                <img
-                  src={anySelected ? iconChecked : iconUnchecked}
-                  className="video-item-select"
-                  onClick={handleToggleAllCheck}
-                />
-              </th>
-            )}
-            <th>Title</th>
-            <th>Channel</th>
-            <th>Type</th>
-            <th>Resolution</th>
-            <th>Media size</th>
-            <th>Video codec</th>
-            <th>Video bitrate</th>
-            <th>Audio codec</th>
-            <th>Audio bitrate</th>
-          </tr>
-        </thead>
-
-        <tbody>
-          {videoList?.map(({ youtube_id, title, channel, vid_type, media_size, streams }) => {
-            const videoStream = streams?.find(s => s.type === StreamsTypeEmun.Video);
-            const audioStream = streams?.find(s => s.type === StreamsTypeEmun.Audio);
-
-            return (
-              <tr key={youtube_id}>
-                {showSelection && (
-                  <td>
-                    <img
-                      src={selectedVideoIds.includes(youtube_id) ? iconChecked : iconUnchecked}
-                      className="video-item-select"
-                      onClick={() =>
-                        selectedVideoIds.includes(youtube_id)
-                          ? removeVideoId(youtube_id)
-                          : appendVideoId(youtube_id)
-                      }
-                    />
-                  </td>
-                )}
-                <td className="no-nowrap title">
-                  <Link to={Routes.Video(youtube_id)}>{title}</Link>
-                </td>
-                <td className="no-nowrap">
-                  <Link to={Routes.Channel(channel.channel_id)}>{channel.channel_name}</Link>
-                </td>
-                <td>{vid_type}</td>
-                <td>{`${videoStream?.width || '-'}x${videoStream?.height || '-'}`}</td>
-                <td>{humanFileSize(media_size, useSiUnits)}</td>
-                <td>{videoStream?.codec || '-'}</td>
-                <td>{humanFileSize(bitsToBytes(videoStream?.bitrate || 0), useSiUnits)}</td>
-                <td>{audioStream?.codec || '-'}</td>
-                <td>{humanFileSize(bitsToBytes(audioStream?.bitrate || 0), useSiUnits)}</td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+    <div className="video-table">
+      <label className="ux-check">
+        <input
+          type="checkbox"
+          checked={fileDetails}
+          onChange={event => {
+            setFileDetails(event.target.checked);
+            localStorage.setItem(FILE_COLUMNS_KEY, String(event.target.checked));
+          }}
+        />{' '}
+        Show file details
+      </label>
+      <DataTable
+        caption="Videos"
+        rows={videoList}
+        columns={columns}
+        rowKey={video => video.youtube_id}
+        rowLabel={video => video.title}
+        selected={showSelection ? new Set(selectedVideoIds) : undefined}
+        onSelectedChange={showSelection ? next => setSelectedVideoIds(Array.from(next)) : undefined}
+      />
     </div>
   );
 };

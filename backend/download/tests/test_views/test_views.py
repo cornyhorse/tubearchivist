@@ -155,16 +155,49 @@ def test_bulk_update(client, tasks):
         ("filter=pending", ["c"]),
         ("filter=pending&channel=UCother", ["a", "c"]),
         ("filter=pending&vid_type=shorts", ["a", "c"]),
+        ("filter=pending&error=true", ["a", "c"]),
+        ("filter=pending&error=false", ["b", "c"]),
+        ("filter=pending&q=zurich", ["b", "c"]),
+        ("filter=pending&q=zurich&error=true", ["a", "b", "c"]),
     ],
 )
 def test_bulk_delete(client, query, remaining):
-    """delete by status, channel and type"""
-    add("a")
-    add("b", channel_id="UCother", vid_type="shorts")
+    """delete by status, channel, type, error state and search"""
+    add("a", title="Zurich trams")
+    add("b", channel_id="UCother", vid_type="shorts", message="failed")
     add("c", status="ignore")
 
     assert client.delete(f"/api/download/?{query}").status_code == 204
     assert sorted(Download.objects.values_list("pk", flat=True)) == remaining
+
+
+@pytest.mark.parametrize("method", ["delete", "patch"])
+def test_bulk_unknown_filter(client, tasks, method):
+    """a filter the server doesn't know changes nothing"""
+    add("a")
+
+    response = getattr(client, method)(
+        "/api/download/?filter=pending&colour=red",
+        {"status": "ignore"},
+        format="json",
+    )
+    assert response.status_code == 400
+    assert Download.objects.get(pk="a").status == "pending"
+    assert not tasks.download_pending.calls
+
+
+def test_bulk_update_search(client):
+    """bulk update only touches titles that match the search"""
+    add("a", title="Zurich trams")
+    add("b", title="Bern trams")
+
+    client.patch(
+        "/api/download/?filter=pending&q=zurich",
+        {"status": "ignore"},
+        format="json",
+    )
+    assert Download.objects.get(pk="a").status == "ignore"
+    assert Download.objects.get(pk="b").status == "pending"
 
 
 def test_item_get(client):

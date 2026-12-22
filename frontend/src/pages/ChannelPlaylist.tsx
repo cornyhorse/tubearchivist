@@ -1,44 +1,31 @@
-import { useOutletContext, useParams } from 'react-router-dom';
-import PlaylistList from '../components/PlaylistList';
 import { useEffect, useState } from 'react';
-import { OutletContextType } from './Base';
+import { useOutletContext } from 'react-router-dom';
+import { ChannelOutletContextType } from './ChannelBase';
+import PlaylistList from '../components/PlaylistList';
 import Pagination from '../components/Pagination';
 import ScrollToTopOnNavigate from '../components/ScrollToTop';
 import loadPlaylistList, { PlaylistsResponseType } from '../api/loader/loadPlaylistList';
-import iconGridView from '/img/icon-gridview.svg';
-import iconListView from '/img/icon-listview.svg';
-import iconFilter from '/img/icon-filter.svg';
-import { useUserConfigStore } from '../stores/UserConfigStore';
 import updateUserConfig, { UserConfigType } from '../api/actions/updateUserConfig';
+import { useUserConfigStore } from '../stores/UserConfigStore';
 import { ApiResponseType } from '../functions/APIClient';
-import { ViewStylesType, ViewStylesEnum } from '../configuration/constants/ViewStyle';
+import { FilterChips, ViewToggle } from '../components/ux/Controls';
 
 const ChannelPlaylist = () => {
-  const { channelId } = useParams();
   const { userConfig, setUserConfig } = useUserConfigStore();
-  const { currentPage, setCurrentPage } = useOutletContext() as OutletContextType;
+  const { currentPage, setCurrentPage, channel } = useOutletContext() as ChannelOutletContextType;
+  const channelId = channel.channel_id;
 
   const [refreshPlaylists, setRefreshPlaylists] = useState(false);
-  const [showFilterItems, setShowFilterItems] = useState(false);
-
   const [playlistsResponse, setPlaylistsResponse] =
     useState<ApiResponseType<PlaylistsResponseType>>();
 
-  const { data: playlistsResponseData } = playlistsResponse ?? {};
-
-  const playlistList = playlistsResponseData?.data;
-  const pagination = playlistsResponseData?.paginate;
-
-  const viewStyle = userConfig.view_style_playlist;
+  const playlistList = playlistsResponse?.data?.data;
+  const pagination = playlistsResponse?.data?.paginate;
   const showSubedOnly = userConfig.show_subed_only_playlists;
 
-  const handleUserConfigUpdate = async (config: Partial<UserConfigType>) => {
-    const updatedUserConfig = await updateUserConfig(config);
-    const { data: updatedUserConfigData } = updatedUserConfig;
-
-    if (updatedUserConfigData) {
-      setUserConfig(updatedUserConfigData);
-    }
+  const update = async (config: Partial<UserConfigType>) => {
+    const { data } = await updateUserConfig(config);
+    if (data) setUserConfig(data);
   };
 
   useEffect(() => {
@@ -56,68 +43,29 @@ const ChannelPlaylist = () => {
 
   return (
     <>
-      <title>TA | Channel: Playlists</title>
+      <title>{`TA | Channel: Playlists of ${channel.channel_name}`}</title>
       <ScrollToTopOnNavigate />
       <div className="boxed-content">
-        <div className="view-controls">
-          <div className="view-icons">
-            {showFilterItems && (
-              <div>
-                <span>Filter:</span>
-                <select
-                  value={
-                    userConfig.show_subed_only_playlists === null
-                      ? ''
-                      : userConfig.show_subed_only_playlists.toString()
-                  }
-                  onChange={event => {
-                    handleUserConfigUpdate({
-                      show_subed_only_playlists:
-                        event.target.value === '' ? null : event.target.value === 'true',
-                    });
-                    setRefreshPlaylists(true);
-                  }}
-                >
-                  <option value="">All subscribe state</option>
-                  <option value="true">Subscribed only</option>
-                  <option value="false">Unsubscribed only</option>
-                </select>
-              </div>
-            )}
-            <img
-              src={iconFilter}
-              alt="icon filter"
-              onClick={() => setShowFilterItems(!showFilterItems)}
-            />
-            <img
-              src={iconGridView}
-              onClick={() => {
-                handleUserConfigUpdate({
-                  view_style_playlist: ViewStylesEnum.Grid as ViewStylesType,
-                });
-              }}
-              alt="grid view"
-            />
-            <img
-              src={iconListView}
-              onClick={() => {
-                handleUserConfigUpdate({
-                  view_style_playlist: ViewStylesEnum.List as ViewStylesType,
-                });
-              }}
-              alt="list view"
-            />
-          </div>
+        <div className="ux-filterbar">
+          <FilterChips
+            label="Show"
+            options={[
+              { value: 'all', label: 'All' },
+              { value: 'true', label: 'Subscribed' },
+              { value: 'false', label: 'Not subscribed' },
+            ]}
+            value={showSubedOnly === null ? 'all' : String(showSubedOnly)}
+            onChange={value =>
+              update({ show_subed_only_playlists: value === 'all' ? null : value === 'true' })
+            }
+          />
+          <ViewToggle
+            views={['grid', 'list']}
+            value={userConfig.view_style_playlist === 'list' ? 'list' : 'grid'}
+            onChange={view => update({ view_style_playlist: view })}
+          />
         </div>
-      </div>
-
-      <div className={`boxed-content`}>
-        <div className={`playlist-list ${viewStyle}`}>
-          <PlaylistList playlistList={playlistList} setRefresh={setRefreshPlaylists} />
-        </div>
-      </div>
-
-      <div className="boxed-content">
+        <PlaylistList playlistList={playlistList} setRefresh={setRefreshPlaylists} />
         {pagination && <Pagination pagination={pagination} setPage={setCurrentPage} />}
       </div>
     </>

@@ -1,61 +1,80 @@
 import { useState } from 'react';
-import LoadingIndicator from './LoadingIndicator';
+
+type Value = string | number | null;
 
 type InputTextProps = {
   type: 'text' | 'number';
   name: string;
-  value: string | number | null;
+  /** names the field for screen readers when the visible label sits elsewhere */
+  label?: string;
+  value: Value;
   setValue:
     | React.Dispatch<React.SetStateAction<string | null>>
     | React.Dispatch<React.SetStateAction<number | null>>;
-  oldValue: string | number | null;
-  updateCallback: (arg0: string, arg1: string | boolean | number | null) => void;
+  oldValue: Value;
+  updateCallback: (name: string, value: string | boolean | number | null) => Promise<void> | void;
 };
 
-const InputConfig = ({ type, name, value, setValue, oldValue, updateCallback }: InputTextProps) => {
-  const [loading, setLoading] = useState(false);
-  const [success, setSuccess] = useState(false);
+/** a text or number setting with its own Save; says whether it was saved */
+const InputConfig = ({
+  type,
+  name,
+  label,
+  value,
+  setValue,
+  oldValue,
+  updateCallback,
+}: InputTextProps) => {
+  const [status, setStatus] = useState('');
+  const change = setValue as (value: Value) => void;
 
-  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (type === 'number') {
-      const inputValue = e.target.value;
-
-      if (inputValue === '') {
-        setValue(null);
-      } else {
-        const numericValue = Number(inputValue);
-        (setValue as React.Dispatch<React.SetStateAction<number | null>>)(numericValue);
-      }
-    } else {
-      (setValue as React.Dispatch<React.SetStateAction<string | null>>)(e.target.value);
+  const save = async (next: Value) => {
+    setStatus('Saving…');
+    try {
+      await updateCallback(name, next);
+      setStatus('Saved');
+      setTimeout(() => setStatus(''), 3000);
+    } catch (error) {
+      setStatus(`Not saved: ${(error as { message?: string })?.message ?? 'something went wrong'}`);
     }
   };
 
-  const handleUpdate = async (name: string, value: string | boolean | number | null) => {
-    setLoading(true);
-    setSuccess(false);
-    updateCallback(name, value);
-    setLoading(false);
-    setSuccess(true);
-    setTimeout(() => setSuccess(false), 3000);
-  };
-
   return (
-    <div>
-      <input type={type} name={name} value={value ?? ''} onChange={handleChange} />
-      <div className="button-box">
-        {value !== null && value !== oldValue && (
-          <>
-            <button onClick={() => handleUpdate(name, value)}>Update</button>
-            {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
-            <button onClick={() => setValue(oldValue as any)}>Cancel</button>
-          </>
-        )}
-        {oldValue !== null && <button onClick={() => handleUpdate(name, null)}>reset</button>}
-        {loading && <LoadingIndicator />}
-        {success && <span>✅</span>}
-      </div>
-    </div>
+    <form
+      className="ux-inline-form"
+      onSubmit={event => {
+        event.preventDefault();
+        if (value !== null && value !== oldValue) save(value);
+      }}
+    >
+      <input
+        type={type}
+        name={name}
+        aria-label={label ?? name.replaceAll('_', ' ')}
+        value={value ?? ''}
+        onChange={event => {
+          const text = event.target.value;
+          if (type === 'number') change(text === '' ? null : Number(text));
+          else change(text);
+        }}
+      />
+      {value !== null && value !== oldValue && (
+        <>
+          <button type="submit">Save</button>
+          <button type="button" className="ux-link-button" onClick={() => change(oldValue)}>
+            Cancel
+          </button>
+        </>
+      )}
+      {oldValue !== null && (
+        <button type="button" className="ux-link-button" onClick={() => save(null)}>
+          Use the default
+        </button>
+      )}
+      <span role="status" className="ux-muted">
+        {status}
+      </span>
+    </form>
   );
 };
 

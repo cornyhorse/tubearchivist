@@ -15,17 +15,15 @@ const SettingsNavigation = () => {
   const isAdmin = useIsAdmin();
 
   return (
-    <nav className="info-box-item child-page-nav ux-settings-nav" aria-label="Settings">
+    <nav className="page-tabs" aria-label="Settings">
       <NavLink to={Routes.SettingsDashboard} end>
-        <h3>Dashboard</h3>
+        Dashboard
       </NavLink>
-      <NavLink to={Routes.SettingsUser}>
-        <h3>User</h3>
-      </NavLink>
+      <NavLink to={Routes.SettingsUser}>Your preferences</NavLink>
       {isAdmin &&
         ADMIN_PAGES.map(page => (
           <NavLink key={page.to} to={page.to}>
-            <h3>{page.label}</h3>
+            {page.label}
           </NavLink>
         ))}
     </nav>

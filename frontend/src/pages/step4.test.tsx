@@ -111,7 +111,10 @@ describe('FoundVideos', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: 'Select all on this page' }));
     fireEvent.click(screen.getByRole('button', { name: 'Select all 250 matching' }));
     expect(screen.getByText('250 videos selected')).toBeTruthy();
+    clientMock.foundAction.mockClear();
     fireEvent.click(screen.getByRole('button', { name: 'Forget 250' }));
+    expect(clientMock.foundAction).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Forget 250 videos' }));
     await waitFor(() =>
       expect(clientMock.foundAction).toHaveBeenLastCalledWith({
         action: 'forget',
@@ -214,6 +217,7 @@ describe('FoundVideos', () => {
     await waitFor(() => expect(task).toHaveBeenCalledWith('update_subscribed'));
 
     fireEvent.click(screen.getByRole('button', { name: /Download all allowed/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Download 250 videos' }));
     await waitFor(() =>
       expect(clientMock.foundAction).toHaveBeenLastCalledWith({
         action: 'download',
@@ -222,8 +226,12 @@ describe('FoundVideos', () => {
     );
     await waitFor(() => expect(screen.getByText('5 downloads queued.')).toBeTruthy());
 
+    clientMock.previewAdd.mockResolvedValue(ok({ items: [previewItem()], errors: [] }));
+    fireEvent.change(screen.getByLabelText('Add by link'), { target: { value: 'some-link' } });
     fireEvent.click(screen.getByRole('button', { name: /^Add…/ }));
     expect(screen.getByRole('dialog')).toBeTruthy();
+    await waitFor(() => expect(clientMock.previewAdd).toHaveBeenCalled());
+    expect((screen.getAllByRole('textbox').at(-1) as HTMLTextAreaElement).value).toBe('some-link');
   });
 });
 

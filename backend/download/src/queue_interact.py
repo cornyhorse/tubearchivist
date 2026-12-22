@@ -14,10 +14,20 @@ class PendingInteract:
         """delete single item from pending"""
         Download.objects.filter(youtube_id=self.youtube_id).delete()
 
-    def delete_bulk(self, channel_id: str | None, vid_type: str | None):
+    def delete_bulk(
+        self,
+        channel_id: str | None,
+        vid_type: str | None,
+        error: bool | None = None,
+        search: str | None = None,
+    ):
         """delete all matching item by status"""
         Download.objects.matching(
-            status=self.status, channel_id=channel_id, vid_type=vid_type
+            status=self.status,
+            channel_id=channel_id,
+            vid_type=vid_type,
+            error=error,
+            search=search,
         ).delete()
 
     def update_bulk(
@@ -26,6 +36,7 @@ class PendingInteract:
         vid_type: str | None,
         new_status: str,
         error: bool | None = None,
+        search: str | None = None,
     ):
         """update status in bulk"""
         Download.objects.matching(
@@ -33,6 +44,7 @@ class PendingInteract:
             channel_id=channel_id,
             vid_type=vid_type,
             error=error,
+            search=search,
         ).set_status(new_status)
 
     def update_status(self):

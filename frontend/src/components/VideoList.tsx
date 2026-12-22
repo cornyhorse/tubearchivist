@@ -1,3 +1,5 @@
+import { CSSProperties } from 'react';
+import { useUserConfigStore } from '../stores/UserConfigStore';
 import { ViewStylesEnum, ViewStylesType } from '../configuration/constants/ViewStyle';
 import { VideoType } from '../pages/Home';
 import VideoListItem from './VideoListItem';
@@ -21,19 +23,24 @@ const VideoList = ({
   allowInlinePlay = true,
   refreshVideoList,
 }: VideoListProps) => {
+  const { userConfig } = useUserConfigStore();
+
   if (!videoList) {
     return <LoadingIndicator />;
   }
   if (videoList.length === 0) {
-    return <h2>No videos found...</h2>;
+    return <p className="ux-empty-state">No videos match.</p>;
   }
 
   if (viewStyle === ViewStylesEnum.Table) {
-    return <VideoListItemTable videoList={videoList} viewStyle={viewStyle} />;
+    return <VideoListItemTable videoList={videoList} refreshVideoList={refreshVideoList} />;
   }
 
   return (
-    <>
+    <div
+      className={`video-list ${viewStyle}`}
+      style={{ '--per-row': userConfig.grid_items || 3 } as CSSProperties}
+    >
       {videoList.map(video => {
         return (
           <VideoListItem
@@ -47,7 +54,7 @@ const VideoList = ({
           />
         );
       })}
-    </>
+    </div>
   );
 };
 

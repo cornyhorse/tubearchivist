@@ -69,7 +69,7 @@ const VideoChoices = ({ youtubeId }: { youtubeId: string }) => {
   };
 
   return (
-    <div className="description-box ux-video-choices">
+    <div className="ux-panel ux-video-choices">
       <h2>Downloads and Emby</h2>
       <p>
         {override === 'download' && 'You chose to always download this video.'}

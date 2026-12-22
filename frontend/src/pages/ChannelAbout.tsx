@@ -1,449 +1,311 @@
-import { useNavigate, useOutletContext, useParams } from 'react-router-dom';
-import ChannelOverview from '../components/ChannelOverview';
-import { useEffect, useState } from 'react';
-import loadChannelById, { ChannelResponseType } from '../api/loader/loadChannelById';
+import { ReactNode, useState } from 'react';
+import { useNavigate, useOutletContext } from 'react-router-dom';
+import { ChannelOutletContextType } from './ChannelBase';
 import Linkify from '../components/Linkify';
 import deleteChannel from '../api/actions/deleteChannel';
 import Routes from '../configuration/routes/RouteList';
 import queueReindex, { ReindexType, ReindexTypeEnum } from '../api/actions/queueReindex';
 import formatDate from '../functions/formatDates';
-import PaginationDummy from '../components/PaginationDummy';
-import Button from '../components/Button';
 import updateChannelOverwrites from '../api/actions/updateChannelOverwrite';
+import apiFailure from '../functions/apiFailure';
 import useIsAdmin from '../functions/useIsAdmin';
 import InputConfig from '../components/InputConfig';
 import ToggleConfig from '../components/ToggleConfig';
-import { useUserConfigStore } from '../stores/UserConfigStore';
-import { ApiResponseType } from '../functions/APIClient';
 import DownloadRuleForm from '../components/DownloadRuleForm';
 import EmbyNumberingSelect from '../components/EmbyNumberingSelect';
+import ConfirmDialog from '../components/ux/ConfirmDialog';
+import ExpandableText from '../components/ux/ExpandableText';
+import { SettingRow } from '../components/settings/SettingField';
 
-export type ChannelBaseOutletContextType = {
-  currentPage: number;
-  setCurrentPage: (page: number) => void;
-  startNotification: boolean;
-  setStartNotification: (status: boolean) => void;
+type OverwriteValue = string | boolean | number | null;
+
+type OverwriteFieldProps = {
+  type: 'text' | 'number';
+  name: string;
+  label: string;
+  help: ReactNode;
+  danger?: boolean;
+  saved: string | number | null;
+  onSave: (name: string, value: OverwriteValue) => Promise<void>;
 };
 
-export type OutletContextType = {
-  currentPage: number;
-  setCurrentPage: (page: number) => void;
-};
-
-type ChannelAboutParams = {
-  channelId: string;
+/** one setting that replaces the general one for this channel; empty uses the general one */
+const OverwriteField = ({
+  type,
+  name,
+  label,
+  help,
+  danger,
+  saved,
+  onSave,
+}: OverwriteFieldProps) => {
+  const [value, setValue] = useState(saved);
+  return (
+    <SettingRow
+      label={label}
+      help={help}
+      danger={danger}
+      effect={saved === null ? 'Uses the general setting.' : undefined}
+    >
+      <InputConfig
+        type={type}
+        name={name}
+        label={label}
+        value={value}
+        setValue={setValue as React.Dispatch<React.SetStateAction<string | null>>}
+        oldValue={saved}
+        updateCallback={async (key, next) => {
+          await onSave(key, next);
+          setValue(next as string | number | null);
+        }}
+      />
+    </SettingRow>
+  );
 };
 
 const ChannelAbout = () => {
-  const { channelId } = useParams() as ChannelAboutParams;
-  const { userConfig } = useUserConfigStore();
-  const { setStartNotification } = useOutletContext() as ChannelBaseOutletContextType;
+  const { channel, reloadChannel, setStartNotification } =
+    useOutletContext() as ChannelOutletContextType;
   const navigate = useNavigate();
   const isAdmin = useIsAdmin();
-
-  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
-  const [descriptionExpanded, setDescriptionExpanded] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [reindex, setReindex] = useState(false);
-  const [refresh, setRefresh] = useState(true);
 
-  const [channelResponse, setChannelResponse] = useState<ApiResponseType<ChannelResponseType>>();
-
-  const [downloadFormat, setDownloadFormat] = useState<string | null>(null);
-  const [autoDeleteAfter, setAutoDeleteAfter] = useState<number | null>(null);
-  const [indexPlaylists, setIndexPlaylists] = useState(false);
-  const [enableSponsorblock, setEnableSponsorblock] = useState<boolean | null>(null);
-  const [pageSizeVideo, setPageSizeVideo] = useState<number | null>(null);
-  const [pageSizeShorts, setPageSizeShorts] = useState<number | null>(null);
-  const [pageSizeStreams, setPageSizeStreams] = useState<number | null>(null);
-
-  const { data: channelResponseData } = channelResponse ?? {};
-
-  const channel = channelResponseData;
-
-  useEffect(() => {
-    (async () => {
-      if (refresh) {
-        const channelResponse = await loadChannelById(channelId);
-        const { data: channelResponseData } = channelResponse;
-
-        setChannelResponse(channelResponse);
-        setDownloadFormat(channelResponseData?.channel_overwrites?.download_format ?? null);
-        setAutoDeleteAfter(channelResponseData?.channel_overwrites?.autodelete_days ?? null);
-        setIndexPlaylists(channelResponseData?.channel_overwrites?.index_playlists ?? false);
-        setEnableSponsorblock(
-          channelResponseData?.channel_overwrites?.integrate_sponsorblock ?? null,
-        );
-        setPageSizeVideo(
-          channelResponseData?.channel_overwrites?.subscriptions_channel_size ?? null,
-        );
-        setPageSizeShorts(
-          channelResponseData?.channel_overwrites?.subscriptions_shorts_channel_size ?? null,
-        );
-        setPageSizeStreams(
-          channelResponseData?.channel_overwrites?.subscriptions_live_channel_size ?? null,
-        );
-
-        setRefresh(false);
-      }
-    })();
-  }, [refresh, channelId]);
-
-  const handleUpdateConfig = async (
-    configKey: string,
-    configValue: string | boolean | number | null,
-  ) => {
-    if (!channel) return;
-    await updateChannelOverwrites(channel.channel_id, configKey, configValue);
-    setRefresh(true);
-  };
-
-  const handleToggleSponsorBlock = async (isEnabled: boolean) => {
-    if (isEnabled) {
-      setEnableSponsorblock(true);
-      await handleUpdateConfig('integrate_sponsorblock', false);
-    } else {
-      await handleUpdateConfig('integrate_sponsorblock', null);
-      setEnableSponsorblock(null);
-    }
-  };
-
-  if (!channel) {
-    return 'Channel not found!';
-  }
-
+  const channelId = channel.channel_id;
+  const overwrites = channel.channel_overwrites;
   const archived = channel.source === 'archive';
+  const sponsorBlock = overwrites?.integrate_sponsorblock ?? null;
+
+  const saveOverwrite = async (key: string, value: OverwriteValue) => {
+    await updateChannelOverwrites(channelId, key, value);
+    reloadChannel();
+  };
+
+  const refreshMetadata = async (withVideos: boolean) => {
+    await queueReindex([channelId], ReindexTypeEnum.channel as ReindexType, withVideos);
+    setReindex(true);
+    setStartNotification(true);
+  };
 
   return (
     <>
       <title>{`TA | Channel: About ${channel.channel_name}`}</title>
-      <div className="boxed-content">
-        <div className="info-box info-box-3">
-          <ChannelOverview
-            channelId={channel.channel_id}
-            channelname={channel.channel_name}
-            channelSubs={channel.channel_subs}
-            channelSubscribed={channel.channel_subscribed}
-            channelThumbUrl={channel.channel_thumb_url}
-            archived={archived}
-            setRefresh={setRefresh}
-          />
-
-          <div className="info-box-item">
-            <div>
-              {!archived && <p>Last refreshed: {formatDate(channel.channel_last_refresh)}</p>}
-              {archived && <p>Source: archived files</p>}
-              {!archived && channel.channel_active && (
-                <p>
-                  Youtube:{' '}
+      <div className="boxed-content readable" key={channelId}>
+        <section className="ux-panel" aria-label="Description">
+          {channel.channel_description ? (
+            <ExpandableText>
+              <Linkify>{channel.channel_description}</Linkify>
+            </ExpandableText>
+          ) : (
+            <p className="ux-muted">This channel has no description.</p>
+          )}
+          {channel.channel_tags && channel.channel_tags.length > 0 && (
+            <ul className="tag-list" aria-label="Tags">
+              {channel.channel_tags.map(tag => (
+                <li key={tag}>{tag}</li>
+              ))}
+            </ul>
+          )}
+          <p className="video-facts">
+            {archived ? (
+              <span>From files you added</span>
+            ) : (
+              <>
+                {channel.channel_active ? (
                   <a
-                    href={`https://www.youtube.com/channel/${channel.channel_id}`}
+                    href={`https://www.youtube.com/channel/${channelId}`}
                     target="_blank"
                     rel="noopener noreferrer"
                   >
-                    Active
+                    Open on YouTube
                   </a>
-                </p>
-              )}
-              {!archived && !channel.channel_active && <p>Youtube: Deactivated</p>}
-            </div>
-          </div>
-
-          <div className="info-box-item">
-            <div>
-              {isAdmin && (
-                <>
-                  <div className="button-box">
-                    {!showDeleteConfirm && (
-                      <Button
-                        label="Delete Channel"
-                        id="delete-item"
-                        onClick={() => setShowDeleteConfirm(!showDeleteConfirm)}
-                      />
-                    )}
-
-                    {showDeleteConfirm && (
-                      <div className="delete-confirm">
-                        <span>Delete {channel.channel_name} including all videos? </span>
-
-                        <Button
-                          label="Delete"
-                          className="danger-button"
-                          onClick={async () => {
-                            await deleteChannel(channelId);
-                            navigate(Routes.Channels);
-                          }}
-                        />
-
-                        <Button
-                          label="Cancel"
-                          onClick={() => setShowDeleteConfirm(!showDeleteConfirm)}
-                        />
-                      </div>
-                    )}
-                  </div>
-                  <br></br>
-                  {reindex && <p>Reindex scheduled</p>}
-                  {!reindex && !archived && (
-                    <div id="reindex-button" className="button-box">
-                      <Button
-                        label="Reindex"
-                        title={`Reindex Channel ${channel.channel_name}`}
-                        onClick={async () => {
-                          await queueReindex([channelId], ReindexTypeEnum.channel as ReindexType);
-
-                          setReindex(true);
-                          setStartNotification(true);
-                        }}
-                      />{' '}
-                      <Button
-                        label="Reindex Videos"
-                        title={`Reindex Videos of ${channel.channel_name}`}
-                        onClick={async () => {
-                          await queueReindex(
-                            [channelId],
-                            ReindexTypeEnum.channel as ReindexType,
-                            true,
-                          );
-
-                          setReindex(true);
-                          setStartNotification(true);
-                        }}
-                      />
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {channel.channel_description && (
-          <div className="description-box">
-            <p
-              id={descriptionExpanded ? 'text-expand-expanded' : 'text-expand'}
-              className="description-text"
-            >
-              <Linkify>{channel.channel_description}</Linkify>
-            </p>
-
-            <Button
-              label="Show more"
-              id="text-expand-button"
-              onClick={() => setDescriptionExpanded(!descriptionExpanded)}
-            />
-          </div>
-        )}
-
-        {channel?.channel_tags && channel.channel_tags.length > 0 && (
-          <div className="description-box">
-            <div className="video-tag-box">
-              {channel.channel_tags.map(tag => {
-                return (
-                  <span key={tag} className="video-tag">
-                    {tag}
-                  </span>
-                );
-              })}
-            </div>
-          </div>
-        )}
+                ) : (
+                  <span>No longer on YouTube</span>
+                )}
+                <span>Metadata refreshed {formatDate(channel.channel_last_refresh)}</span>
+              </>
+            )}
+          </p>
+        </section>
 
         {isAdmin && !archived && (
-          <div className="info-box">
-            <div className="info-box-item">
-              <h2>Channel Customization</h2>
-              {userConfig.show_help_text && (
-                <div className="help-text">
-                  <ul>
-                    <li>Overwrite the download format over the format set globally.</li>
-                    <li>Autodelete watched after x days overwrites the global setting.</li>
-                    <li>
-                      Indexing playlists indexes all playlists from that channel.
-                      <ul>
-                        <li>
-                          Only activate that for channels you care about the playlists. This is
-                          slow.
-                        </li>
-                        <li>
-                          More details{' '}
-                          <a target="_blank" href="https://docs.tubearchivist.com/channels/#about">
-                            here
-                          </a>
-                          .
-                        </li>
-                      </ul>
-                    </li>
-                    <li>
-                      Once you click on <i>Configure</i>, this will activate sponsorblock settings.
-                    </li>
-                  </ul>
-                </div>
-              )}
-              <div className="settings-box-wrapper">
-                <div>
-                  <p>Download Format</p>
-                </div>
-                <InputConfig
-                  type="text"
-                  name="download_format"
-                  value={downloadFormat}
-                  setValue={setDownloadFormat}
-                  oldValue={channel.channel_overwrites?.download_format ?? null}
-                  updateCallback={handleUpdateConfig}
-                />
-              </div>
-              <div className="settings-box-wrapper">
-                <div>
-                  <p>
-                    <span className="danger-zone">Danger Zone</span>: Auto delete watched
-                  </p>
-                </div>
-                <InputConfig
-                  type="number"
-                  name="autodelete_days"
-                  value={autoDeleteAfter}
-                  setValue={setAutoDeleteAfter}
-                  oldValue={channel.channel_overwrites?.autodelete_days ?? null}
-                  updateCallback={handleUpdateConfig}
-                />
-              </div>
-              <div className="settings-box-wrapper">
-                <div>
-                  <p>Index playlists</p>
-                </div>
+          <>
+            <section className="ux-settings-section" aria-labelledby="channel-downloads">
+              <h2 id="channel-downloads">Downloads from this channel</h2>
+              <OverwriteField
+                type="text"
+                name="download_format"
+                label="Download format"
+                help="Used for this channel instead of the general format."
+                saved={overwrites?.download_format ?? null}
+                onSave={saveOverwrite}
+              />
+              <SettingRow
+                label="Keep track of all its playlists"
+                help="Adds every playlist of this channel to the archive. Slow for channels with many playlists."
+              >
                 <ToggleConfig
                   name="index_playlists"
-                  value={indexPlaylists}
-                  updateCallback={handleUpdateConfig}
+                  label="Keep track of all its playlists"
+                  value={overwrites?.index_playlists ?? false}
+                  updateCallback={saveOverwrite}
                 />
-              </div>
-              <div className="settings-box-wrapper">
-                <div>
-                  <p>
-                    Overwrite{' '}
+              </SettingRow>
+              <SettingRow
+                label="SponsorBlock"
+                help={
+                  <>
+                    Skip the segments people marked on{' '}
                     <a href="https://sponsor.ajay.app/" target="_blank" rel="noopener noreferrer">
                       SponsorBlock
                     </a>
-                  </p>
-                </div>
-                <div>
-                  {enableSponsorblock !== null ? (
-                    <ToggleConfig
-                      name="integrate_sponsorblock"
-                      value={enableSponsorblock}
-                      updateCallback={handleUpdateConfig}
-                      resetCallback={handleToggleSponsorBlock}
-                    />
-                  ) : (
-                    <button onClick={() => handleToggleSponsorBlock(true)}>Configure</button>
-                  )}
-                </div>
-              </div>
-            </div>
-            <div className="info-box-item">
-              <h2>Page Size Overrides</h2>
-              {userConfig.show_help_text && (
-                <div className="help-text">
-                  <p>
-                    Disable standard videos, shorts, or streams for this channel by setting their
-                    page size to 0 (zero).
-                  </p>
-                </div>
-              )}
-              <div className="settings-box-wrapper">
-                <div>
-                  <p>Videos page size</p>
-                </div>
-                <InputConfig
-                  type="number"
-                  name="subscriptions_channel_size"
-                  value={pageSizeVideo}
-                  setValue={setPageSizeVideo}
-                  oldValue={channel.channel_overwrites?.subscriptions_channel_size ?? null}
-                  updateCallback={handleUpdateConfig}
-                />
-              </div>
-              <div className="settings-box-wrapper">
-                <div>
-                  <p>Shorts page size</p>
-                </div>
-                <InputConfig
-                  type="number"
-                  name="subscriptions_shorts_channel_size"
-                  value={pageSizeShorts}
-                  setValue={setPageSizeShorts}
-                  oldValue={channel.channel_overwrites?.subscriptions_shorts_channel_size ?? null}
-                  updateCallback={handleUpdateConfig}
-                />
-              </div>
-              <div className="settings-box-wrapper">
-                <div>
-                  <p>Live streams page size</p>
-                </div>
-                <InputConfig
-                  type="number"
-                  name="subscriptions_live_channel_size"
-                  value={pageSizeStreams}
-                  setValue={setPageSizeStreams}
-                  oldValue={channel.channel_overwrites?.subscriptions_live_channel_size ?? null}
-                  updateCallback={handleUpdateConfig}
-                />
-              </div>
-            </div>
-          </div>
+                    .
+                  </>
+                }
+              >
+                <select
+                  aria-label="SponsorBlock"
+                  value={sponsorBlock === null ? '' : String(sponsorBlock)}
+                  onChange={event =>
+                    saveOverwrite(
+                      'integrate_sponsorblock',
+                      event.target.value === '' ? null : event.target.value === 'true',
+                    )
+                  }
+                >
+                  <option value="">Use the general setting</option>
+                  <option value="true">On for this channel</option>
+                  <option value="false">Off for this channel</option>
+                </select>
+              </SettingRow>
+              <OverwriteField
+                type="number"
+                name="subscriptions_channel_size"
+                label="Videos to look at"
+                help="How many of the newest videos a check looks at. 0 skips videos."
+                saved={overwrites?.subscriptions_channel_size ?? null}
+                onSave={saveOverwrite}
+              />
+              <OverwriteField
+                type="number"
+                name="subscriptions_shorts_channel_size"
+                label="Shorts to look at"
+                help="The same for Shorts. 0 skips them."
+                saved={overwrites?.subscriptions_shorts_channel_size ?? null}
+                onSave={saveOverwrite}
+              />
+              <OverwriteField
+                type="number"
+                name="subscriptions_live_channel_size"
+                label="Livestreams to look at"
+                help="The same for livestreams. 0 skips them."
+                saved={overwrites?.subscriptions_live_channel_size ?? null}
+                onSave={saveOverwrite}
+              />
+              <OverwriteField
+                type="number"
+                name="autodelete_days"
+                label="Delete watched videos after"
+                help="Days after watching until a video and its file are deleted from the archive."
+                danger
+                saved={overwrites?.autodelete_days ?? null}
+                onSave={saveOverwrite}
+              />
+            </section>
+
+            <section className="ux-settings-section" aria-labelledby="channel-rule">
+              <h2 id="channel-rule">Download rule</h2>
+              <p className="ux-help">
+                Which videos of this channel download. Empty fields match everything. Without a rule
+                here the default rule applies; save a disabled rule to download everything anyway.
+                Videos you add by link always download.
+              </p>
+              <DownloadRuleForm
+                key={JSON.stringify(channel.download_rule ?? null)}
+                channelId={channelId}
+                rule={channel.download_rule ?? null}
+                onSaved={reloadChannel}
+              />
+            </section>
+          </>
         )}
 
         {isAdmin && (
-          <div className="info-box">
-            {!archived && (
-              <div className="info-box-item">
-                <h2>Download Rules</h2>
-                {userConfig.show_help_text && (
-                  <div className="help-text">
-                    <ul>
-                      <li>
-                        Decide which videos of this channel get downloaded when the channel is
-                        scanned. Empty fields match everything.
-                      </li>
-                      <li>
-                        Without a rule here, the default rule from the application settings applies.
-                        Save a disabled rule to download everything from this channel anyway.
-                      </li>
-                      <li>Videos you add by URL are always downloaded.</li>
-                    </ul>
-                  </div>
-                )}
-                <DownloadRuleForm
-                  key={JSON.stringify(channel.download_rule ?? null)}
-                  channelId={channel.channel_id}
-                  rule={channel.download_rule ?? null}
-                  onSaved={() => setRefresh(true)}
+          <>
+            <section className="ux-settings-section" aria-labelledby="channel-emby">
+              <h2 id="channel-emby">Emby</h2>
+              <SettingRow
+                label="Episode numbering"
+                help="How this channel’s videos are numbered as episodes. Numbers already given are kept when you add older videos."
+              >
+                <EmbyNumberingSelect
+                  kind="channel"
+                  id={channelId}
+                  value={channel.emby_numbering ?? 'date'}
+                  options={['date', 'year_frozen', 'absolute_frozen']}
+                  onSaved={reloadChannel}
                 />
-              </div>
-            )}
-            <div className="info-box-item">
-              <h2>Emby</h2>
-              {userConfig.show_help_text && (
-                <div className="help-text">
-                  <p>
-                    How this channel's videos are numbered as episodes in the Emby library. Numbers
-                    that are already assigned are kept when you add older videos.
-                  </p>
-                </div>
+              </SettingRow>
+            </section>
+
+            <section className="ux-settings-section" aria-labelledby="channel-maintenance">
+              <h2 id="channel-maintenance">Maintenance</h2>
+              {!archived && (
+                <SettingRow
+                  label="Refresh metadata"
+                  help="Reads names, descriptions and counts from YouTube again. Including the videos can take a while."
+                  status={reindex ? 'Refresh scheduled.' : ''}
+                >
+                  <div className="ux-inline-form">
+                    <button type="button" disabled={reindex} onClick={() => refreshMetadata(false)}>
+                      Refresh the channel
+                    </button>
+                    <button type="button" disabled={reindex} onClick={() => refreshMetadata(true)}>
+                      Refresh the channel and its videos
+                    </button>
+                  </div>
+                </SettingRow>
               )}
-              <EmbyNumberingSelect
-                kind="channel"
-                id={channel.channel_id}
-                value={channel.emby_numbering ?? 'date'}
-                options={['date', 'year_frozen', 'absolute_frozen']}
-                onSaved={() => setRefresh(true)}
-              />
-            </div>
-          </div>
+              <SettingRow
+                label="Delete this channel"
+                help="Removes the channel, all its videos and their files."
+                danger
+              >
+                <button
+                  type="button"
+                  className="danger-button"
+                  onClick={() => setConfirmDelete(true)}
+                >
+                  Delete channel…
+                </button>
+              </SettingRow>
+            </section>
+          </>
         )}
       </div>
 
-      <PaginationDummy />
+      {confirmDelete && (
+        <ConfirmDialog
+          title={`Delete ${channel.channel_name}?`}
+          onClose={() => setConfirmDelete(false)}
+          choices={[
+            {
+              label: 'Delete channel and all its videos',
+              danger: true,
+              run: async () => {
+                const result = await deleteChannel(channelId);
+                if (apiFailure(result) === null) navigate(Routes.Channels);
+                return result;
+              },
+            },
+          ]}
+        >
+          <p>
+            The channel, <strong>every downloaded video of it</strong> and the files on disk are
+            deleted. This can’t be undone.
+          </p>
+        </ConfirmDialog>
+      )}
     </>
   );
 };

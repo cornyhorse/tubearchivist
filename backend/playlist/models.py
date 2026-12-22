@@ -122,6 +122,25 @@ class Playlist(models.Model):
         return playlist.to_doc() if playlist else None
 
     @staticmethod
+    def downloaded_seconds(playlist_ids: list[str]) -> dict[str, int]:
+        """total length of each playlist's downloaded videos, in seconds"""
+        from video.models import (  # pylint: disable=import-outside-toplevel
+            Video,
+        )
+
+        lengths = Video.objects.filter(
+            youtube_id=models.OuterRef("youtube_id")
+        )
+        rows = (
+            PlaylistEntry.objects.filter(playlist_id__in=playlist_ids)
+            .annotate(seconds=models.Subquery(lengths.values("duration")[:1]))
+            .order_by()
+            .values("playlist_id")
+            .annotate(total=models.Sum("seconds"))
+        )
+        return {row["playlist_id"]: row["total"] or 0 for row in rows}
+
+    @staticmethod
     def entries_from_doc(doc: dict) -> list["PlaylistEntry"]:
         """unsaved entries from legacy playlist_entries"""
         return [

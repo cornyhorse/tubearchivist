@@ -3,9 +3,10 @@ import { Link } from 'react-router-dom';
 import Download from '../pages/Download';
 import Routes from '../configuration/routes/RouteList';
 import formatDate from '../functions/formatDates';
-import Button from './Button';
 import deleteDownloadById from '../api/actions/deleteDownloadById';
-import updateDownloadQueueStatusById from '../api/actions/updateDownloadQueueStatusById';
+import updateDownloadQueueStatusById, {
+  DownloadQueueStatus,
+} from '../api/actions/updateDownloadQueueStatusById';
 import { useUserConfigStore } from '../stores/UserConfigStore';
 import VideoThumbnail from './VideoThumbail';
 
@@ -16,133 +17,86 @@ type DownloadListItemProps = {
 
 const DownloadListItem = ({ download, setRefresh }: DownloadListItemProps) => {
   const { userConfig } = useUserConfigStore();
-  const viewStyle = userConfig.view_style_downloads;
-  const showIgnored = download.status === 'ignore';
+  const viewStyle = userConfig.view_style_downloads === 'grid' ? 'grid' : 'list';
+  const ignored = download.status === 'ignore';
+  const [starting, setStarting] = useState(false);
 
-  const [hideDownload, setHideDownload] = useState(false);
+  const setStatus = async (status: DownloadQueueStatus) => {
+    await updateDownloadQueueStatusById(download.youtube_id, status);
+    setRefresh();
+  };
 
   return (
-    <div className={`video-item ${viewStyle}`} id={`dl-${download.youtube_id}`}>
-      <div className={`video-thumb-wrap ${viewStyle}`}>
-        <div className="video-thumb">
-          <VideoThumbnail videoThumbUrl={download.vid_thumb_url} />
-
-          <div className="video-tags">
-            {showIgnored && <span>ignored</span>}
-
-            {!showIgnored && <span>queued</span>}
-
-            <span>{download.vid_type}</span>
-
-            {download.auto_start && <span>auto</span>}
-          </div>
-        </div>
+    <article className={`video-item ${viewStyle}`} id={`dl-${download.youtube_id}`}>
+      <div className="video-thumb">
+        <VideoThumbnail videoThumbUrl={download.vid_thumb_url} />
+        <span className="ux-duration">{download.duration}</span>
       </div>
 
-      <div className={`video-desc ${viewStyle}`}>
-        <div>
-          {download.channel_indexed && (
-            <Link to={Routes.Channel(download.channel_id)}>{download.channel_name}</Link>
-          )}
-
-          {!download.channel_indexed && <span>{download.channel_name}</span>}
-
+      <div className="video-text">
+        <h3 className="video-title">
           <a
             href={`https://www.youtube.com/watch?v=${download.youtube_id}`}
             target="_blank"
             rel="noopener noreferrer"
           >
-            <h3>{download.title}</h3>
+            {download.title}
           </a>
-        </div>
-
-        <p>
-          {download.published && <span>Published: {formatDate(download.published)} | </span>}
-          <span>Duration: {download.duration} | </span>
-          <span>{download.youtube_id}</span>
+        </h3>
+        <p className="video-meta">
+          {download.channel_indexed ? (
+            <Link to={Routes.Channel(download.channel_id)}>{download.channel_name}</Link>
+          ) : (
+            <span>{download.channel_name}</span>
+          )}
+          {download.published && <span>{formatDate(download.published)}</span>}
+          <span>{download.vid_type}</span>
+          <span>{ignored ? 'ignored' : 'waiting'}</span>
+          {download.auto_start && <span>starts by itself</span>}
         </p>
-
-        {download.message && (
-          <div>
-            <p className="danger-zone">{download.message}</p>
-          </div>
-        )}
-
+        {download.message && <p className="ux-error-text">Failed: {download.message}</p>}
         {download.ignore_reason && (
-          <div>
-            <p>Ignored by download rule: {download.ignore_reason}</p>
-          </div>
+          <p className="ux-muted">Ignored by a rule: {download.ignore_reason}</p>
         )}
-
-        <div>
-          {showIgnored && (
+        <div className="ux-row-actions">
+          {ignored ? (
+            <button type="button" className="ux-row-button" onClick={() => setStatus('pending')}>
+              Stop ignoring
+            </button>
+          ) : (
             <>
-              <div className="button-box">
-                <Button
-                  label="Forget"
-                  onClick={async () => {
-                    await deleteDownloadById(download.youtube_id);
-                    setRefresh();
-                  }}
-                />
-              </div>
-
-              <div className="button-box">
-                <Button
-                  label="Add to queue"
-                  onClick={async () => {
-                    await updateDownloadQueueStatusById(download.youtube_id, 'pending');
-                    setRefresh();
-                  }}
-                />
-              </div>
-            </>
-          )}
-          {!showIgnored && (
-            <>
-              <div className="button-box">
-                <Button
-                  label="Ignore"
-                  onClick={async () => {
-                    await updateDownloadQueueStatusById(download.youtube_id, 'ignore');
-
-                    setRefresh();
-                  }}
-                />
-              </div>
-
-              {!hideDownload && (
-                <div className="button-box">
-                  <Button
-                    label="Download now"
-                    onClick={async () => {
-                      setHideDownload(true);
-
-                      await updateDownloadQueueStatusById(download.youtube_id, 'priority');
-
-                      setRefresh();
-                    }}
-                  />
-                </div>
-              )}
-            </>
-          )}
-
-          {download.message && (
-            <div className="button-box">
-              <Button
-                label="Delete"
-                className="danger-button"
+              <button
+                type="button"
+                className="ux-row-button"
+                disabled={starting}
                 onClick={async () => {
-                  await deleteDownloadById(download.youtube_id);
-                  setRefresh();
+                  setStarting(true);
+                  await setStatus('priority');
                 }}
-              />
-            </div>
+              >
+                Download now
+              </button>
+              <button type="button" className="ux-row-button" onClick={() => setStatus('ignore')}>
+                Ignore
+              </button>
+            </>
+          )}
+          {(ignored || download.message) && (
+            <button
+              type="button"
+              className="ux-row-button"
+              title="Remove from this list. A later check may find it again."
+              onClick={async () => {
+                await deleteDownloadById(download.youtube_id);
+                setRefresh();
+              }}
+            >
+              Forget
+            </button>
           )}
         </div>
       </div>
-    </div>
+    </article>
   );
 };
 

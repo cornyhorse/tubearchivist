@@ -31,20 +31,6 @@
   --ux-on-accent-icon: brightness(0);
 }
 
-.boxed-content.ux-wide {
-  max-width: 1400px;
-}
-
-:where(.ux-toolbar, .ux-filterbar, .ux-bulk-bar, .ux-modal, .ux-table) button:focus-visible,
-:where(.ux-toolbar, .ux-filterbar, .ux-bulk-bar, .ux-modal, .ux-table) input:focus-visible,
-:where(.ux-toolbar, .ux-filterbar, .ux-bulk-bar, .ux-modal, .ux-table) select:focus-visible,
-:where(.ux-toolbar, .ux-filterbar, .ux-bulk-bar, .ux-modal, .ux-table) a:focus-visible,
-.ux-badge:focus-visible,
-.ux-icon-only:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
 /* --- toolbar of labelled actions --- */
 
 .ux-toolbar {
@@ -61,9 +47,8 @@
   gap: 6px;
   background-color: var(--surface);
   color: var(--text);
-  border: 1px solid var(--line);
+  border: 1px solid var(--control-line);
   padding: 6px 12px;
-  font-family: Sen-Regular, sans-serif;
 }
 
 .ux-toolbar-button img {
@@ -85,7 +70,6 @@
 
 .ux-toolbar-button:hover,
 .ux-toolbar-button.primary:hover {
-  transform: none;
   background-color: var(--accent-soft);
   color: var(--accent);
   border-color: var(--accent);
@@ -114,8 +98,6 @@
   box-sizing: border-box;
   margin: 0;
   padding: 7px 10px;
-  border: 1px solid var(--line);
-  font-family: Sen-Regular, sans-serif;
 }
 
 .ux-chips {
@@ -128,10 +110,9 @@
 .ux-view-toggle button {
   background-color: var(--surface);
   color: var(--text);
-  border: 1px solid var(--line);
+  border: 1px solid var(--control-line);
   border-radius: 999px;
   padding: 4px 12px;
-  font-family: Sen-Regular, sans-serif;
   font-size: 0.9em;
 }
 
@@ -144,7 +125,6 @@
 
 .ux-chip:hover,
 .ux-view-toggle button:hover {
-  transform: none;
   background-color: var(--accent-soft);
   color: var(--accent);
 }
@@ -165,7 +145,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  border-radius: 4px;
+  border-radius: var(--radius-small);
 }
 
 .ux-view-toggle img {
@@ -187,7 +167,7 @@
 
 .ux-bulk-bar {
   position: sticky;
-  top: 0;
+  top: var(--header-height);
   z-index: 3;
   display: flex;
   flex-wrap: wrap;
@@ -197,11 +177,12 @@
   margin-bottom: 8px;
   background-color: var(--accent-soft);
   border: 1px solid var(--accent);
+  border-radius: var(--radius-small);
 }
 
 .ux-bulk-bar strong {
   color: var(--text);
-  font-family: Sen-Bold, sans-serif;
+  font-weight: 600;
 }
 
 .ux-bulk-actions {
@@ -220,12 +201,13 @@
 
 .ux-link-button:hover {
   background: none;
-  transform: none;
 }
 
 /* --- tables --- */
 
 .ux-table-wrap {
+  /* holds the hidden labels, which would widen the page otherwise */
+  position: relative;
   width: 100%;
 }
 
@@ -247,10 +229,9 @@
 
 .ux-table th {
   position: sticky;
-  top: 0;
+  top: var(--header-height);
   z-index: 2;
   background-color: var(--surface);
-  font-family: Sen-Bold, sans-serif;
   font-weight: normal;
   border-bottom: 2px solid var(--line);
 }
@@ -319,7 +300,6 @@
 
 .ux-sort-button:hover {
   background: none;
-  transform: none;
   color: var(--accent);
 }
 
@@ -341,10 +321,6 @@ th[aria-sort='descending'] .ux-sort-mark {
   font-size: 0.9em;
 }
 
-.ux-row-button:hover {
-  transform: none;
-}
-
 .ux-muted {
   color: var(--muted);
 }
@@ -354,6 +330,9 @@ th[aria-sort='descending'] .ux-sort-mark {
   .ux-table-wrap {
     overflow-x: auto;
     max-height: 80vh;
+  }
+  .ux-table th {
+    top: 0;
   }
 }
 
@@ -369,7 +348,6 @@ th[aria-sort='descending'] .ux-sort-mark {
   border-radius: 4px;
   padding: 1px 8px;
   font-size: 0.85em;
-  font-family: Sen-Regular, sans-serif;
   border: 1px solid var(--line);
   background-color: var(--surface);
   color: var(--text);
@@ -380,7 +358,6 @@ button.ux-badge {
 }
 
 button.ux-badge:hover {
-  transform: none;
   border-color: var(--accent);
   color: var(--accent);
   background-color: var(--accent-soft);
@@ -414,12 +391,6 @@ button.ux-badge:hover {
   margin: 8px 0;
 }
 
-.ux-header-name {
-  font-family: Sen-Bold, sans-serif;
-  color: var(--text);
-  margin-right: 8px;
-}
-
 .ux-badge-label {
   color: var(--muted);
   font-size: 0.85em;
@@ -449,6 +420,7 @@ button.ux-badge:hover {
   background-color: var(--surface);
   color: var(--text);
   border: 1px solid var(--line);
+  border-radius: var(--radius);
   box-shadow: 0 10px 40px rgba(0, 0, 0, 0.3);
 }
 
@@ -490,7 +462,6 @@ button.ux-badge:hover {
   font-family: inherit;
   background-color: var(--bg);
   color: var(--text);
-  border: 1px solid var(--line);
 }
 
 .ux-modal-body .settings-box-wrapper {
@@ -520,19 +491,7 @@ button.ux-badge:hover {
 
 .ux-icon-button:hover {
   background: none;
-  transform: none;
   color: var(--accent);
-}
-
-.ux-icon-only {
-  background: none;
-  border: none;
-  padding: 0;
-}
-
-.ux-icon-only:hover {
-  background: none;
-  transform: none;
 }
 
 .ux-options {
@@ -557,30 +516,14 @@ button.ux-badge:hover {
   margin: 0;
 }
 
-/* style.css colours every span and label with --text; inside controls follow the control */
-:where(.ux-toolbar-button, .ux-chip, .ux-view-toggle button, .ux-badge, .ux-sort-button) span {
-  color: inherit;
-}
-
 /* --- settings --- */
-
-.ux-settings-nav {
-  flex-wrap: wrap;
-  row-gap: 4px;
-}
-
-.ux-settings-nav a.active h3 {
-  color: var(--accent);
-  text-decoration: underline;
-  text-decoration-thickness: 2px;
-  text-underline-offset: 4px;
-}
 
 .ux-settings-section {
   margin: 24px 0;
-  padding: 16px;
+  padding: 16px 20px;
   background-color: var(--surface);
   border: 1px solid var(--line);
+  border-radius: var(--radius);
 }
 
 .ux-settings-section h3 {
@@ -607,9 +550,14 @@ button.ux-badge:hover {
 
 .ux-setting-label {
   display: block;
-  font-family: Sen-Bold, sans-serif;
+  font-weight: 600;
   color: var(--text);
   margin-bottom: 4px;
+}
+
+.ux-setting > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .ux-setting-help,
@@ -638,7 +586,6 @@ button.ux-badge:hover {
   border: 1px dashed var(--line);
   border-radius: 4px;
   color: var(--muted);
-  font-family: Sen-Regular, sans-serif;
   font-size: 0.75em;
   vertical-align: middle;
 }
@@ -656,7 +603,6 @@ button.ux-badge:hover {
 .ux-inline-form select {
   margin: 0;
   min-width: 0;
-  border: 1px solid var(--line);
 }
 
 .ux-inline-form input[type='text'],
@@ -745,7 +691,6 @@ button.ux-badge:hover {
   box-sizing: border-box;
   width: 100%;
   max-width: 560px;
-  border: 1px solid var(--line);
 }
 
 .ux-table.ux-compact {
@@ -754,7 +699,7 @@ button.ux-badge:hover {
 
 @media screen and (max-width: 700px) {
   .ux-setting {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -835,7 +780,6 @@ button.ux-badge:hover {
   bottom: 6px;
   padding: 1px 6px;
   font-size: 0.8em;
-  font-family: Sen-Regular, sans-serif;
   border-radius: 3px;
 }
 
@@ -904,7 +848,6 @@ button.ux-badge:hover {
 }
 
 .ux-watched:hover {
-  transform: none;
   border-color: var(--accent);
   background-color: var(--accent-soft);
 }
@@ -987,22 +930,21 @@ button.ux-badge:hover {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
-  border-bottom: 2px solid var(--line);
+  border-bottom: 1px solid var(--line);
   margin: 12px 0 8px;
 }
 
 .ux-tabs button {
   background: none;
   border: none;
-  border-bottom: 3px solid transparent;
-  margin-bottom: -2px;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  border-radius: 0;
   color: var(--text);
   padding: 8px 14px;
-  font-family: Sen-Regular, sans-serif;
 }
 
 .ux-tabs button:hover {
-  transform: none;
   background-color: var(--accent-soft);
   color: var(--accent);
 }
@@ -1010,7 +952,7 @@ button.ux-badge:hover {
 .ux-tabs button[aria-selected='true'] {
   border-bottom-color: var(--accent);
   color: var(--accent);
-  font-family: Sen-Bold, sans-serif;
+  font-weight: 600;
 }
 
 .ux-tabs button:focus-visible {
@@ -1034,7 +976,6 @@ button.ux-badge:hover {
   border-radius: 4px;
   padding: 1px 8px;
   font-size: 0.85em;
-  font-family: Sen-Regular, sans-serif;
   border: 1px solid var(--line);
   color: var(--text);
   white-space: nowrap;
@@ -1050,7 +991,6 @@ button.ux-badge:hover {
 }
 
 button.ux-verdict:hover {
-  transform: none;
   border-color: var(--accent);
   color: var(--accent);
 }
@@ -1088,6 +1028,7 @@ button.ux-verdict:hover {
 }
 
 .ux-toast {
+  border-radius: var(--radius-small);
   background-color: var(--accent-soft);
   border: 1px solid var(--accent);
   padding: 8px 12px;
@@ -1095,6 +1036,7 @@ button.ux-verdict:hover {
 }
 
 .ux-more-filters {
+  border-radius: var(--radius-small);
   display: flex;
   flex-wrap: wrap;
   gap: 8px 20px;
@@ -1111,7 +1053,6 @@ button.ux-verdict:hover {
 
 .ux-filterbar select {
   margin: 0;
-  border: 1px solid var(--line);
 }
 
 .ux-pager {
@@ -1160,7 +1101,6 @@ button.ux-verdict:hover {
 .ux-rule-fields input,
 .ux-rule-fields select {
   margin: 0;
-  border: 1px solid var(--line);
 }
 
 .ux-rule-preview {
@@ -1228,6 +1168,7 @@ button.ux-verdict:hover {
 }
 
 .ux-lane {
+  border-radius: var(--radius-small);
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -1379,7 +1320,6 @@ button.ux-verdict:hover {
 .ux-numbering-editor select {
   display: block;
   margin: 4px 0 8px;
-  border: 1px solid var(--line);
 }
 
 .ux-video-choices h2 {
@@ -1388,7 +1328,7 @@ button.ux-verdict:hover {
 
 .ux-video-choices caption {
   text-align: left;
-  font-family: Sen-Bold, sans-serif;
+  font-weight: 600;
   padding: 8px 0 4px;
   color: var(--text);
 }
@@ -1397,19 +1337,7 @@ button.ux-verdict:hover {
   background-color: var(--danger-soft);
 }
 
-/* six top-level items (with Found videos, Queue and Rules) fit on one line */
-.nav-items .nav-item {
-  font-size: 1.1em;
-  padding: 8px 10px;
-  margin: 0 4px;
-  white-space: nowrap;
-}
-
 /* tables fit their page: text cells wrap, numbers and badges don't */
-.boxed-content.ux-wide {
-  width: 92%;
-}
-
 .ux-table td {
   white-space: normal;
 }
@@ -1419,37 +1347,13 @@ button.ux-verdict:hover {
   white-space: nowrap;
 }
 
-.ux-table td.ux-col-actions .ux-row-actions {
-  flex-direction: column;
-  align-items: stretch;
-}
-
 .ux-table td.ux-col-actions .ux-row-button {
   white-space: nowrap;
 }
 
-.ux-modal input,
-.ux-modal select,
-.ux-modal textarea,
-.ux-settings-section input,
-.ux-settings-section select,
-.ux-settings-section textarea,
-.ux-filterbar select,
-.ux-more-filters input {
-  font-family: Sen-Regular, sans-serif;
-}
-
 strong,
 b {
-  font-family: Sen-Bold, sans-serif;
-}
-
-.ux-modal,
-.ux-settings-section,
-.ux-filterbar,
-.ux-more-filters,
-.ux-table {
-  font-family: Sen-Regular, sans-serif;
+  font-weight: 600;
 }
 
 /* --- auto-download switch (channel and playlist) --- */
@@ -1477,4 +1381,359 @@ b {
 
 .ux-option-indent {
   margin-left: 24px;
+}
+
+/* --- icons and menus --- */
+
+.ux-icon {
+  flex: none;
+  display: block;
+}
+
+.ux-menu {
+  position: relative;
+  display: inline-block;
+}
+
+.ux-menu-button.icon-only {
+  padding: 6px;
+  border-color: transparent;
+  background: none;
+  color: var(--muted);
+}
+
+.ux-menu-button.icon-only:hover,
+.ux-menu.open .ux-menu-button.icon-only {
+  background-color: var(--accent-soft);
+  color: var(--text);
+}
+
+.ux-menu-panel {
+  position: fixed;
+  z-index: 45;
+  display: flex;
+  flex-direction: column;
+  min-width: 200px;
+  max-width: min(320px, calc(100vw - 16px));
+  padding: 6px;
+  overflow-y: auto;
+  background-color: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.22);
+}
+
+.ux-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: normal;
+  text-align: left;
+  text-decoration: none;
+}
+
+.ux-menu-item:hover {
+  background-color: var(--accent-soft);
+  text-decoration: none;
+}
+
+.ux-menu-item:focus-visible {
+  outline-offset: -2px;
+}
+
+.ux-menu-item.danger {
+  color: var(--danger);
+}
+
+.ux-menu-heading {
+  margin: 6px 10px 2px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.ux-menu-field {
+  display: grid;
+  gap: 4px;
+  padding: 6px 10px;
+}
+
+.theme-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ux-menu-panel .theme-options {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  gap: 0;
+}
+
+.ux-menu-panel .theme-option {
+  justify-content: flex-start;
+  border-color: transparent;
+  background: none;
+  font-weight: normal;
+}
+
+.ux-menu-panel .theme-option:hover {
+  background-color: var(--accent-soft);
+}
+
+.theme-option[aria-pressed='true'],
+.ux-menu-panel .theme-option[aria-pressed='true'] {
+  background-color: var(--accent-soft);
+  color: var(--accent);
+}
+
+.theme-option[aria-pressed='true']::before {
+  /* selected state isn't colour alone */
+  content: '✓';
+}
+
+/* --- text blocks --- */
+
+.ux-confirm-text {
+  margin-bottom: 16px;
+  overflow-wrap: anywhere;
+}
+
+.ux-confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.ux-empty-state {
+  padding: 32px 16px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.ux-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ux-panel {
+  margin: 16px 0;
+  padding: 16px 20px;
+  background-color: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+details.ux-panel {
+  padding: 0;
+}
+
+details.ux-panel > summary {
+  padding: 12px 20px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+details.ux-panel > :not(summary) {
+  margin-left: 20px;
+  margin-right: 20px;
+}
+
+details.ux-panel[open] {
+  padding-bottom: 12px;
+}
+
+.ux-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 20px;
+  margin: 8px 0;
+}
+
+.ux-facts dt {
+  color: var(--muted);
+}
+
+.ux-facts dd {
+  overflow-wrap: anywhere;
+}
+
+.ux-prose {
+  /* line breaks count, the spaces around them don't */
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.ux-prose.clamped {
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.toggle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.paste-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 12px;
+}
+
+.paste-box input {
+  flex: 1 1 260px;
+  max-width: 560px;
+}
+
+.danger-area {
+  border-color: var(--danger);
+}
+
+.settings-box-wrapper {
+  display: grid;
+  grid-template-columns: minmax(160px, 1fr) 2fr;
+  gap: 8px 24px;
+  align-items: center;
+  margin: 10px 0;
+}
+
+.settings-box-wrapper p {
+  margin: 0;
+}
+
+.settings-box-wrapper input[type='checkbox'] {
+  justify-self: start;
+}
+
+@media screen and (max-width: 767px) {
+  /* one line that scrolls, not a stack of buttons above the list */
+  .ux-home-layout,
+  .ux-chips {
+    flex-wrap: nowrap;
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  .ux-home-layout .ux-chips {
+    overflow: visible;
+  }
+
+  .ux-chip {
+    flex: none;
+    white-space: nowrap;
+  }
+
+  /* a dialog fills the width; its buttons are easier to hit stacked */
+  .ux-confirm-actions > button {
+    flex: 1 1 100%;
+  }
+
+  .ux-facts,
+  .settings-box-wrapper {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+    margin: 14px 0;
+  }
+
+  .ux-facts dd {
+    margin-bottom: 6px;
+  }
+}
+
+/* the channel and playlist tables carry many controls per row */
+.ux-table select {
+  max-width: 150px;
+  padding: 4px 6px;
+  font-size: 13px;
+}
+
+.ux-table .ux-switch,
+.ux-table .ux-switch span {
+  white-space: nowrap;
+}
+
+/* the column says "Visible to"; the switch keeps its full name for screen readers */
+.ux-table .ux-tag-prefix {
+  display: none;
+}
+
+.ux-table .ux-row-actions {
+  flex-wrap: nowrap;
+}
+
+@media screen and (max-width: 1440px) {
+  .ux-table-wrap.wide {
+    overflow-x: auto;
+    max-height: 80vh;
+  }
+
+  .ux-table-wrap.wide .ux-table th {
+    top: 0;
+  }
+}
+
+/* one button under the other where the row has no room */
+@media screen and (max-width: 1300px) {
+  .ux-table .ux-row-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
+.ux-nowrap {
+  white-space: nowrap;
+}
+
+.ux-table-wrap.wide th,
+.ux-table-wrap.wide td {
+  padding-left: 6px;
+  padding-right: 6px;
+}
+
+.ux-table-wrap.wide select {
+  max-width: 130px;
+}
+
+/* sideways rows: the cut-off item shows there is more, a bar would cover it */
+.page-tabs,
+.ux-tabs,
+.ux-chips,
+.ux-home-layout {
+  scrollbar-width: none;
+}
+
+@media screen and (max-width: 767px) {
+  .ux-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+
+  .ux-tabs button {
+    flex: none;
+  }
+
+  .key-figures {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+input[list='video-heights'] {
+  min-width: 100px;
 }

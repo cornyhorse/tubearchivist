@@ -1,88 +1,90 @@
 import { Link } from 'react-router-dom';
 import Routes from '../configuration/routes/RouteList';
 import updatePlaylistSubscription from '../api/actions/updatePlaylistSubscription';
-import formatDate from '../functions/formatDates';
-import Button from './Button';
 import PlaylistThumbnail from './PlaylistThumbnail';
 import LoadingIndicator from './LoadingIndicator';
 import { useUserConfigStore } from '../stores/UserConfigStore';
 import { PlaylistType } from '../api/loader/loadPlaylistById';
+import useIsAdmin from '../functions/useIsAdmin';
 
 type PlaylistListProps = {
   playlistList: PlaylistType[] | undefined;
   setRefresh: (status: boolean) => void;
 };
 
+/** "12 of 30 videos, 4h 10m" */
+const contents = (playlist: PlaylistType) => {
+  const total = playlist.playlist_entries.length;
+  const downloaded = playlist.playlist_entries.filter(entry => entry.downloaded).length;
+  const videos =
+    downloaded === total
+      ? `${total} video${total === 1 ? '' : 's'}`
+      : `${downloaded} of ${total} videos`;
+  return playlist.playlist_duration_str ? `${videos}, ${playlist.playlist_duration_str}` : videos;
+};
+
 const PlaylistList = ({ playlistList, setRefresh }: PlaylistListProps) => {
+  const isAdmin = useIsAdmin();
   const { userConfig } = useUserConfigStore();
-  const viewStyle = userConfig.view_style_playlist;
+  // lists have no table of their own here; the Playlists page draws it
+  const viewStyle = userConfig.view_style_playlist === 'list' ? 'list' : 'grid';
 
   if (!playlistList) {
     return <LoadingIndicator />;
   }
   if (playlistList.length === 0) {
-    return <h2>No playlists found...</h2>;
+    return <p className="ux-empty-state">No playlists match.</p>;
   }
 
   return (
-    <>
-      {playlistList.map((playlist: PlaylistType) => {
+    <div className={`playlist-list ${viewStyle}`}>
+      {playlistList.map(playlist => {
+        const custom = playlist.playlist_type === 'custom';
         return (
-          <div key={playlist.playlist_id} className={`playlist-item ${viewStyle}`}>
-            <div className="playlist-thumbnail">
-              <Link to={Routes.Playlist(playlist.playlist_id)}>
-                <PlaylistThumbnail
-                  playlistId={playlist.playlist_id}
-                  playlistThumbnail={playlist.playlist_thumbnail}
-                />
-              </Link>
+          <article key={playlist.playlist_id} className="playlist-item">
+            <Link
+              to={Routes.Playlist(playlist.playlist_id)}
+              className="playlist-thumbnail"
+              tabIndex={-1}
+              aria-hidden="true"
+            >
+              <PlaylistThumbnail playlistThumbnail={playlist.playlist_thumbnail} />
+            </Link>
+            <div className="playlist-text">
+              <h3 className="video-title">
+                <Link to={Routes.Playlist(playlist.playlist_id)}>{playlist.playlist_name}</Link>
+              </h3>
+              <p className="video-meta">
+                {custom ? (
+                  <span>Your playlist</span>
+                ) : (
+                  <Link to={Routes.Channel(playlist.playlist_channel_id)}>
+                    {playlist.playlist_channel}
+                  </Link>
+                )}
+                <span>{contents(playlist)}</span>
+              </p>
             </div>
-            <div className={`playlist-desc ${viewStyle}`}>
-              {playlist.playlist_type != 'custom' && (
-                <Link to={Routes.Channel(playlist.playlist_channel_id)}>
-                  <h3>{playlist.playlist_channel}</h3>
-                </Link>
-              )}
-
-              <Link to={Routes.Playlist(playlist.playlist_id)}>
-                <h2>{playlist.playlist_name}</h2>
-              </Link>
-
-              <p>Last refreshed: {formatDate(playlist.playlist_last_refresh)}</p>
-
-              {playlist.playlist_type != 'custom' && (
-                <>
-                  {playlist.playlist_subscribed && (
-                    <Button
-                      label="Unsubscribe"
-                      className="unsubscribe"
-                      type="button"
-                      title={`Unsubscribe from ${playlist.playlist_name}`}
-                      onClick={async () => {
-                        await updatePlaylistSubscription(playlist.playlist_id, false);
-                        setRefresh(true);
-                      }}
-                    />
-                  )}
-
-                  {!playlist.playlist_subscribed && (
-                    <Button
-                      label="Subscribe"
-                      type="button"
-                      title={`Subscribe to ${playlist.playlist_name}`}
-                      onClick={async () => {
-                        await updatePlaylistSubscription(playlist.playlist_id, true);
-                        setRefresh(true);
-                      }}
-                    />
-                  )}
-                </>
-              )}
-            </div>
-          </div>
+            {isAdmin && !custom && (
+              <button
+                type="button"
+                className={playlist.playlist_subscribed ? '' : 'primary'}
+                aria-label={`${playlist.playlist_subscribed ? 'Unsubscribe from' : 'Subscribe to'} ${playlist.playlist_name}`}
+                onClick={async () => {
+                  await updatePlaylistSubscription(
+                    playlist.playlist_id,
+                    !playlist.playlist_subscribed,
+                  );
+                  setRefresh(true);
+                }}
+              >
+                {playlist.playlist_subscribed ? 'Unsubscribe' : 'Subscribe'}
+              </button>
+            )}
+          </article>
         );
       })}
-    </>
+    </div>
   );
 };
 

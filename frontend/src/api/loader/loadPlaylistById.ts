@@ -15,6 +15,8 @@ export type PlaylistType = {
   playlist_description: string | null;
   playlist_entries: PlaylistEntryType[];
   playlist_sort_order: 'top' | 'bottom';
+  /** list only: total length of the downloaded videos */
+  playlist_duration_str?: string;
   playlist_id: string;
   playlist_last_refresh: string;
   playlist_name: string;

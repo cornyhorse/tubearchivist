@@ -25,6 +25,8 @@ type DataTableProps<T> = {
   selected?: Set<string>;
   onSelectedChange?: (selected: Set<string>) => void;
   empty?: ReactNode;
+  /** many columns: scroll sideways inside the table sooner */
+  wide?: boolean;
 };
 
 /**
@@ -42,6 +44,7 @@ const DataTable = <T,>({
   selected,
   onSelectedChange,
   empty,
+  wide,
 }: DataTableProps<T>) => {
   const selectable = selected !== undefined && onSelectedChange !== undefined;
   const pageKeys = rows.map(rowKey);
@@ -83,7 +86,7 @@ const DataTable = <T,>({
   };
 
   return (
-    <div className="ux-table-wrap">
+    <div className={wide ? 'ux-table-wrap wide' : 'ux-table-wrap'}>
       <table className="ux-table">
         <caption className="sr-only">{caption}</caption>
         <thead>

@@ -78,7 +78,10 @@ const EmbyTagsSelect = ({
             aria-busy={busy || undefined}
             onChange={event => change(tag, event.target.checked)}
           />
-          <span>Visible to {tag}</span>
+          <span>
+            <span className="ux-tag-prefix">Visible to </span>
+            {tag}
+          </span>
         </label>
       ))}
       {others.map(tag => (

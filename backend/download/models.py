@@ -23,6 +23,7 @@ class DownloadQuerySet(models.QuerySet):
         channel_id: str | None = None,
         vid_type: str | None = None,
         error: bool | None = None,
+        search: str | None = None,
     ):
         """filter used by the bulk queue actions and the queue view"""
         queryset = self
@@ -36,6 +37,8 @@ class DownloadQuerySet(models.QuerySet):
             queryset = queryset.exclude(message__isnull=True)
         elif error is False:
             queryset = queryset.filter(message__isnull=True)
+        if search:
+            queryset = queryset.filter(title__icontains=search)
         return queryset
 
     def queue_order(self):

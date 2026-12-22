@@ -2,36 +2,24 @@ import { create } from 'zustand';
 
 interface SelectionState {
   selectedVideoIds: string[];
-  appendVideoId: (id: string) => void;
-  removeVideoId: (id: string) => void;
+  setSelectedVideoIds: (ids: string[]) => void;
+  toggleVideoId: (id: string) => void;
   clearSelected: () => void;
   showSelection: boolean;
   setShowSelection: (showSelection: boolean) => void;
-  selectedAction: ((ids: string[]) => void) | null;
-  setSelectedAction: (fn: ((ids: string[]) => void) | null) => void;
 }
 
+/** videos ticked in a video list, shared between the list and its toolbar */
 export const useVideoSelectionStore = create<SelectionState>(set => ({
   selectedVideoIds: [],
-
-  appendVideoId: id =>
-    set(state => {
-      if (state.selectedVideoIds.includes(id)) {
-        return state; // avoid duplicates
-      }
-      return { selectedVideoIds: [...state.selectedVideoIds, id] };
-    }),
-
-  removeVideoId: id =>
+  setSelectedVideoIds: ids => set({ selectedVideoIds: ids }),
+  toggleVideoId: id =>
     set(state => ({
-      selectedVideoIds: state.selectedVideoIds.filter(item => item !== id),
+      selectedVideoIds: state.selectedVideoIds.includes(id)
+        ? state.selectedVideoIds.filter(item => item !== id)
+        : [...state.selectedVideoIds, id],
     })),
-
   clearSelected: () => set({ selectedVideoIds: [] }),
-
   showSelection: false,
-  setShowSelection: (showSelection: boolean) => set({ showSelection }),
-
-  selectedAction: null,
-  setSelectedAction: fn => set({ selectedAction: fn }),
+  setShowSelection: showSelection => set({ showSelection }),
 }));

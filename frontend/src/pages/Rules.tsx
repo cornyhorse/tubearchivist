@@ -11,7 +11,7 @@ import {
   toRuleBody,
   VideoOverride,
 } from '../api/ux/client';
-import loadChannelList from '../api/loader/loadChannelList';
+import loadAllChannels from '../api/loader/loadAllChannels';
 import loadDefaultDownloadRule from '../api/loader/loadDownloadRule';
 import Routes from '../configuration/routes/RouteList';
 import { ChannelType } from './Channels';
@@ -38,7 +38,7 @@ const summary = (row: RuleRow) =>
 const legacyRows = async (): Promise<RuleRow[]> => {
   const [defaultRule, channels] = await Promise.all([
     loadDefaultDownloadRule(),
-    loadChannelList({ page: 0, filter: 'has_rule', pageSize: 500 }),
+    loadAllChannels({ filter: 'has_rule' }),
   ]);
   const rows: RuleRow[] = [];
   if (defaultRule.data) {
@@ -50,7 +50,7 @@ const legacyRows = async (): Promise<RuleRow[]> => {
       rule: { ...defaultRule.data, summary: describeRuleParts(defaultRule.data).join(' · ') },
     });
   }
-  for (const channel of (channels.data?.data ?? []) as ChannelType[]) {
+  for (const channel of channels) {
     if (!channel.download_rule) continue;
     rows.push({
       scope: 'channel',
@@ -88,8 +88,7 @@ const Rules = () => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     reload();
     (async () => {
-      const response = await loadChannelList({ page: 0, pageSize: 500, sort: 'name' });
-      setChannels(response.data?.data ?? []);
+      setChannels(await loadAllChannels());
     })();
   }, [reload]);
 
@@ -157,7 +156,7 @@ const Rules = () => {
     <>
       <title>TA | Rules</title>
       <ScrollToTopOnNavigate />
-      <div className="boxed-content ux-wide">
+      <div className="boxed-content">
         <div className="title-bar">
           <h1>Rules</h1>
           <p className="ux-help">
