@@ -42,6 +42,9 @@ const orderLabels = (sort: SortByType): [string, string] => {
   return ['Largest first', 'Smallest first'];
 };
 
+/** what the server accepts */
+const PER_ROW = [3, 4, 5, 6, 7];
+
 const HEIGHTS = [2160, 1440, 1080, 720, 480, 360];
 
 /** toolbar above a list of videos: filters, sort, view and selecting several */
@@ -158,6 +161,20 @@ const Filterbar = ({
               <option value={SortOrderEnum.Asc}>{orderLabels(userConfig.sort_by)[1]}</option>
             </select>
           </div>
+        )}
+        {userConfig[viewStyle] === 'grid' && (
+          <select
+            className="cards-per-row"
+            aria-label="Cards per row"
+            value={userConfig.grid_items || 3}
+            onChange={event => update({ grid_items: Number(event.target.value) })}
+          >
+            {PER_ROW.map(count => (
+              <option key={count} value={count}>
+                {count} per row
+              </option>
+            ))}
+          </select>
         )}
         <ViewToggle
           views={['grid', 'list', 'table']}

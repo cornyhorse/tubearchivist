@@ -1,4 +1,5 @@
 import { ReactNode, useState } from 'react';
+import apiFailure from '../../functions/apiFailure';
 import Modal from './Modal';
 
 export type ConfirmChoice = {
@@ -16,13 +17,6 @@ type ConfirmDialogProps = {
   onClose: () => void;
 };
 
-/** what went wrong, from a thrown ApiError or an answer that carries one */
-const failure = (result: unknown): string | null => {
-  const response = result as { status?: number; error?: { error?: string } } | undefined;
-  if (!response?.error && !(Number(response?.status) >= 400)) return null;
-  return response?.error?.error ?? 'The server refused.';
-};
-
 /** the one way to confirm something that is hard to undo; stays open if it fails */
 const ConfirmDialog = ({ title, children, choices, onClose }: ConfirmDialogProps) => {
   const [busy, setBusy] = useState(false);
@@ -32,7 +26,7 @@ const ConfirmDialog = ({ title, children, choices, onClose }: ConfirmDialogProps
     setBusy(true);
     setError('');
     try {
-      const problem = failure(await choice.run());
+      const problem = apiFailure(await choice.run());
       if (problem === null) {
         onClose();
         return;

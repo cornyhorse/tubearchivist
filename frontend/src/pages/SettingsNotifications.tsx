@@ -1,3 +1,4 @@
+import apiFailure from '../functions/apiFailure';
 import { useCallback, useEffect, useState } from 'react';
 import Notifications from '../components/Notifications';
 import ConfirmDialog from '../components/ux/ConfirmDialog';
@@ -164,8 +165,9 @@ const SettingsNotifications = () => {
               label: 'Remove notification',
               danger: true,
               run: async () => {
-                await deleteAppriseNotificationUrl(remove.event, remove.url);
-                reload();
+                const result = await deleteAppriseNotificationUrl(remove.event, remove.url);
+                if (apiFailure(result) === null) reload();
+                return result;
               },
             },
           ]}

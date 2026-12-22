@@ -1,11 +1,17 @@
 import { Link, Outlet } from 'react-router-dom';
 import Routes from '../configuration/routes/RouteList';
 import useIsAdmin from '../functions/useIsAdmin';
+import { useUserAccountStore } from '../stores/UserAccountStore';
 
 // The server refuses these pages' requests for everyone else, so a typed or
 // shared address says so instead of showing forms that can't be saved.
 const AdminPages = () => {
-  if (useIsAdmin()) return <Outlet />;
+  const isAdmin = useIsAdmin();
+  const { userAccount } = useUserAccountStore();
+
+  if (isAdmin) return <Outlet />;
+  // not known yet on the first render
+  if (!userAccount) return null;
 
   return (
     <>

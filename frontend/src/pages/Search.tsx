@@ -49,6 +49,7 @@ const Search = () => {
           value ? next.set(key, value) : next.delete(key),
         );
         next.delete('videoId');
+        next.delete('t');
         return next;
       },
       { replace },
@@ -84,7 +85,8 @@ const Search = () => {
     return () => {
       current = false;
     };
-  }, [query, refresh]);
+    // the player opening or closing changes what's watched
+  }, [query, refresh, videoId]);
 
   const reload = () => setRefresh(count => count + 1);
   const searching = query !== '' && outcome.query !== query;
@@ -137,7 +139,11 @@ const Search = () => {
             label="Search in"
             options={KINDS}
             value={kind}
-            onChange={value => update({ in: value === 'all' ? '' : value }, false)}
+            onChange={value => {
+              // with what's typed but not searched yet, in one change of the address
+              setDraft({ from: text.trim(), text });
+              update({ q: text.trim(), in: value === 'all' ? '' : value }, false);
+            }}
           />
         )}
 

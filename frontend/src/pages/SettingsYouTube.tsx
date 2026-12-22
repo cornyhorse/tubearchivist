@@ -1,3 +1,4 @@
+import apiFailure from '../functions/apiFailure';
 import { useCallback, useEffect, useState } from 'react';
 import Notifications from '../components/Notifications';
 import ConfirmDialog from '../components/ux/ConfirmDialog';
@@ -151,8 +152,9 @@ const SettingsYouTube = () => {
               label: 'Remove cookie',
               danger: true,
               run: async () => {
-                await deleteCookie();
-                reload();
+                const result = await deleteCookie();
+                if (apiFailure(result) === null) reload();
+                return result;
               },
             },
           ]}

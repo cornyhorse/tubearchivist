@@ -1,3 +1,4 @@
+import apiFailure from '../functions/apiFailure';
 import { useCallback, useEffect, useState } from 'react';
 import Notifications from '../components/Notifications';
 import ConfirmDialog from '../components/ux/ConfirmDialog';
@@ -86,7 +87,8 @@ const SettingsMediaServer = () => {
               label: 'Replace token',
               danger: true,
               run: async () => {
-                await deleteApiToken();
+                const result = await deleteApiToken();
+                if (apiFailure(result) !== null) return result;
                 setShowToken(false);
                 reloadToken();
               },

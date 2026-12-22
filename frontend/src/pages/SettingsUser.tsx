@@ -6,7 +6,6 @@ import updateUserConfig, {
 } from '../api/actions/updateUserConfig';
 import SettingsNavigation from '../components/SettingsNavigation';
 import ThemePicker from '../components/ThemePicker';
-import ToggleConfig from '../components/ToggleConfig';
 import SettingsSection from '../components/settings/SettingsSection';
 import { SettingRow } from '../components/settings/SettingField';
 import useHomeLayout, { HOME_LAYOUTS } from '../functions/useHomeLayout';
@@ -55,7 +54,6 @@ const SettingsUser = () => {
   const isAdmin = useIsAdmin();
   const [layout, setLayout] = useHomeLayout();
   const [speed, setSpeed] = useBrowserSetting('playerSpeed', '1');
-  const [autoplay, setAutoplay] = useBrowserSetting('playlistAutoplay', 'false');
   const [status, setStatus] = useState('');
 
   const update = async (config: Partial<UserConfigType>) => {
@@ -151,17 +149,6 @@ const SettingsUser = () => {
                   </option>
                 ))}
             </select>
-          </SettingRow>
-          <SettingRow
-            label="Go on through a playlist"
-            help="Play the next video of the playlist you started when one ends."
-          >
-            <ToggleConfig
-              name="playlistAutoplay"
-              label="Go on through a playlist"
-              value={autoplay === 'true'}
-              updateCallback={(_, on) => setAutoplay(String(on))}
-            />
           </SettingRow>
         </SettingsSection>
 

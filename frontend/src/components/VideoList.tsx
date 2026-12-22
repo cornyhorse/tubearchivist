@@ -1,3 +1,5 @@
+import { CSSProperties } from 'react';
+import { useUserConfigStore } from '../stores/UserConfigStore';
 import { ViewStylesEnum, ViewStylesType } from '../configuration/constants/ViewStyle';
 import { VideoType } from '../pages/Home';
 import VideoListItem from './VideoListItem';
@@ -21,6 +23,8 @@ const VideoList = ({
   allowInlinePlay = true,
   refreshVideoList,
 }: VideoListProps) => {
+  const { userConfig } = useUserConfigStore();
+
   if (!videoList) {
     return <LoadingIndicator />;
   }
@@ -33,7 +37,10 @@ const VideoList = ({
   }
 
   return (
-    <div className={`video-list ${viewStyle}`}>
+    <div
+      className={`video-list ${viewStyle}`}
+      style={{ '--per-row': userConfig.grid_items || 3 } as CSSProperties}
+    >
       {videoList.map(video => {
         return (
           <VideoListItem

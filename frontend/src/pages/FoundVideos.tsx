@@ -1,3 +1,4 @@
+import apiFailure from '../functions/apiFailure';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import iconRescan from '/img/icon-rescan.svg';
@@ -210,7 +211,8 @@ const FoundVideos = () => {
 
   const downloadAll = async () => {
     const result = await foundAction({ action: 'download', filter: { tab: 'waiting' } });
-    if (notBuilt(result)) await updateTaskByName('download_pending');
+    const answer = notBuilt(result) ? await updateTaskByName('download_pending') : result;
+    if (apiFailure(answer) !== null) return answer;
     setMessage(result.data ? `${result.data.changed} downloads queued.` : 'Downloads started.');
     reload();
   };

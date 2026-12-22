@@ -232,7 +232,6 @@
   top: var(--header-height);
   z-index: 2;
   background-color: var(--surface);
-  font-weight: 600;
   font-weight: normal;
   border-bottom: 2px solid var(--line);
 }

@@ -18,6 +18,7 @@ import VideoList from '../components/VideoList';
 import Pagination, { PaginationType } from '../components/Pagination';
 import Linkify from '../components/Linkify';
 import { ViewStyleNames, ViewStyleNamesType } from '../configuration/constants/ViewStyle';
+import updateChannelSubscription from '../api/actions/updateChannelSubscription';
 import updatePlaylistSubscription from '../api/actions/updatePlaylistSubscription';
 import deletePlaylist from '../api/actions/deletePlaylist';
 import Routes from '../configuration/routes/RouteList';
@@ -31,6 +32,7 @@ import loadVideoListByFilter, {
   WatchTypes,
   WatchTypesEnum,
 } from '../api/loader/loadVideoListByPage';
+import apiFailure from '../functions/apiFailure';
 import useIsAdmin from '../functions/useIsAdmin';
 import { useUserConfigStore } from '../stores/UserConfigStore';
 import { ApiResponseType } from '../functions/APIClient';
@@ -258,6 +260,21 @@ const Playlist = () => {
                 <>
                   {!isCustomPlaylist && (
                     <>
+                      {channel && (
+                        <MenuItem
+                          onClick={async () => {
+                            close();
+                            await updateChannelSubscription(
+                              channel.channel_id,
+                              !channel.channel_subscribed,
+                            );
+                            setRefresh(true);
+                          }}
+                        >
+                          {channel.channel_subscribed ? 'Unsubscribe from' : 'Subscribe to'}{' '}
+                          {channel.channel_name}
+                        </MenuItem>
+                      )}
                       <MenuItem
                         onClick={() => {
                           close();
@@ -421,8 +438,9 @@ const Playlist = () => {
             {
               label: 'Delete the playlist only',
               run: async () => {
-                await deletePlaylist(playlistId, false);
-                navigate(Routes.Playlists);
+                const result = await deletePlaylist(playlistId, false);
+                if (apiFailure(result) === null) navigate(Routes.Playlists);
+                return result;
               },
             },
             ...(downloaded.length > 0
@@ -431,8 +449,9 @@ const Playlist = () => {
                     label: `Delete it and ${downloaded.length} video${downloaded.length === 1 ? '' : 's'}`,
                     danger: true,
                     run: async () => {
-                      await deletePlaylist(playlistId, true);
-                      navigate(Routes.Playlists);
+                      const result = await deletePlaylist(playlistId, true);
+                      if (apiFailure(result) === null) navigate(Routes.Playlists);
+                      return result;
                     },
                   },
                 ]

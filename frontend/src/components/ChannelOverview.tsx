@@ -66,7 +66,7 @@ const ChannelOverview = ({
           >
             {channelSubscribed ? 'Unsubscribe' : 'Subscribe'}
           </button>
-          {heading && <CheckSourceButton kind="channel" id={channelId} name={channelname} />}
+          <CheckSourceButton kind="channel" id={channelId} name={channelname} />
         </div>
       )}
     </div>

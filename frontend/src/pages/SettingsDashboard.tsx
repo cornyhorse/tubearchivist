@@ -79,6 +79,13 @@ const Figure = ({ label, value, note }: { label: string; value?: string; note?: 
   </div>
 );
 
+/** how many are checked, and how many YouTube no longer has */
+const sourceNote = (stats: ChannelStatsType | PlaylistStatsType) => {
+  const gone = (stats.doc_count ?? 0) - (stats.active_true ?? 0);
+  const subscribed = `${formatNumbers(stats.subscribed_true ?? 0)} subscribed`;
+  return gone > 0 ? `${subscribed}, ${formatNumbers(gone)} no longer on YouTube` : subscribed;
+};
+
 type BiggestBy = 'media_size' | 'duration' | 'doc_count';
 
 const SettingsDashboard = () => {
@@ -141,21 +148,21 @@ const SettingsDashboard = () => {
           <Figure
             label="Channels"
             value={channels ? formatNumbers(channels.doc_count ?? 0) : undefined}
-            note={channels && `${formatNumbers(channels.subscribed_true ?? 0)} subscribed`}
+            note={channels && sourceNote(channels)}
           />
           <Figure
             label="Playlists"
             value={playlists ? formatNumbers(playlists.doc_count ?? 0) : undefined}
-            note={playlists && `${formatNumbers(playlists.subscribed_true ?? 0)} subscribed`}
+            note={playlists && sourceNote(playlists)}
           />
           <Figure
             label="Waiting to download"
             value={downloads ? formatNumbers(downloads.pending ?? 0) : undefined}
             note={
               downloads &&
-              `${formatNumbers(downloads.pending_shorts ?? 0)} shorts, ${formatNumbers(
-                downloads.pending_streams ?? 0,
-              )} streams`
+              `${formatNumbers(downloads.pending_videos ?? 0)} videos, ${formatNumbers(
+                downloads.pending_shorts ?? 0,
+              )} shorts, ${formatNumbers(downloads.pending_streams ?? 0)} streams`
             }
           />
         </dl>
@@ -251,6 +258,8 @@ const SettingsDashboard = () => {
                   { label: 'Videos', totals: data.type_videos },
                   { label: 'Shorts', totals: data.type_shorts },
                   { label: 'Livestreams', totals: data.type_streams },
+                  { label: 'All, still on YouTube', totals: data.active_true },
+                  { label: 'All, no longer on YouTube', totals: data.active_false },
                 ]}
                 columns={[
                   { key: 'label', header: 'Kind', render: row => row.label },

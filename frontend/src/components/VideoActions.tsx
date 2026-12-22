@@ -8,6 +8,7 @@ import updateWatchedState from '../api/actions/updateWatchedState';
 import { PlaylistType } from '../api/loader/loadPlaylistById';
 import getApiUrl from '../configuration/getApiUrl';
 import Routes from '../configuration/routes/RouteList';
+import apiFailure from '../functions/apiFailure';
 import useIsAdmin from '../functions/useIsAdmin';
 import { VideoType } from '../pages/Home';
 import ConfirmDialog from './ux/ConfirmDialog';
@@ -30,6 +31,7 @@ const VideoActions = ({ video, customPlaylists, onChanged }: VideoActionsProps) 
   const navigate = useNavigate();
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [message, setMessage] = useState('');
+  const [deletedNotIgnored, setDeletedNotIgnored] = useState(false);
 
   const videoId = video.youtube_id;
   const archived = video.source === 'archive';
@@ -133,6 +135,12 @@ const VideoActions = ({ video, customPlaylists, onChanged }: VideoActionsProps) 
           {message}
         </p>
       )}
+      {deletedNotIgnored && (
+        <p className="ux-error-text" role="alert">
+          The video is deleted, but it isn’t set to be ignored, so a later check can download it
+          again. Ignore it on Found videos if it turns up.
+        </p>
+      )}
       {confirmDelete && (
         <ConfirmDialog
           title="Delete this video?"
@@ -142,16 +150,26 @@ const VideoActions = ({ video, customPlaylists, onChanged }: VideoActionsProps) 
               label: 'Delete video',
               danger: true,
               run: async () => {
-                await deleteVideo(videoId);
-                toChannel();
+                const result = await deleteVideo(videoId);
+                if (apiFailure(result) === null) toChannel();
+                return result;
               },
             },
             {
               label: 'Delete and never download again',
               danger: true,
               run: async () => {
-                await deleteVideo(videoId);
-                await updateDownloadQueueStatusById(videoId, 'ignore-force');
+                // deleted first: a video that is still in the archive can't be ignored
+                const result = await deleteVideo(videoId);
+                if (apiFailure(result) !== null) return result;
+                const problem = await updateDownloadQueueStatusById(videoId, 'ignore-force').then(
+                  apiFailure,
+                  () => 'it couldn’t be reached',
+                );
+                if (problem !== null) {
+                  setDeletedNotIgnored(true);
+                  return;
+                }
                 toChannel();
               },
             },

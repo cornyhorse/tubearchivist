@@ -1,7 +1,7 @@
 import iconRescan from '/img/icon-rescan.svg';
 import iconDownload from '/img/icon-download.svg';
 import iconAdd from '/img/icon-add.svg';
-import { useEffect, useState } from 'react';
+import { CSSProperties, useEffect, useState } from 'react';
 import { useOutletContext, useSearchParams } from 'react-router-dom';
 import { ConfigType } from './Home';
 import loadDownloadQueue from '../api/loader/loadDownloadQueue';
@@ -59,6 +59,8 @@ type BulkAction = {
   status: DownloadQueueStatus | 'forget';
   effect: string;
   danger?: boolean;
+  /** applies to the failed ones only, so the number of matches would mislead */
+  failedOnly?: boolean;
 };
 
 const FORGET: BulkAction = {
@@ -76,7 +78,12 @@ const BULK_ACTIONS: Record<'pending' | 'ignore', BulkAction[]> = {
       status: 'priority',
       effect: 'They move to the front and start downloading.',
     },
-    { label: 'Try failed again', status: 'clear_error', effect: 'Their errors are cleared.' },
+    {
+      label: 'Try failed again',
+      status: 'clear_error',
+      effect: 'Only the ones with an error change: it is cleared, so they download again.',
+      failedOnly: true,
+    },
     { label: 'Ignore', status: 'ignore', effect: 'They are set aside and won’t download.' },
     FORGET,
   ],
@@ -155,9 +162,10 @@ const Download = () => {
       const next = new URLSearchParams(params);
       if (value) next.set(key, value);
       else next.delete(key);
+      // in the same change: a second one would start from the old address and undo this
+      next.delete('page');
       return next;
     });
-    setCurrentPage(0);
   };
 
   useEffect(() => {
@@ -387,7 +395,10 @@ const Download = () => {
 
         {downloadList === undefined && <LoadingIndicator />}
         {downloadList?.length === 0 && <p className="ux-empty-state">No videos match.</p>}
-        <div className={`video-list ${viewStyle}`}>
+        <div
+          className={`video-list ${viewStyle}`}
+          style={{ '--per-row': userConfig.grid_items || 3 } as CSSProperties}
+        >
           {downloadList?.map(download => (
             <DownloadListItem
               key={`${download.channel_id}_${download.timestamp}_${download.youtube_id}`}
@@ -401,11 +412,11 @@ const Download = () => {
 
       {confirm && (
         <ConfirmDialog
-          title={`${confirm.label}: ${videos}?`}
+          title={confirm.failedOnly ? `${confirm.label}?` : `${confirm.label}: ${videos}?`}
           onClose={() => setConfirm(null)}
           choices={[
             {
-              label: `${confirm.label}: ${videos}`,
+              label: confirm.failedOnly ? confirm.label : `${confirm.label}: ${videos}`,
               danger: confirm.danger,
               run: () => runBulk(confirm),
             },

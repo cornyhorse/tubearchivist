@@ -7,6 +7,7 @@ import Routes from '../configuration/routes/RouteList';
 import queueReindex, { ReindexType, ReindexTypeEnum } from '../api/actions/queueReindex';
 import formatDate from '../functions/formatDates';
 import updateChannelOverwrites from '../api/actions/updateChannelOverwrite';
+import apiFailure from '../functions/apiFailure';
 import useIsAdmin from '../functions/useIsAdmin';
 import InputConfig from '../components/InputConfig';
 import ToggleConfig from '../components/ToggleConfig';
@@ -292,8 +293,9 @@ const ChannelAbout = () => {
               label: 'Delete channel and all its videos',
               danger: true,
               run: async () => {
-                await deleteChannel(channelId);
-                navigate(Routes.Channels);
+                const result = await deleteChannel(channelId);
+                if (apiFailure(result) === null) navigate(Routes.Channels);
+                return result;
               },
             },
           ]}
