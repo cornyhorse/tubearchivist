@@ -298,7 +298,10 @@ def test_single_unnamed_rule_of_an_older_backup_is_off(tmp_path):
     rule = {"channel_id": None, "min_duration": 60}
     write_export(tmp_path, {"ta_download_rule": [("1", rule)]})
 
-    assert EsImporter(tmp_path).run().ok
+    report = EsImporter(tmp_path).run()
+
+    assert report.ok
+    assert "rule was switched off" in "\n".join(report.lines())
     imported = DownloadRule.objects.get()
     assert (imported.playlist_id, imported.enabled) == (None, False)
     assert imported.min_duration == 60

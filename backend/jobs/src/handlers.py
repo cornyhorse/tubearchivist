@@ -757,8 +757,11 @@ def backup(ctx: JobContext) -> dict:
 def restore(ctx: JobContext) -> dict:
     """restore from a backup file"""
     filename = ctx.params["filename"]
-    DatabaseBackup(task=ctx).restore(filename)
-    return {"restored": filename}
+    report = DatabaseBackup(task=ctx).restore(filename)
+    result = {"restored": filename}
+    if report.notes:
+        result["note"] = " ".join(report.notes)
+    return result
 
 
 @register(

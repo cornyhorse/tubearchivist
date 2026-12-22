@@ -63,6 +63,8 @@ class ImportReport:
     counts: dict[str, int] = field(default_factory=dict)
     skipped: dict[str, list[str]] = field(default_factory=dict)
     mismatches: list[str] = field(default_factory=list)
+    # what the user has to look at after the import
+    notes: list[str] = field(default_factory=list)
 
     def skip(self, index: str, reason: str) -> None:
         """record a document that could not be imported"""
@@ -79,6 +81,7 @@ class ImportReport:
         for index, reasons in self.skipped.items():
             out.append(f"{index}: skipped {len(reasons)}")
             out.extend(f"  - {r}" for r in reasons[:20])
+        out.extend(self.notes)
         out.extend(f"MISMATCH {m}" for m in self.mismatches)
         out.append("OK" if self.ok else "FAILED")
         return out
@@ -283,6 +286,11 @@ class EsImporter:
             for _id, doc in docs
             if not doc.get("channel_id") and "playlist_id" not in doc
         ]
+        if len(unnamed) == 1:
+            self.report.notes.append(
+                "A download rule was switched off, because the backup "
+                "doesn't say what it is for: check the default rule."
+            )
         if len(unnamed) < 2:
             return [
                 (_id, {**doc, "enabled": False} if _id in unnamed else doc)

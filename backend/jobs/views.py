@@ -28,6 +28,7 @@ from jobs.src.engine import (
     enqueue,
     ensure_lanes,
     pump,
+    release_lane,
 )
 from jobs.src.present import (
     filter_jobs,
@@ -284,6 +285,8 @@ class LaneView(ApiBaseView):
         serializer.is_valid(raise_exception=True)
         ensure_lanes()
         Lane.objects.filter(name=lane).update(**serializer.validated_data)
+        if serializer.validated_data.get("paused") is False:
+            release_lane(lane)
         pump()
         return Response(next(i for i in lane_dicts() if i["name"] == lane))
 

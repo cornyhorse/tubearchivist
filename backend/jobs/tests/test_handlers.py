@@ -714,13 +714,6 @@ def test_reindex(fake, monkeypatch):
             ["init", "backup_all_indexes"],
         ),
         (
-            "restore",
-            "b.zip",
-            {"filename": "b.zip"},
-            "DatabaseBackup",
-            ["init", "restore"],
-        ),
-        (
             "thumbnail_check",
             None,
             {},
@@ -758,6 +751,19 @@ def test_maintenance(
 
     assert result
     assert [c[0] for c in recorder.calls] == expected_calls
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "notes, extra", [([], {}), (["a", "b"], {"note": "a b"})]
+)
+def test_restore(fake, notes, extra):
+    report = SimpleNamespace(notes=notes)
+    recorder = fake("DatabaseBackup", {"restore": report})
+    _, ctx = running("restore", "b.zip", params={"filename": "b.zip"})
+
+    assert handlers.restore(ctx) == {"restored": "b.zip", **extra}
+    assert [c[0] for c in recorder.calls] == ["init", "restore"]
 
 
 @pytest.mark.django_db

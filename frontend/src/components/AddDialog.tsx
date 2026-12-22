@@ -37,22 +37,29 @@ const AddDialog = ({ onClose, onAdded, initialUrls = '' }: AddDialogProps) => {
   const [urls, setUrls] = useState(initialUrls);
   const [preview, setPreview] = useState<PreviewResult | null>(null);
   const [loading, setLoading] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [error, setError] = useState('');
   const [rule, setRule] = useState<RuleBody | null>(null);
   const [editRule, setEditRule] = useState(false);
   /** the rule the editor starts from: the one that applies now */
   const [baseRule, setBaseRule] = useState<RuleBody | null>();
+  /** empty: every channel and playlist keeps its own */
   const [numbering, setNumbering] = useState<NumberingScheme | ''>('');
   const [mode, setMode] = useState<Mode>('subscribe');
   const [newestN, setNewestN] = useState(10);
-  const [autoDownload, setAutoDownload] = useState(false);
+  /** null: not changed here, so nothing is sent */
+  const [autoDownload, setAutoDownload] = useState<boolean | null>(null);
   const [result, setResult] = useState<AddResult | null>(null);
   const [previewedFor, setPreviewedFor] = useState('');
   /** counts the previews: only the answer to the last one counts */
   const previews = useRef(0);
 
-  const runPreview = async (ruleOverride: RuleBody | null = rule) => {
+  const newest = mode === 'newest_n' ? newestN : undefined;
+
+  const runPreview = async () => {
     if (!urls.trim()) return;
+    // choices made for other links don't carry over
+    const otherLinks = previewedFor !== '' && previewedFor !== urls;
     const thisPreview = ++previews.current;
     setLoading(true);
     setError('');
@@ -60,15 +67,21 @@ const AddDialog = ({ onClose, onAdded, initialUrls = '' }: AddDialogProps) => {
       const { data } = await previewAdd({
         urls,
         // without changes here, the rules that are in force decide
-        rule: ruleOverride ?? undefined,
-        newest_n: mode === 'newest_n' ? newestN : undefined,
+        rule: otherLinks ? undefined : (rule ?? undefined),
+        newest_n: newest,
       });
       if (thisPreview !== previews.current) return;
       if (data) {
         setPreview(data);
         setPreviewedFor(urls);
+        if (otherLinks) {
+          setRule(null);
+          setBaseRule(undefined);
+          setEditRule(false);
+          setNumbering('');
+          setAutoDownload(null);
+        }
         const [first] = data.items;
-        if (first && !numbering) setNumbering(first.numbering.scheme);
         // single videos can only be downloaded once; other links start with subscribing
         const onlyVideos = data.items.every(item => item.kind === 'video');
         if (first && onlyVideos) setMode('once');
@@ -87,29 +100,28 @@ const AddDialog = ({ onClose, onAdded, initialUrls = '' }: AddDialogProps) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // a changed draft rule re-runs the preview (the server caches the listing)
+  // a changed draft rule or limit re-runs the preview (the server caches the listing)
   useEffect(() => {
-    if (!rule || !previewedFor) return;
-    const timer = setTimeout(() => runPreview(rule), 500);
+    if (!previewedFor || previewedFor !== urls) return;
+    const timer = setTimeout(runPreview, 500);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rule]);
+  }, [rule, newest]);
 
   const add = async () => {
-    setLoading(true);
+    setAdding(true);
     setError('');
     try {
       const response = await addUrls({
         urls,
         mode,
-        newest_n: mode === 'newest_n' ? newestN : undefined,
+        newest_n: newest,
         rule: rule ?? undefined,
         save_rule: mode === 'subscribe' && rule !== null,
         numbering: (numbering || undefined) as AddRequest['numbering'],
         download_now: true,
         priority: 'high',
-        // off unless ticked: later checks leave new videos waiting
-        auto_download: mode === 'subscribe' ? autoDownload : undefined,
+        auto_download: mode === 'subscribe' ? (autoDownload ?? undefined) : undefined,
       });
       if (response.data) {
         setResult(response.data);
@@ -123,16 +135,19 @@ const AddDialog = ({ onClose, onAdded, initialUrls = '' }: AddDialogProps) => {
           : `Could not add those links. ${apiError.message ?? ''}`,
       );
     }
-    setLoading(false);
+    setAdding(false);
   };
 
   const items = preview?.items ?? [];
   const stale = preview !== null && previewedFor !== urls;
-  const anyChannel = items.some(item => item.kind !== 'video');
+  const sources = items.filter(item => item.kind !== 'video');
+  const anyChannel = sources.length > 0;
+  const schemes = [...new Set(sources.map(item => item.numbering.scheme))];
+  const autos = [...new Set(sources.map(item => item.auto_download))];
 
   const toggleRule = async () => {
     if (!editRule && baseRule === undefined) {
-      const ref = items[0]?.rule;
+      const ref = sources[0]?.rule;
       setError('');
       try {
         const current =
@@ -203,7 +218,11 @@ const AddDialog = ({ onClose, onAdded, initialUrls = '' }: AddDialogProps) => {
 
       {preview && (
         <div className={`ux-add-preview ${stale ? 'stale' : ''}`} aria-live="polite">
-          {stale && <p className="ux-help">The links changed. Preview again to update.</p>}
+          {stale && (
+            <p className="ux-help">
+              The links changed. Preview again to update; that also resets the choices below.
+            </p>
+          )}
           {preview.errors.map(item => (
             <p key={item.url} className="danger-zone">
               {item.url}: {item.error}
@@ -226,31 +245,34 @@ const AddDialog = ({ onClose, onAdded, initialUrls = '' }: AddDialogProps) => {
                   <strong>{verdictSentence(item)}</strong>
                 </p>
                 <p className="ux-muted">
-                  Rule:{' '}
-                  {rule
-                    ? 'your changes below'
-                    : (item.rule?.summary ?? 'none, everything downloads')}
+                  {item.kind === 'video'
+                    ? 'Rules don’t apply to a video added by its link.'
+                    : `Rule: ${
+                        rule
+                          ? 'your changes below'
+                          : (item.rule?.summary ?? 'none, everything downloads')
+                      }`}
                 </p>
               </div>
             </article>
           ))}
 
-          <div className="button-box">
-            <button
-              type="button"
-              className="ux-link-button"
-              aria-expanded={editRule}
-              onClick={toggleRule}
-            >
-              {editRule ? 'Hide the rule' : 'Change the rule for this add…'}
-            </button>
-          </div>
-          {editRule && baseRule !== undefined && (
+          {anyChannel && (
+            <div className="button-box">
+              <button
+                type="button"
+                className="ux-link-button"
+                aria-expanded={editRule}
+                onClick={toggleRule}
+              >
+                {editRule ? 'Hide the rule' : 'Change the rule for this add…'}
+              </button>
+            </div>
+          )}
+          {anyChannel && editRule && baseRule !== undefined && (
             <RuleEditor
-              scope={items[0]?.kind === 'playlist' ? 'playlist' : 'channel'}
-              targetId={
-                items[0]?.kind === 'playlist' ? items[0].id : (items[0]?.channel_id ?? undefined)
-              }
+              scope={sources[0].kind === 'playlist' ? 'playlist' : 'channel'}
+              targetId={sources[0].id}
               rule={rule ?? baseRule}
               mode="draft"
               onChange={setRule}
@@ -262,11 +284,18 @@ const AddDialog = ({ onClose, onAdded, initialUrls = '' }: AddDialogProps) => {
               Emby numbering{' '}
               <select
                 value={numbering}
-                onChange={event => setNumbering(event.target.value as NumberingScheme)}
+                onChange={event => setNumbering(event.target.value as NumberingScheme | '')}
               >
+                <option value="">
+                  {schemes.length === 1
+                    ? `Don’t change: ${EMBY_NUMBERING_LABELS[schemes[0]]}`
+                    : 'Don’t change: each keeps its own'}
+                </option>
                 {(Object.keys(EMBY_NUMBERING_LABELS) as NumberingScheme[])
                   .filter(
-                    scheme => !scheme.startsWith('playlist_') || items[0]?.kind === 'playlist',
+                    scheme =>
+                      !scheme.startsWith('playlist_') ||
+                      sources.every(item => item.kind === 'playlist'),
                   )
                   .map(scheme => (
                     <option key={scheme} value={scheme}>
@@ -295,11 +324,17 @@ const AddDialog = ({ onClose, onAdded, initialUrls = '' }: AddDialogProps) => {
               <label className="ux-option-indent">
                 <input
                   type="checkbox"
-                  checked={autoDownload}
+                  checked={autoDownload ?? autos.every(Boolean)}
                   onChange={event => setAutoDownload(event.target.checked)}
                 />{' '}
-                Auto-download new videos the rule allows when later checks find them
-                <span className="ux-muted"> (off: they wait in Found videos)</span>
+                <span>
+                  Auto-download new videos the rule allows when later checks find them
+                  <span className="ux-muted">
+                    {autoDownload === null && autos.length > 1
+                      ? ' (differs between these links: each keeps its own unless you change it)'
+                      : ' (off: they wait in Found videos)'}
+                  </span>
+                </span>
               </label>
             )}
             <label>
@@ -334,7 +369,11 @@ const AddDialog = ({ onClose, onAdded, initialUrls = '' }: AddDialogProps) => {
           </fieldset>
 
           <div className="button-box">
-            <button type="button" disabled={loading || stale || items.length === 0} onClick={add}>
+            <button
+              type="button"
+              disabled={loading || adding || stale || items.length === 0}
+              onClick={add}
+            >
               Add
             </button>
             <span className="ux-muted">

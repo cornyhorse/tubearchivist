@@ -7,7 +7,7 @@ Functionality:
 
 from datetime import datetime, timezone
 
-from appsettings.src.config import AppConfig
+from appsettings.src.config import AppConfig, auto_download_default
 from channel.models import Channel
 from channel.src.index import YoutubeChannel
 from channel.src.remote_query import get_last_channel_videos
@@ -15,6 +15,7 @@ from common.src.ta_redis import RedisArchivist
 from common.src.urlparser import Parser
 from download.models import Download, DownloadRule
 from download.serializers import DownloadRuleSerializer
+from download.src.auto_download import is_auto_download
 from download.src.rules import RuleSet, reason_label, rule_ref, rule_summary
 from jobs.models import CreatedBy, Job, Priority
 from jobs.src.engine import enqueue
@@ -185,6 +186,41 @@ def _subscribed(kind: str, item_id: str, channel_id: str | None) -> bool:
     return Channel.objects.filter(pk=channel_id, subscribed=True).exists()
 
 
+def _auto_download(kind: str, item_id: str, subscribed: bool) -> bool:
+    """auto download after subscribing without asking for a change"""
+    if kind == "video":
+        return False
+    if subscribed:
+        return is_auto_download(kind, item_id)
+    return auto_download_default()
+
+
+def _is_had(kind: str, state: str | None) -> bool:
+    """
+    adding changes nothing; a single video that waits or is ignored
+    downloads when it's added
+    """
+    return state == "downloaded" if kind == "video" else bool(state)
+
+
+def _effective_rule(
+    rules: RuleSet,
+    rule: DownloadRule | None | bool,
+    channel_id: str | None,
+    playlist_id: str | None,
+) -> dict | None:
+    """reference to the stored rule, the draft, or no rule"""
+    if rule is False:
+        return rule_ref(rules.for_entry(channel_id, playlist_id))
+    if rule is None:
+        return None
+    return {
+        "scope": "playlist" if playlist_id else "channel",
+        "target_id": playlist_id or channel_id,
+        "summary": rule_summary(rule),
+    }
+
+
 def preview_item(
     kind: str,
     item_id: str,
@@ -194,7 +230,10 @@ def preview_item(
     """
     what an item is and what the rules would do; rule False uses the
     stored rules, None no rule, a DownloadRule the draft; LookupError
+    rules don't apply to a video added by its link
     """
+    if kind == "video":
+        rule = None
     listing = _cached(f"{kind}:{item_id}", lambda: FETCH[kind](item_id))
     entries = listing["entries"]
     if newest_n:
@@ -202,16 +241,7 @@ def preview_item(
     channel_id = listing["channel_id"]
     rules = RuleSet()
     playlist_id = item_id if kind == "playlist" else None
-    if rule is False:
-        ref = rule_ref(rules.for_entry(channel_id, playlist_id))
-    elif rule is None:
-        ref = None
-    else:
-        ref = {
-            "scope": "playlist" if playlist_id else "channel",
-            "target_id": playlist_id or channel_id,
-            "summary": rule_summary(rule),
-        }
+    ref = _effective_rule(rules, rule, channel_id, playlist_id)
 
     known = _known([e["youtube_id"] for e in entries])
     sample, reasons = [], {}
@@ -221,7 +251,7 @@ def preview_item(
             entry, playlist_id, rule, ref if rule is not False else False
         )
         state = known.get(entry["youtube_id"])
-        if state:
+        if _is_had(kind, state):
             counts["already_have"] += 1
         elif verdict["allowed"]:
             counts["download"] += 1
@@ -246,6 +276,7 @@ def preview_item(
                 }
             )
 
+    subscribed = _subscribed(kind, item_id, channel_id)
     known_counts = {"downloaded": 0, "waiting": 0, "ignored": 0}
     for state in known.values():
         known_counts[state] += 1
@@ -257,7 +288,8 @@ def preview_item(
         "channel_name": listing["channel_name"],
         "thumb_url": listing["thumb_url"],
         "video_count": len(listing["entries"]),
-        "subscribed": _subscribed(kind, item_id, channel_id),
+        "subscribed": subscribed,
+        "auto_download": _auto_download(kind, item_id, subscribed),
         "known": known_counts,
         "rule": ref,
         "numbering": _numbering(kind, item_id, channel_id),

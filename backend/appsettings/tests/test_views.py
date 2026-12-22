@@ -2,6 +2,7 @@
 
 import json
 import zipfile
+from datetime import timedelta
 
 import pytest
 from appsettings import views, views_mb
@@ -12,6 +13,9 @@ from appsettings.src.membership import Membership
 from appsettings.src.snapshot import DbSnapshot
 from common.src.ta_redis import RedisArchivist
 from django.urls import reverse
+from django.utils import timezone
+from jobs.models import Lane
+from jobs.src.engine import ensure_lanes
 from requests.exceptions import JSONDecodeError
 from rest_framework import serializers
 from rest_framework.authtoken.models import Token
@@ -235,6 +239,19 @@ def test_cookie_put_valid(admin, cookie, settings):
     assert response.status_code == 200
     assert response.json()["validated"] == 1
     assert cookie["calls"] == [("set", "# Netscape"), ("validate",)]
+
+
+@pytest.mark.parametrize("valid", [True, False])
+def test_valid_cookie_ends_the_hold_of_the_downloads(admin, cookie, valid):
+    cookie["valid"] = valid
+    ensure_lanes()
+    until = timezone.now() + timedelta(hours=1)
+    Lane.objects.filter(pk="download").update(held_until=until)
+
+    admin.put(reverse("api-cookie"), {"cookie": "# Netscape"}, format="json")
+
+    held = Lane.objects.get(pk="download").held_until
+    assert held == (None if valid else until)
 
 
 def test_cookie_put_invalid(admin, cookie):

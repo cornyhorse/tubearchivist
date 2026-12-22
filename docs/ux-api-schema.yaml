@@ -6828,6 +6828,9 @@ components:
           description: videos on YouTube, 1 for a video
         subscribed:
           type: boolean
+        auto_download:
+          type: boolean
+          description: what applies after subscribing without auto_download
         known:
           $ref: '#/components/schemas/KnownCounts'
         rule:
@@ -6844,6 +6847,7 @@ components:
           items:
             $ref: '#/components/schemas/PreviewSample'
       required:
+      - auto_download
       - channel_id
       - channel_name
       - id

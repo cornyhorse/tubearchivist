@@ -52,12 +52,7 @@ const SettingsDownload = () => {
             </p>
           )}
           {defaultRule !== undefined && (
-            <RuleEditor
-              key={JSON.stringify(defaultRule)}
-              scope="default"
-              rule={defaultRule}
-              onSaved={reloadRule}
-            />
+            <RuleEditor scope="default" rule={defaultRule} onSaved={reloadRule} />
           )}
         </SettingsSection>
 

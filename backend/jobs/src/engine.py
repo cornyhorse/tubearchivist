@@ -205,6 +205,21 @@ def _hold_queued(lane: Lane) -> None:
     )
 
 
+def release_lane(name: str) -> None:
+    """end a hold early: its reason is gone, or the user says so"""
+    with transaction.atomic():
+        lane = Lane.objects.select_for_update().filter(pk=name).first()
+        if not lane or not lane.held_until:
+            return
+        Job.objects.filter(
+            lane=name, status=JobStatus.QUEUED, not_before=lane.held_until
+        ).update(not_before=None, progress=None)
+        lane.held_until = None
+        lane.held_reason = ""
+        lane.save()
+        transaction.on_commit(pump)
+
+
 def _claim(job: Job) -> float | None:
     """
     names one start of a job, so a message that was left in the broker

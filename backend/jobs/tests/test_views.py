@@ -480,3 +480,15 @@ def test_scheduled_lists_off_tasks(admin_client, schedules):
     assert not CustomPeriodicTask.objects.filter(name="run_backup").exists()
     again = admin_client.patch(url, {"schedule": "0 4 *"}, format="json")
     assert again.json()["schedule"] == "0 4 *"
+
+
+def test_resuming_a_lane_ends_its_hold(admin_client):
+    ensure_lanes()
+    until = timezone.now() + timedelta(hours=1)
+    Lane.objects.filter(pk="download").update(held_until=until)
+    url = "/api/queue/lanes/download/"
+
+    admin_client.patch(url, {"paused": True}, format="json")
+    assert Lane.objects.get(pk="download").held_until == until
+    admin_client.patch(url, {"paused": False}, format="json")
+    assert Lane.objects.get(pk="download").held_until is None

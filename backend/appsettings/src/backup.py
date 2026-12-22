@@ -312,9 +312,9 @@ class DatabaseBackup:
         finally:
             shutil.rmtree(export_dir, ignore_errors=True)
 
-        skipped = sum(len(i) for i in report.skipped.values())
-        note = f" {skipped} entries were skipped." if skipped else ""
-        self._notify(f"Restore completed.{note}", 1)
+        if skipped := sum(len(i) for i in report.skipped.values()):
+            report.notes.append(f"{skipped} entries were skipped.")
+        self._notify(" ".join(["Restore completed.", *report.notes]), 1)
         return report
 
     @staticmethod

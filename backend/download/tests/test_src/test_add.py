@@ -1,6 +1,7 @@
 """add dialog: preview links and queue scoped scans, YouTube faked"""
 
 import pytest
+from appsettings.src.config import AppConfig
 from channel.models import Channel
 from common.tests.docs import (
     channel_doc,
@@ -220,6 +221,52 @@ def test_preview_playlist_and_video(youtube):
     assert video["sample"][0]["duration_seconds"] == 99
     assert [e["url"] for e in result["errors"]] == ["bad", "missing00"]
     assert result["errors"][1]["error"] == "This video is unavailable"
+
+
+@pytest.mark.parametrize(
+    "status, download, have",
+    [(None, 1, 0), ("pending", 1, 0), ("ignore", 1, 0), ("video", 0, 1)],
+)
+def test_preview_single_video_ignores_rules(youtube, status, download, have):
+    """adding a video by its link always downloads it, unless it's here"""
+    metas, _ = youtube
+    metas["v00000001"] = {"id": "v00000001", "title": "One", "duration": 99}
+    DownloadRule.objects.create(channel=None, min_duration=3600)
+    if status == "video":
+        Channel.save_doc(channel_doc())
+        Video.save_doc(video_doc(youtube_id="v00000001"))
+    elif status:
+        Download.upsert_doc(
+            download_doc(youtube_id="v00000001", status=status)
+        )
+
+    item = preview("v00000001")["items"][0]
+
+    verdict = item["verdict"]
+    assert (verdict["download"], verdict["already_have"]) == (download, have)
+    assert (verdict["skipped"], item["rule"]) == (0, None)
+    assert item["auto_download"] is False
+
+
+def test_preview_auto_download(youtube, app_config):
+    """what a subscription has, or what a new one would get"""
+    # pylint: disable=unused-argument
+    metas, _ = youtube
+    metas[CHANNEL_ID] = channel_meta()
+    AppConfig().update_config(
+        {"subscriptions": {"auto_download_default": True}}
+    )
+
+    def shown():
+        return preview(CHANNEL_ID)["items"][0]["auto_download"]
+
+    assert shown() is True
+    Channel.save_doc(
+        channel_doc(channel_id=CHANNEL_ID, channel_subscribed=True)
+    )
+    assert shown() is False
+    Channel.objects.update(auto_download=True)
+    assert shown() is True
 
 
 @pytest.mark.parametrize("kind_id", ["UCgone", "PLgone"])

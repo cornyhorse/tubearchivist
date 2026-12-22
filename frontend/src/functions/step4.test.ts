@@ -45,7 +45,7 @@ describe('verdictSentence', () => {
           verdict: { total: 10, download: 8, skipped: 0, already_have: 2, reasons: [] },
         }),
       ),
-    ).toBe('10 videos: 8 will download, 0 skipped, 2 already downloaded.');
+    ).toBe('10 videos: 8 will download, 0 skipped, 2 already in TubeArchivist.');
   });
 
   it('talks about one video', () => {
@@ -64,7 +64,7 @@ describe('verdictSentence', () => {
       );
     expect(video(1, 0, [])).toBe('This video will download.');
     expect(video(0, 1, [])).toBe('You already have this video.');
-    expect(video(0, 0)).toBe('This video is skipped: Shorts.');
+    expect(video(0, 0)).toBe('This video can’t be downloaded.');
   });
 });
 

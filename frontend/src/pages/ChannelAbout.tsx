@@ -224,7 +224,7 @@ const ChannelAbout = () => {
                 Videos you add by link always download.
               </p>
               <RuleEditor
-                key={JSON.stringify(channel.download_rule ?? null)}
+                key={channelId}
                 scope="channel"
                 targetId={channelId}
                 rule={channel.download_rule ?? null}

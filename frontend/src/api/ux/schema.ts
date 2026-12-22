@@ -2868,6 +2868,8 @@ export interface components {
       /** @description videos on YouTube, 1 for a video */
       video_count: number | null;
       subscribed: boolean;
+      /** @description what applies after subscribing without auto_download */
+      auto_download: boolean;
       known: components['schemas']['KnownCounts'];
       /** @description effective rule, null: everything */
       rule: components['schemas']['RuleRef'] | null;

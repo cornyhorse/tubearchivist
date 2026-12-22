@@ -369,7 +369,7 @@ describe('AddDialog', () => {
       (screen.getByRole('radio', { name: /Download it once/ }) as HTMLInputElement).checked,
     ).toBe(true);
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'v2' } });
-    expect(screen.getByText('The links changed. Preview again to update.')).toBeTruthy();
+    expect(screen.getByText(/The links changed. Preview again to update/)).toBeTruthy();
     expect((screen.getByRole('button', { name: 'Add' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
@@ -423,6 +423,105 @@ describe('AddDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add' }));
     await waitFor(() => expect(screen.getByRole('dialog', { name: 'Added' })).toBeTruthy());
     expect(clientMock.addUrls.mock.lastCall![0]).toMatchObject({ mode: 'once' });
+  });
+
+  const subscribed = (id: string, scheme: 'date' | 'year_frozen', auto_download: boolean) =>
+    previewItem({
+      id,
+      channel_id: id,
+      url: id,
+      title: id,
+      subscribed: true,
+      auto_download,
+      numbering: { scheme, source: 'channel' },
+    });
+  const autoBox = () =>
+    screen.getByRole('checkbox', { name: /Auto-download new videos/ }) as HTMLInputElement;
+
+  it('leaves the settings of what you already have alone', async () => {
+    clientMock.previewAdd.mockResolvedValue(
+      ok({ items: [subscribed('UCa', 'year_frozen', true)], errors: [] }),
+    );
+    clientMock.addUrls.mockResolvedValue(ok({ jobs: [job(1)], errors: [] }));
+    wrap(<AddDialog onClose={() => {}} initialUrls="UCa" />);
+    await screen.findByText('Subscribed');
+    expect(autoBox().checked).toBe(true);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    await screen.findByRole('dialog', { name: 'Added' });
+    const body = clientMock.addUrls.mock.lastCall![0];
+    expect(body.mode).toBe('subscribe');
+    expect(body.auto_download).toBeUndefined();
+    expect(body.numbering).toBeUndefined();
+  });
+
+  it('sends a switched off auto-download', async () => {
+    clientMock.previewAdd.mockResolvedValue(
+      ok({ items: [subscribed('UCa', 'date', true)], errors: [] }),
+    );
+    clientMock.addUrls.mockResolvedValue(ok({ jobs: [job(1)], errors: [] }));
+    wrap(<AddDialog onClose={() => {}} initialUrls="UCa" />);
+    await screen.findByText('Subscribed');
+    fireEvent.click(autoBox());
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    await screen.findByRole('dialog', { name: 'Added' });
+    expect(clientMock.addUrls.mock.lastCall![0].auto_download).toBe(false);
+  });
+
+  it('says that several links keep their own settings', async () => {
+    clientMock.previewAdd.mockResolvedValue(
+      ok({
+        items: [subscribed('UCa', 'date', true), subscribed('UCb', 'year_frozen', false)],
+        errors: [],
+      }),
+    );
+    wrap(<AddDialog onClose={() => {}} initialUrls="UCa UCb" />);
+    await screen.findByText('Don’t change: each keeps its own');
+    expect(screen.getByText(/differs between these links/)).toBeTruthy();
+  });
+
+  it('drops choices made for other links', async () => {
+    clientMock.getRule.mockResolvedValue(ok(null));
+    clientMock.previewAdd.mockResolvedValue(
+      ok({ items: [subscribed('UCa', 'year_frozen', false)], errors: [] }),
+    );
+    wrap(<AddDialog onClose={() => {}} initialUrls="UCa" />);
+    await screen.findByText('Subscribed');
+    const select = screen.getByRole('combobox', { name: /Emby numbering/ }) as HTMLSelectElement;
+    fireEvent.change(select, { target: { value: 'year_frozen' } });
+    fireEvent.click(autoBox());
+    fireEvent.click(screen.getByRole('button', { name: 'Change the rule for this add…' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Skip over 1 hour' }));
+
+    clientMock.previewAdd.mockResolvedValue(
+      ok({ items: [subscribed('UCb', 'date', false)], errors: [] }),
+    );
+    fireEvent.change(screen.getAllByRole('textbox')[0], { target: { value: 'UCb' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
+    await waitFor(() => expect(screen.getByRole('heading', { name: /UCb/ })).toBeTruthy());
+
+    expect(clientMock.previewAdd.mock.lastCall![0]).toMatchObject({ urls: 'UCb', rule: undefined });
+    expect(select.value).toBe('');
+    expect(autoBox().checked).toBe(false);
+    expect(screen.getByText('Rule: No Shorts')).toBeTruthy();
+  });
+
+  it('previews again when only the newest videos are wanted', async () => {
+    clientMock.previewAdd.mockResolvedValue(ok({ items: [previewItem()], errors: [] }));
+    wrap(<AddDialog onClose={() => {}} initialUrls="x" />);
+    fireEvent.click(await screen.findByRole('radio', { name: /Only the newest/ }));
+    await waitFor(() => expect(clientMock.previewAdd.mock.lastCall![0].newest_n).toBe(10), {
+      timeout: 2000,
+    });
+  });
+
+  it('offers no rule for single videos', async () => {
+    clientMock.previewAdd.mockResolvedValue(
+      ok({ items: [previewItem({ kind: 'video', rule: null })], errors: [] }),
+    );
+    wrap(<AddDialog onClose={() => {}} initialUrls="v1" />);
+    await screen.findByText('Rules don’t apply to a video added by its link.');
+    expect(screen.queryByRole('button', { name: /Change the rule/ })).toBeNull();
   });
 
   it('says when the rule to change can’t be read', async () => {

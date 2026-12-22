@@ -179,8 +179,12 @@ Response `{items: PreviewItem[], errors: [{url, error}]}`, each item:
 thumb_url, video_count, subscribed, known {downloaded, waiting, ignored},
 rule (effective rule ref or null), numbering {scheme, source}, verdict
 {total, download, skipped, already_have, reasons: [{key, label, count}]},
+auto_download (what applies after subscribing without changing it),
 sample: up to 50 newest with {youtube_id, title, vid_type,
 duration_seconds, published, known, verdict}`.
+
+A single video added by its link always downloads: its `rule` is null and
+only a downloaded one counts as `already_have`.
 
 "142 videos: 118 will download, 24 skipped (Shorts 20, >1 h 4)" =
 `verdict.total`, `download`, `skipped`, `reasons`.

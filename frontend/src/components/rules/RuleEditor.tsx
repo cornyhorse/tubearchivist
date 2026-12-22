@@ -142,6 +142,7 @@ const RuleEditor = ({
     setStatus('Removing…');
     try {
       await deleteRule(scope, targetId);
+      setDraft(EMPTY_RULE);
       setStatus('Removed');
       onSaved?.();
     } catch (error) {

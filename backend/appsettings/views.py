@@ -25,6 +25,7 @@ from common.views_base import AdminOnly, AdminWriteOnly, ApiBaseView
 from django.conf import settings
 from download.src.yt_dlp_base import CookieHandler
 from drf_spectacular.utils import OpenApiResponse, extend_schema
+from jobs.src.engine import release_lane
 from rest_framework.authtoken.models import Token
 from rest_framework.response import Response
 from task.src.task_manager import TaskCommand
@@ -262,6 +263,9 @@ class CookieView(ApiBaseView):
             error = ErrorResponseSerializer({"error": message})
             handler.revoke()
             return Response(error.data, status=400)
+
+        # downloads may be waiting because YouTube blocked the old one
+        release_lane("download")
 
         validation = self._get_cookie_validation()
         serializer = CookieValidationSerializer(validation)

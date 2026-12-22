@@ -13,5 +13,7 @@ export const useUserAccountStore = create<AccountState>(set => ({
   userAccount: null,
   setUserAccount: userAccount => set({ userAccount, accountFailed: false }),
   accountFailed: false,
-  setAccountFailed: accountFailed => set({ accountFailed }),
+  // whoever was signed in before may not be this user
+  setAccountFailed: accountFailed =>
+    set(accountFailed ? { accountFailed, userAccount: null } : { accountFailed }),
 }));

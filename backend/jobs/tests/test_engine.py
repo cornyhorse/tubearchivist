@@ -18,6 +18,7 @@ from jobs.src.engine import (
     execute,
     pump,
     recover_after_restart,
+    release_lane,
 )
 from jobs.src.registry import SPECS, Defer, JobError, get_spec, register
 
@@ -885,3 +886,27 @@ def test_shorter_hold_does_not_end_a_longer_one(handlers):
 
     lane = Lane.objects.get(pk="download")
     assert (lane.held_until, lane.held_reason) == (until, "long")
+
+
+def test_release_lane(handlers):
+    """held jobs start again, one with a wait of its own keeps it"""
+    # pylint: disable=unused-argument
+    ensure_lanes()
+    release_lane("download")
+    until = timezone.now() + timedelta(hours=1)
+    Lane.objects.filter(pk="download").update(
+        held_until=until, held_reason="blocked"
+    )
+    held, own = make("t_dl", "held"), make("t_dl", "own")
+    later = until + timedelta(hours=1)
+    Job.objects.filter(pk=own.pk).update(not_before=later)
+    pump()
+
+    release_lane("download")
+
+    held.refresh_from_db()
+    own.refresh_from_db()
+    lane = Lane.objects.get(pk="download")
+    assert (held.not_before, held.progress) == (None, None)
+    assert own.not_before == later
+    assert (lane.held_until, lane.held_reason) == (None, "")

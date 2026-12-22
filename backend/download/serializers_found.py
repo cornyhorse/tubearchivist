@@ -305,6 +305,9 @@ class PreviewItemSerializer(serializers.Serializer):
         allow_null=True, help_text="videos on YouTube, 1 for a video"
     )
     subscribed = serializers.BooleanField()
+    auto_download = serializers.BooleanField(
+        help_text="what applies after subscribing without auto_download"
+    )
     known = KnownCountsSerializer()
     rule = RuleRefSerializer(
         allow_null=True, help_text="effective rule, null: everything"
