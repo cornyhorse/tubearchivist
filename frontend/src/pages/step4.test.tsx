@@ -519,6 +519,18 @@ describe('AddDialog', () => {
     });
   });
 
+  it('previews a choice made while other links were in the box', async () => {
+    clientMock.previewAdd.mockResolvedValue(ok({ items: [previewItem()], errors: [] }));
+    wrap(<AddDialog onClose={() => {}} initialUrls="UCa" />);
+    const newest = await screen.findByRole('radio', { name: /Only the newest/ });
+    const box = screen.getByRole('textbox');
+    fireEvent.change(box, { target: { value: 'UCb' } });
+    fireEvent.click(newest);
+    fireEvent.change(box, { target: { value: 'UCa' } });
+    await waitFor(() => expect(clientMock.previewAdd).toHaveBeenCalledTimes(2), { timeout: 2000 });
+    expect(clientMock.previewAdd.mock.lastCall![0]).toMatchObject({ urls: 'UCa', newest_n: 10 });
+  });
+
   it('offers no rule for single videos', async () => {
     clientMock.previewAdd.mockResolvedValue(
       ok({ items: [previewItem({ kind: 'video', rule: null })], errors: [] }),

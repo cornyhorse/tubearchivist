@@ -111,7 +111,7 @@ const AddDialog = ({ onClose, onAdded, initialUrls = '' }: AddDialogProps) => {
     const timer = setTimeout(runPreview, 500);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rule, newest]);
+  }, [rule, newest, urls]);
 
   const add = async () => {
     setAdding(true);

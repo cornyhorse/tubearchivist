@@ -5,6 +5,7 @@ import { failure, ok, verdict } from '../../test/fixtures';
 import { useNoticeStore } from '../../stores/NoticeStore';
 import { RuleBody } from '../../api/ux/client';
 import RuleEditor from './RuleEditor';
+import { EMPTY_RULE } from './ruleDefaults';
 import VerdictBadge from './VerdictBadge';
 import NumberingEditor from './NumberingEditor';
 import VideoChoices from './VideoChoices';
@@ -47,6 +48,24 @@ const preview = {
 };
 
 describe('RuleEditor', () => {
+  it('keeps what is typed while a saved rule is loaded again', async () => {
+    clientMock.saveRule.mockResolvedValue(ok({}));
+    const title = () => screen.getByLabelText('Title contains (regex)') as HTMLInputElement;
+    const editor = (rule: Partial<RuleBody>) => (
+      <RuleEditor scope="channel" rule={{ ...EMPTY_RULE, ...rule }} />
+    );
+    const { rerender } = render(editor({}));
+    fireEvent.change(screen.getByLabelText('Shorter than (minutes)'), { target: { value: '10' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save rule' }));
+    await screen.findByText('Saved');
+    fireEvent.change(title(), { target: { value: 'train' } });
+    rerender(editor({ max_duration: 600 }));
+    expect(title().value).toBe('train');
+    // changed by someone else after that
+    rerender(editor({ max_duration: 1200 }));
+    expect(title().value).toBe('');
+  });
+
   it('follows a rule that was changed elsewhere', () => {
     const editor = (rule: Partial<RuleBody> | null) => (
       <RuleEditor scope="channel" rule={rule as RuleBody | null} />

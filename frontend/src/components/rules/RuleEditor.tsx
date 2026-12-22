@@ -36,6 +36,11 @@ const presetActive = (preset: RulePreset, rule: RuleBody) => {
   );
 };
 
+const sameRule = (one: RuleBody, other: RuleBody) =>
+  (Object.keys(EMPTY_RULE) as (keyof RuleBody)[]).every(
+    key => JSON.stringify(one[key]) === JSON.stringify(other[key]),
+  );
+
 type RuleEditorProps = {
   scope: RuleScope;
   targetId?: string;
@@ -69,9 +74,13 @@ const RuleEditor = ({
   // the stored rule can change elsewhere on the page: an old one must not be saved back
   const stored = JSON.stringify(rule);
   const [shown, setShown] = useState(stored);
+  /** what this editor stored last: when it comes back, newer edits stay */
+  const [saved, setSaved] = useState<RuleBody | null>(null);
   if (stored !== shown) {
     setShown(stored);
-    setDraft({ ...EMPTY_RULE, ...(rule ?? {}) });
+    const next = { ...EMPTY_RULE, ...(rule ?? {}) };
+    if (!saved || !sameRule(saved, next)) setDraft(next);
+    setSaved(null);
   }
   const [presets, setPresets] = useState<RulePreset[]>(FALLBACK_PRESETS);
   const [askValue, setAskValue] = useState<RulePreset | null>(null);
@@ -138,6 +147,7 @@ const RuleEditor = ({
     setStatus('Saving…');
     try {
       await (saveTo ? saveTo(draft) : saveRule(scope, targetId, draft));
+      setSaved(draft);
       setStatus('Saved');
       onSaved?.();
     } catch (error) {
