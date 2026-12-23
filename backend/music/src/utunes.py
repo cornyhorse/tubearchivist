@@ -2,6 +2,7 @@
 Functionality:
 - talk to the utunes JSON API: test, find, start, prepare and read batches,
   and ask what the library has
+- have finished metadata approved, if the token may do that
 - never lands anything: that is for a person, in utunes
 """
 
@@ -21,10 +22,20 @@ NEEDED = {
     "ingest_folder",
     "prepare_ingest_batch",
 }
+# only for finished metadata, everything else works without it
+APPROVE = "approve_ingest_batch"
 
 
 class UtunesError(Exception):
     """utunes could not be reached or refused, the message is safe to show"""
+
+    def __init__(
+        self, message: str, status: int = 0, details: dict | None = None
+    ):
+        super().__init__(message)
+        self.status = status
+        # what the refusal is about, for a program
+        self.details = details or {}
 
 
 class UtunesDown(UtunesError):
@@ -45,7 +56,16 @@ class UtunesNotFound(UtunesRefused):
     """utunes doesn't have it"""
 
 
-REFUSED = {400: UtunesRefused, 404: UtunesNotFound, 409: UtunesRefused}
+class UtunesForbidden(UtunesError):
+    """the token may not do this"""
+
+
+REFUSED = {
+    400: UtunesRefused,
+    403: UtunesForbidden,
+    404: UtunesNotFound,
+    409: UtunesRefused,
+}
 
 
 class UtunesClient:
@@ -85,10 +105,15 @@ class UtunesClient:
             raise UtunesError(
                 f"utunes gave no usable answer (HTTP {response.status_code})"
             ) from err
-        if not isinstance(answer, dict) or not answer.get("ok"):
-            error = answer.get("error") if isinstance(answer, dict) else None
-            kind = REFUSED.get(response.status_code, UtunesError)
-            raise kind(f"utunes: {error or f'HTTP {response.status_code}'}")
+        if not isinstance(answer, dict):
+            answer = {}
+        if not answer.get("ok"):
+            status = response.status_code
+            raise REFUSED.get(status, UtunesError)(
+                f"utunes: {answer.get('error') or f'HTTP {status}'}",
+                status,
+                answer.get("details"),
+            )
         return answer
 
     def _call(self, operation: str, **arguments):
@@ -103,7 +128,19 @@ class UtunesClient:
                 "utunes: this token can't bring in music. It needs the scope "
                 "music:ingest from an administrator, and Ingest has to be on"
             )
-        return {"version": answer.get("version")}
+        return {
+            "version": answer.get("version"),
+            "can_approve": APPROVE in names,
+        }
+
+    def libraries(self) -> list[dict]:
+        """the music libraries, id and name"""
+        return self._call("list_libraries")
+
+    def genres(self, library_id: str) -> list[str]:
+        """names of the genres of a library"""
+        found = self._call("list_genres", library_id=library_id)
+        return [genre["name"] for genre in found]
 
     def library(self, filters: dict, end: float) -> list[dict] | None:
         """
@@ -147,4 +184,23 @@ class UtunesClient:
 
     def batch(self, batch_id: int) -> dict:
         """a batch with all of its tracks"""
-        return self._call("get_ingest_batch", batch_id=batch_id, limit=PAGE)
+        batch = self._call("get_ingest_batch", batch_id=batch_id, limit=PAGE)
+        tracks = batch.get("track_list") or []
+        while len(tracks) < batch.get("tracks_total", 0):
+            more = self._call(
+                "get_ingest_batch",
+                batch_id=batch_id,
+                limit=PAGE,
+                offset=len(tracks),
+            ).get("track_list")
+            if not more:
+                break
+            tracks += more
+        return batch
+
+    def approve(self, batch_id: int, **request) -> dict:
+        """
+        set the tags of songs and approve them, all or nothing; safe to
+        repeat. This doesn't land them
+        """
+        return self._call(APPROVE, batch_id=batch_id, **request)

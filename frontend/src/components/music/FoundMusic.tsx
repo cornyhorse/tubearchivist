@@ -53,6 +53,7 @@ const FoundMusic = ({ url, preview, release, onAdded }: FoundMusicProps) => {
         url,
         wanted.map(track => track.youtube_id),
         edits,
+        form.finished,
       );
     } catch (failure) {
       setError(errorText(failure));
@@ -152,6 +153,9 @@ const FoundMusic = ({ url, preview, release, onAdded }: FoundMusicProps) => {
                 {editing ? 'Back to the songs' : 'Edit metadata'}
               </button>
               {isChanged && !editing && <span className="ux-muted">With your changes</span>}
+              {form.finished && !editing && (
+                <span className="ux-muted">Finished metadata, for {form.finished.library}</span>
+              )}
             </div>
           </>
         )}

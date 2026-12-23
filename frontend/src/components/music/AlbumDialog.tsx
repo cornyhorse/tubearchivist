@@ -1,5 +1,5 @@
 import { FormEvent, useCallback, useState } from 'react';
-import { editMusic, getMusic, MusicAlbumDetail, MusicTrack } from '../../api/ux/client';
+import { checkMusic, editMusic, getMusic, MusicAlbumDetail, MusicTrack } from '../../api/ux/client';
 import errorText from '../../functions/errorText';
 import formatDate from '../../functions/formatDates';
 import useLoad from '../../functions/useLoad';
@@ -9,7 +9,7 @@ import DataTable, { Column } from '../ux/DataTable';
 import Modal from '../ux/Modal';
 import { editsOf, formOf, originalOfAlbum, SEPARATOR } from './metadata';
 import MetadataFields from './MetadataFields';
-import { TRACK_LABEL } from './musicText';
+import { approvalText, TRACK_LABEL } from './musicText';
 
 const COLUMNS: Column<MusicTrack>[] = [
   { key: 'position', header: '#', className: 'ux-num', render: track => track.position },
@@ -61,14 +61,14 @@ type EditAlbumProps = {
   onCancel: () => void;
 };
 
-/** change the metadata while TA has the songs */
+/** change the metadata while TA has the songs, or answer what utunes asked */
 const EditAlbum = ({ album, onSaved, onCancel }: EditAlbumProps) => {
   const original = originalOfAlbum(album);
   const before = {
     album: album.edits,
     tracks: album.tracks.map(({ youtube_id, edits }) => ({ ...edits, youtube_id })),
   };
-  const [form, setForm] = useState(() => formOf(before));
+  const [form, setForm] = useState(() => formOf(before, null, album.finished));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -76,7 +76,9 @@ const EditAlbum = ({ album, onSaved, onCancel }: EditAlbumProps) => {
     event.preventDefault();
     setBusy(true);
     try {
-      const { data } = await editMusic(album.id, editsOf(form, before));
+      const { data } = await editMusic(album.id, editsOf(form, before), form.finished);
+      // what it says to the answer; when that doesn't work it's asked in two minutes
+      if (album.can_answer) await checkMusic().catch(() => {});
       onSaved(data as MusicAlbumDetail);
     } catch (failure) {
       setError(errorText(failure));
@@ -86,7 +88,20 @@ const EditAlbum = ({ album, onSaved, onCancel }: EditAlbumProps) => {
 
   return (
     <form onSubmit={save}>
-      <MetadataFields original={original} form={form} onChange={setForm} />
+      <MetadataFields
+        original={original}
+        form={form}
+        onChange={setForm}
+        answer={
+          album.can_answer
+            ? {
+                problems: album.problems,
+                folders: album.folders,
+                library_id: album.finished?.library_id,
+              }
+            : undefined
+        }
+      />
       {error && (
         <p className="ux-error-text" role="alert">
           {error}
@@ -94,7 +109,7 @@ const EditAlbum = ({ album, onSaved, onCancel }: EditAlbumProps) => {
       )}
       <div className="button-box">
         <button type="submit" disabled={busy}>
-          Save
+          {album.can_answer ? 'Send to utunes again' : 'Save'}
         </button>
         <button type="button" onClick={onCancel}>
           Cancel
@@ -135,6 +150,15 @@ const AlbumDialog = ({ id, title, onClose, onChanged }: AlbumDialogProps) => {
             columns={COLUMNS}
             rowKey={track => track.youtube_id}
           />
+          {approvalText(album) && <p>{approvalText(album)}</p>}
+          {album.can_answer && (
+            <div className="button-box">
+              <button type="button" onClick={() => setEditing(true)}>
+                Fill it in here
+              </button>
+              <span className="ux-muted">Or approve the album in utunes</span>
+            </div>
+          )}
           {album.editable && (
             <div className="button-box">
               <button type="button" onClick={() => setEditing(true)}>
@@ -150,7 +174,13 @@ const AlbumDialog = ({ id, title, onClose, onChanged }: AlbumDialogProps) => {
           album={album}
           onCancel={() => setEditing(false)}
           onSaved={answer => {
-            setSaved(answer);
+            if (album.can_answer) {
+              // utunes has said something new
+              setSaved(undefined);
+              reload();
+            } else {
+              setSaved(answer);
+            }
             setEditing(false);
             onChanged();
           }}

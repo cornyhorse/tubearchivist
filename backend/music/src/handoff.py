@@ -1,7 +1,8 @@
 """
 Functionality:
 - take complete albums to utunes, and follow them until they landed
-- a person reviews and lands them in utunes, TA never does
+- a person reviews and lands them in utunes, TA never does; when they said
+  that the metadata is finished, TA has it approved before
 - delete TA's copies once every song is accounted for; the record stays
 
 Each step can be repeated: a handoff is found again by its token, so an
@@ -13,6 +14,7 @@ from datetime import datetime
 from django.utils import timezone
 from jobs.src.locks import LockBusy, music_lock
 from music.models import WITH_UTUNES, AlbumStatus, MusicAlbum, TrackStatus
+from music.src.approval import OPEN, Approval, catch_up
 from music.src.download import check_folder, folder_name, remove_copies
 from music.src.settings import MusicSettings, load
 from music.src.utunes import (
@@ -91,10 +93,13 @@ class Handoff:
 
         status = batch["status"]
         seen = self._record(batch)
+        catch_up(album, batch)
         if status == "landed":
             self._landed(seen)
         elif status == "discarded":
             self._discarded(batch)
+        elif status in OPEN and self._is_to_approve():
+            self._approve(batch)
         elif status == "scanned" and album.status == AlbumStatus.PROCESSING:
             self._prepare()
         elif status == "ready":
@@ -103,6 +108,27 @@ class Handoff:
             self._set(AlbumStatus.REVIEW, self._not_prepared(batch))
         else:
             self._set(album.status, self._job_error(batch))
+
+    def _is_to_approve(self) -> bool:
+        """once, like the preparation"""
+        album = self.album
+        return (
+            album.status == AlbumStatus.PROCESSING
+            and bool(album.finished)
+            and not album.approval
+        )
+
+    def _approve(self, batch: dict) -> None:
+        """whatever comes of it, the album goes on"""
+        try:
+            is_new = Approval(self.album, self.client).settle(batch)
+        except UtunesNotFound:
+            self._set(AlbumStatus.RETURNED, GONE)
+            return
+        if is_new or batch["status"] == "scanned":
+            self._prepare()
+        else:
+            self._set(AlbumStatus.REVIEW)
 
     def _prepare(self) -> None:
         """

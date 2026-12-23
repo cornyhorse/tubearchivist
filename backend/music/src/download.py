@@ -340,7 +340,18 @@ def show(album: MusicAlbum, config: MusicSettings, folder: Path) -> None:
     album.status = AlbumStatus.READY
     album.message = ""
     try:
-        album.save(update_fields=["status", "message", "token", "batch_id"])
+        album.forget_approval()
+        album.save(
+            update_fields=[
+                "status",
+                "message",
+                "token",
+                "batch_id",
+                "approval",
+                "approval_note",
+                "approval_details",
+            ]
+        )
     except Exception:
         # the record keeps the old token, so the folder has to as well
         os.replace(target, folder)

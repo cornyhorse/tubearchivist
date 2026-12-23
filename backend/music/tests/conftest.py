@@ -141,6 +141,8 @@ class FakeUtunes:
         self.batches: dict[int, dict] = {}
         self.calls: list[tuple[str, dict]] = []
         self.token = "ut_secret"
+        # the token has the scope music:approve
+        self.may_approve = True
         # what the library has, as query_metadata gives it
         self.items: list[dict] = []
         self.synced: str | None = "2026-01-01T00:00:00+00:00"
@@ -148,6 +150,8 @@ class FakeUtunes:
         self.asked: list[tuple[str, dict]] = []
         # operation -> (status, body) or an exception, instead of the answer
         self.instead: dict = {}
+        # tracks in one answer
+        self.page = 1000
 
     def request(self, method, url, headers, json, timeout, allow_redirects):
         """stands in for requests.request"""
@@ -165,7 +169,8 @@ class FakeUtunes:
         if headers["Authorization"] != f"Bearer {self.token}":
             return answer(401, {"ok": False, "error": "Send an API token"})
         if method == "GET":
-            names = [{"name": name} for name in utunes.NEEDED]
+            can = [*utunes.NEEDED, *[utunes.APPROVE] * self.may_approve]
+            names = [{"name": name} for name in can]
             return answer(
                 200, {"ok": True, "version": "1.2", "operations": names}
             )
@@ -227,17 +232,43 @@ class FakeUtunes:
                     "status": "scanned",
                     "landed_as": None,
                     "left_out": False,
+                    "seen": f"seen{number}",
+                    "approved": False,
                 }
                 for number, file in enumerate(files)
             ],
+            "tracks_total": len(files),
         }
         self.batches[batch["id"]] = batch
         return ok(batch)
 
-    def get_ingest_batch(self, batch_id, limit):
-        """one batch"""
-        assert limit
-        return ok(self.batches[batch_id])
+    def get_ingest_batch(self, batch_id, limit, offset=0):
+        """one batch, with some of its tracks"""
+        batch = self.batches[batch_id]
+        if "track_list" not in batch:
+            # discarded, there is nothing more to say
+            return ok({k: v for k, v in batch.items() if k != "tracks_total"})
+        end = offset + min(limit, self.page)
+        rows = batch["track_list"][offset:end]
+        return ok({**batch, "track_list": rows})
+
+    def list_libraries(self):
+        """two of them"""
+        return ok([{"id": "j1", "name": "Jazz"}, {"id": "r2", "name": "Rock"}])
+
+    def list_genres(self, library_id):
+        """as the library has them"""
+        assert library_id == "j1"
+        return ok([{"id": "g1", "name": "Jazz - Trombone"}])
+
+    def approve_ingest_batch(self, batch_id, tracks, **_choice):
+        """all or nothing; nothing is guessed or missing here"""
+        rows = {r["id"]: r for r in self.batches[batch_id]["track_list"]}
+        for track in tracks:
+            row = rows[track["file_id"]]
+            assert row["approved"] or row["seen"] == track["seen"]
+            row.update(approved=True, seen=f"{row['seen']} sent")
+        return ok({"approved": len(tracks), "albums_pending": []})
 
     def prepare_ingest_batch(self, batch_id, format):
         """ready at once"""

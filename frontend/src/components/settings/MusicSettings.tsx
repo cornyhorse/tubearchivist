@@ -19,9 +19,9 @@ const MusicSettings = () => {
     setTest('testing');
     try {
       const { data } = await testMusicSetup();
-      setTest(data ?? { ok: false, version: null, error: 'No answer' });
+      setTest(data ?? { ok: false, version: null, can_approve: false, error: 'No answer' });
     } catch (failure) {
-      setTest({ ok: false, version: null, error: errorText(failure) });
+      setTest({ ok: false, version: null, can_approve: false, error: errorText(failure) });
     }
   };
 
@@ -71,7 +71,10 @@ const MusicSettings = () => {
                 </button>
                 <span role="status">
                   {test && test !== 'testing' && test.ok && (
-                    <span className="ux-ok">✓ Connected to utunes {test.version}</span>
+                    <span className="ux-ok">
+                      ✓ Connected to utunes {test.version}
+                      {test.can_approve && ', and TA may send finished metadata'}
+                    </span>
                   )}
                   {test && test !== 'testing' && !test.ok && (
                     <span className="ux-failed">✗ {test.error}</span>

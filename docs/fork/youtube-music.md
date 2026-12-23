@@ -13,8 +13,10 @@ the songs.
 | Say what the music library has already | utunes, asked by TA |
 | Change the metadata before the songs are handed over (optional) | a person, in TA |
 | Download the audio (YouTube's own AAC, not converted), check it's whole, write tags and cover | TA |
+| Say that the metadata of an album is finished (optional, off by default): genre, library, what is missing | a person, in TA |
 | Copy it into an ingest batch, scan it, prepare it (format `keep`) | utunes, asked by TA |
-| **Review the batch, pick the library, land it** | **a person, in utunes** |
+| Check the metadata on the Pending page, pick the library, approve it | a person, in utunes; for finished metadata utunes itself, asked by TA |
+| **Land the batch** | **a person, in utunes** |
 | Delete the copies in the handoff folder, note where each song landed | TA |
 
 TA never lands a batch, and never writes to the music library or to the
@@ -30,8 +32,8 @@ stopped or cancelled.
 | `downloading` | the `music_download` job is queued or running | `ready`, or `incomplete` after two attempts |
 | `incomplete` | songs are missing; a person tries again, sends what is there or drops it | |
 | `ready` | the folder is complete, utunes doesn't have it yet | `processing` |
-| `processing` | utunes copies, scans or prepares it | `review` |
-| `review` | waits for a person in utunes | `landed`, `returned` |
+| `processing` | utunes copies, scans, approves or prepares it | `review` |
+| `review` | waits for a person in utunes: to approve and land it, or only to land it (`approval` is `approved`) | `landed`, `returned`; `processing` when finished metadata is sent again |
 | `returned` | discarded in utunes, or utunes doesn't know it any more; TA still has its copies | a person sends or drops it; if the copies are gone, downloads it again |
 | `landed` | done, TA's copies are deleted | |
 | `removed` | dropped by a person, TA's copies are deleted | |
@@ -102,6 +104,40 @@ What is written into a song comes from three places, the first one counts:
   Artists" and the year is empty unless a person says otherwise. Different
   ones would make utunes file it in several folders.
 
+## Finished metadata
+
+Nothing lands in utunes until its metadata is approved, on its Pending page.
+For an album whose metadata a person finished in TA this can be skipped: the
+choice "Metadata is finished: skip Pending in utunes", with a library and a
+genre from the lists of utunes. It is off for every album until it is chosen,
+and off again when an album is added again. TA offers it when the operations
+of utunes that its token may call include `approve_ingest_batch`. The agent
+tools can't choose it.
+
+With it, `music.src.approval` works between the scan and the preparation: TA
+sends the tags of every song (`approve_ingest_batch`), all or nothing, and
+utunes approves them. TA sends only what it knows: never an empty value, and
+never a guess of utunes.
+
+| utunes says | TA |
+|---|---|
+| approved | prepares the batch; a person lands it |
+| a value is missing, a placeholder ("Audio Track") or only guessed; the version is too old; the library has several folders; a bad value; the token may not do it | gives up: the batch is prepared and waits on the Pending page as without the choice. The album says why, and a person can fill it in there, or in TA and send it again |
+| a song was approved by a person | leaves that song and the library alone, sends the others |
+| a song was changed since TA first read the batch | gives up: a person is at work there |
+| a song was left out, landed or isn't in the batch | sends the others |
+| busy, or the media server doesn't answer | tries again at the next poll; gives up after 30 times, about an hour |
+
+- `MusicAlbum.approval` is set when it's done (`approved`) or given up
+  (`given_up`), and a poll doesn't try again after that: what a person changes
+  in utunes from then on stays. Only an answer from a person in TA begins
+  anew, and not when the songs were changed in utunes since TA first read
+  them: then they are finished there.
+- utunes keeps a value that isn't sent. When it has a genre, a year or a disc
+  that was taken away in TA, TA gives up and says so.
+- When the answer of utunes gets lost, the next poll finds the songs approved
+  and goes on.
+
 ## What must hold
 
 - **No second batch.** Each handoff has a token (`ta-<hex>`) in its folder
@@ -128,7 +164,11 @@ Environment only, so the token is never in the database, a backup or the API.
 | `TA_UTUNES_PATH` | the same folder as utunes sees it (default: `TA_MUSIC_DIR`). Mount it read-only there and list it in `UTUNES_INGEST_ROOTS` |
 | `TA_UTUNES_URL` | where TA reaches utunes |
 | `TA_UTUNES_WEB_URL` | where a browser reaches it (default: `TA_UTUNES_URL`) |
-| `TA_UTUNES_TOKEN` | a utunes API token of an administrator with only `music:ingest` |
+| `TA_UTUNES_TOKEN` | a utunes API token of an administrator with only `music:ingest`, or with `music:approve`, which includes it, to send finished metadata too |
+
+The scopes of a token are fixed when it is made: for finished metadata make a
+new one in utunes. The old one goes on working, without that choice. "Test
+connection" in the settings says what the token can do.
 
 Without the folder, the URL and the token the Music page says what is
 missing, and nothing else changes.
@@ -140,6 +180,12 @@ missing, and nothing else changes.
   there or before in TA. An
   album link has them all. When YouTube doesn't name the album either, utunes
   suggests the name of the handoff folder, with its token: change it there.
+- What YouTube doesn't know before the download, such as the names of a lone
+  song's album, can't be checked in the form of finished metadata; utunes asks
+  for it then.
+- A person who saves something on the Pending page before TA first reads the
+  scanned batch (at most two minutes) isn't noticed: finished metadata
+  replaces it, unless they approved it.
 - Songs come as AAC at about 130 kbit/s, which is what YouTube offers without
   a Premium account.
 - Music is added by hand. TA doesn't follow artists.

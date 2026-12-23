@@ -385,12 +385,14 @@ Job type `music_download` (lane `download`, target kind `music`).
 |---|---|---|---|
 | GET | `/api/music/` | `q` (words of album, artist or song, or an id), `open` (not finished), `page` | `{data: [album], paginate: {page, page_size, total}}` |
 | POST | `/api/music/preview/` | `{url}` | the album with each song's `downloaded_at`, `landed_at` and `in_library`, `library_albums` `[{title, artist, year, library}]`, `library_error` (why utunes couldn't say), `new_count`, `in_progress`, and of the last time `year` and `edits`; 400 `{error}` |
-| POST | `/api/music/` | `{url, again?, songs?, edits?}` | 201 album; downloads the songs that were never downloaded and aren't in the library, all of them with `again`, or exactly the ids of `songs`; without `edits` earlier changes stay |
+| POST | `/api/music/` | `{url, again?, songs?, edits?, finished?}` | 201 album; downloads the songs that were never downloaded and aren't in the library, all of them with `again`, or exactly the ids of `songs`; without `edits` earlier changes stay; `finished` (`{library_id, library, folder, no_genre, placeholders_ok}`) has utunes approve the metadata without its Pending page, without it that is off |
 | GET | `/api/music/artists/` | `q` | `[{id, name, image_url}]`; 400 `{error}` |
 | GET | `/api/music/artists/<id>/` | | the artist with `releases`: `[{source_id, title, type: album/ep/single, year, cover_url, album_id, state, in_library, library_songs}]` and `library_error`; `source_id` goes where a link does, `album_id` and `state` are null when it isn't in the record; 400 `{error}` |
-| PUT | `/api/music/<id>/edits/` | `{album?: {album, album_artist, year, genre}, tracks?: [{youtube_id, title, artists, track, …}]}`, replaces all changes | album with `tracks`; 400 `{error}` once utunes has the songs (`editable` is false) |
-| GET | `/api/music/<id>/` | | album with `tracks` |
+| PUT | `/api/music/<id>/edits/` | `{album?: {album, album_artist, year, genre}, tracks?: [{youtube_id, title, artists, track, disc, …}], finished?}`, replaces all changes; without `finished` that choice stays, null switches it off | album with `tracks`; 400 `{error}` once utunes has the songs (`editable` is false), unless it asked for something (`can_answer`): then `finished` is needed and it's sent again |
+| GET | `/api/music/libraries/` | | `{available, libraries: [{id, name}], error}`, always 200; `available`: the token may approve finished metadata |
+| GET | `/api/music/genres/` | `library_id` | names; 400 `{error}` |
+| GET | `/api/music/<id>/` | | album with `tracks`; about finished metadata `finished`, `approval` (`""`, `approved`, `given_up`), `approval_note`, `can_answer`, `problems` `[{youtube_id, field, reason}]` and `folders` to choose from |
 | POST | `/api/music/<id>/actions/` | `{action}`: `retry`, `send`, `remove`; the ones allowed now are in `actions` | album |
 | POST | `/api/music/check/` | | 204; asks utunes now |
 | GET | `/api/music/setup/` | | `{ready, missing, folder, folder_ok, utunes_path, web_url}`, never the token |
-| POST | `/api/music/setup/` | | connection test `{ok, version, error}`, always 200 |
+| POST | `/api/music/setup/` | | connection test `{ok, version, can_approve, error}`, always 200 |
