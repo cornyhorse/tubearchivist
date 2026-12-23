@@ -6919,6 +6919,10 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/MusicPreviewTrack'
+        year:
+          type: integer
+          nullable: true
+          description: known when it was downloaded before
         edits:
           allOf:
           - $ref: '#/components/schemas/MusicEdits'
@@ -6942,6 +6946,7 @@ components:
       - source_id
       - title
       - tracks
+      - year
     MusicPreviewTrack:
       type: object
       description: a song of a link

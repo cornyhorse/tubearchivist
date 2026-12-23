@@ -7,6 +7,8 @@ Functionality:
 A change of a song counts before one of its album, and that before YouTube.
 """
 
+from collections.abc import Iterable
+
 from django.db import transaction
 from music.models import AlbumStatus, MusicAlbum, MusicTrack
 from music.src.errors import MusicError
@@ -62,11 +64,17 @@ def edits_dict(album: MusicAlbum | None) -> dict:
     }
 
 
-def store_edits(album: MusicAlbum, edits: dict) -> None:
-    """replace all changes of an album; the caller holds its row"""
+def store_edits(
+    album: MusicAlbum, edits: dict, listed: Iterable[str] = ()
+) -> None:
+    """
+    replace all changes of an album; the caller holds its row
+    listed: songs that belong to it and aren't downloaded with it, e.g.
+    because they came with a single; there is nothing to change for them
+    """
     tracks = {track.youtube_id: track for track in album.tracks.all()}
     given = {row["youtube_id"]: row for row in edits.get("tracks") or []}
-    if unknown := given.keys() - tracks.keys():
+    if unknown := given.keys() - tracks.keys() - set(listed):
         names = ", ".join(sorted(unknown))
         raise MusicError(f"not a song of {album}: {names}")
     album.edits = _changes(edits.get("album") or {}, ALBUM_FIELDS)

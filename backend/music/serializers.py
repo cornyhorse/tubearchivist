@@ -163,6 +163,9 @@ class MusicPreviewSerializer(serializers.Serializer):
     artist = serializers.CharField(allow_blank=True)
     cover_url = serializers.CharField(allow_blank=True)
     tracks = MusicPreviewTrackSerializer(many=True)
+    year = serializers.IntegerField(
+        allow_null=True, help_text="known when it was downloaded before"
+    )
     edits = MusicEditsSerializer(help_text="changed the last time")
     new_count = serializers.IntegerField(
         help_text="songs that were never downloaded"

@@ -8,6 +8,7 @@ import io
 import os
 import re
 import shutil
+from contextlib import suppress
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -135,7 +136,9 @@ def change_tags(path: Path, tags: dict) -> None:
     try:
         shutil.copy2(path, partial)
         owner = path.stat()
-        os.chown(partial, owner.st_uid, owner.st_gid)
+        with suppress(PermissionError):
+            # some shares have an owner of their own for everything
+            os.chown(partial, owner.st_uid, owner.st_gid)
         song = MP4(partial)
         for atom, value in changes.items():
             if value:

@@ -164,6 +164,7 @@ def preview(url: str) -> dict:
     return {
         **listing,
         "tracks": tracks,
+        "year": album.year if album else None,
         "edits": metadata.edits_dict(album),
         "new_count": sum(not t["downloaded_at"] for t in tracks),
         "album_id": album.pk if album else None,
@@ -233,7 +234,8 @@ def add(
                 },
             )
         if edits is not None:
-            metadata.store_edits(album, edits)
+            listed = [track["youtube_id"] for track in found["tracks"]]
+            metadata.store_edits(album, edits, listed)
     queue_download(album, created_by)
     return album
 

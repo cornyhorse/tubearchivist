@@ -384,7 +384,7 @@ Job type `music_download` (lane `download`, target kind `music`).
 | Method | Path | Body or query | Response |
 |---|---|---|---|
 | GET | `/api/music/` | `q` (words of album, artist or song, or an id), `open` (not finished), `page` | `{data: [album], paginate: {page, page_size, total}}` |
-| POST | `/api/music/preview/` | `{url}` | the album with each song's `downloaded_at` and `landed_at`, `new_count`, `in_progress`, `edits`; 400 `{error}` |
+| POST | `/api/music/preview/` | `{url}` | the album with each song's `downloaded_at` and `landed_at`, `new_count`, `in_progress`, and of the last time `year` and `edits`; 400 `{error}` |
 | POST | `/api/music/` | `{url, again?, edits?}` | 201 album; downloads the songs that were never downloaded, all of them with `again`; without `edits` earlier changes stay |
 | GET | `/api/music/artists/` | `q` | `[{id, name, image_url}]`; 400 `{error}` |
 | GET | `/api/music/artists/<id>/` | | the artist with `releases`: `[{source_id, title, type: album/ep/single, year, cover_url, album_id, state}]`; `source_id` goes where a link does, the last two are null when it isn't in the record; 400 `{error}` |

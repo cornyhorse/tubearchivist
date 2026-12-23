@@ -19,7 +19,8 @@ type FoundMusicProps = {
 
 /** what a link is: what of it was downloaded before, its metadata, and downloading it */
 const FoundMusic = ({ url, preview, release, onAdded }: FoundMusicProps) => {
-  const year = release?.year;
+  // songs that are added to an album later get the year that the others have
+  const year = preview.year ?? release?.year;
   const original = useMemo(() => originalOfPreview(preview), [preview]);
   const [form, setForm] = useState(() => formOf(preview.edits, year));
   const [editing, setEditing] = useState(false);

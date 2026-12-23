@@ -2901,6 +2901,8 @@ export interface components {
       artist: string;
       cover_url: string;
       tracks: components['schemas']['MusicPreviewTrack'][];
+      /** @description known when it was downloaded before */
+      year: number | null;
       /** @description changed the last time */
       edits: components['schemas']['MusicEdits'];
       /** @description songs that were never downloaded */

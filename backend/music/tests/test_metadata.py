@@ -8,7 +8,7 @@ from music.src import download, handoff, present
 from music.src.lookup import MusicError, add, preview
 from music.src.metadata import effective, set_edits
 from music.src.settings import load
-from music.tests.conftest import ALBUM, PLAYLIST, SONGS, listing
+from music.tests.conftest import ALBUM, PLAYLIST, SONGS, entry, listing
 from music.tests.test_music import URL, lookup_again, run_job
 from mutagen.mp4 import MP4
 
@@ -190,6 +190,7 @@ def test_added_again(youtube, fake_utunes, music_dir):
     fake_utunes.land()
     handoff.poll()
     lookup_again(youtube)
+    assert preview(URL)["year"] == 1959
     kept = preview(URL)["edits"]
     assert kept["album"] == EDITS["album"]
     assert kept["tracks"][0]["title"] == "Freddie"
@@ -201,6 +202,29 @@ def test_added_again(youtube, fake_utunes, music_dir):
     album.refresh_from_db()
     assert album.edits == {}
     assert not MusicTrack.objects.exclude(edits={}).exists()
+
+
+def test_song_that_came_with_a_single(youtube, fake_utunes, music_dir):
+    """the page shows it too; a change of it is not in the way"""
+    single = entry(SONGS[1], "Title 2")
+    youtube.listings[f"https://www.youtube.com/watch?v={SONGS[1]}"] = single
+    add(SONGS[1])
+    run_job()
+    album = add(URL, edits=EDITS)
+    assert [t.youtube_id for t in album.tracks.all()] == [SONGS[0]]
+    assert album.edits == EDITS["album"]
+
+
+def test_share_without_owners(youtube, fake_utunes, music_dir, monkeypatch):
+    album = back_from_utunes(fake_utunes)
+    set_edits(album.pk, EDITS)
+
+    def refuse(*_args):
+        raise PermissionError("not permitted")
+
+    monkeypatch.setattr("music.src.tags.os.chown", refuse)
+    present.apply_action(album.pk, "send")
+    assert tags_of(music_dir, SONGS[1])["title"] == ["Freddie"]
 
 
 def test_downloaded_by_the_version_before(youtube, fake_utunes, music_dir):

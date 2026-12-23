@@ -59,6 +59,7 @@ const preview = (changes = {}) => ({
   artist: 'Miles Davis',
   cover_url: '',
   tracks: [track(1, { downloaded_at: '2026-01-02T00:00:00Z' }), track(2)],
+  year: null,
   edits: { album: {}, tracks: [] },
   new_count: 1,
   album_id: null,
@@ -376,6 +377,19 @@ describe('metadata', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Download 1 song' }));
     await screen.findByText('Downloading Kind Of Blue.');
     expect((posts()[1].body as { edits: object }).edits).toEqual(edits);
+  });
+
+  it('gives new songs of an album the year that the others have', async () => {
+    answers['POST /api/music/preview/'] = [200, preview({ year: 1997 })];
+    answers['POST /api/music/'] = [201, album()];
+    open();
+    await lookUp();
+    fireEvent.click(await screen.findByRole('button', { name: 'Download 1 song' }));
+    await screen.findByText('Downloading Kind Of Blue.');
+    expect((posts()[1].body as { edits: object }).edits).toEqual({
+      album: { year: 1997 },
+      tracks: [],
+    });
   });
 
   it('makes an album of a playlist, and has one set of fields for a song', async () => {
