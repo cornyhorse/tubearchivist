@@ -221,15 +221,18 @@ class AlbumDownloader:
     def _keep(self, track: MusicTrack, source: Path) -> None:
         """tag the song and put it in the handoff folder"""
         album = self.album
-        if album.kind == "album":
+        if album.kind != "playlist":
             self._complete_album()
         tags = self._tags(track)
         write_tags(source, tags, self._cover())
-        # the id finds the song again in utunes, the library names it anew
-        name = (
-            f"{track.position:02} {safe_name(tags['title'])}"
-            f" [{track.youtube_id}].m4a"
-        )
+        # the id finds the song again in utunes, the library names it anew.
+        # Without a track number the name can't begin with one: utunes would
+        # take it from there ("99 Luftballons")
+        name = safe_name(tags["title"])
+        if tags["track"]:
+            name = f"{tags['track']:02} {name} [{track.youtube_id}].m4a"
+        else:
+            name = f"[{track.youtube_id}] {name}.m4a"
         partial = self.folder / f".{name}.part"
         shutil.copyfile(source, partial)
         self._own(partial)

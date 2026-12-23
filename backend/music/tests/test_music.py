@@ -247,6 +247,9 @@ def test_song_and_playlist(youtube, fake_utunes, music_dir):
     (folder,) = music_dir.iterdir()
     (file,) = folder.iterdir()
     assert MP4(file)["trkn"] == [(1, 1)]
+    assert file.name == f"01 Single [{SONGS[0]}].m4a"
+    single.refresh_from_db()
+    assert single.artist == "Miles Davis"
 
     several = listing(PLAYLIST, "Road trip")
     several["entries"][1].update(channel=None, uploader=None, duration=None)
@@ -272,6 +275,8 @@ def test_song_and_playlist(youtube, fake_utunes, music_dir):
     run_job()
     folder = download.folder_name(playlist)
     (file,) = (music_dir / folder).iterdir()
+    # utunes would take a number in front for the track number
+    assert file.name == f"[{SONGS[1]}] Slide practice.m4a"
     tags = MP4(file)
     assert tags["\xa9nam"] == ["Slide practice"]
     for name in ("trkn", "aART", "\xa9ART", "\xa9alb", "\xa9day", "covr"):
