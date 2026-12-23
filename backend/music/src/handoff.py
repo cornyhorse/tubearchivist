@@ -11,7 +11,6 @@ answer that got lost doesn't lead to a second batch.
 from datetime import datetime
 
 from django.utils import timezone
-
 from jobs.src.locks import LockBusy, music_lock
 from music.models import WITH_UTUNES, AlbumStatus, MusicAlbum, TrackStatus
 from music.src.download import check_folder, folder_name, remove_copies
@@ -22,9 +21,12 @@ from music.src.utunes import (
     UtunesError,
     UtunesNotFound,
     UtunesRefused,
+    UtunesSlow,
 )
 
 NOTE_LENGTH = 200
+# timeouts in a row before the other albums wait for the next poll
+SLOW_LIMIT = 2
 GONE = "utunes doesn't have it any more"
 LOST = "the downloaded songs are gone"
 NOT_PREPARED = "utunes could not prepare it: "
@@ -210,14 +212,23 @@ def poll() -> int:
 def _poll(
     albums: list[MusicAlbum], config: MusicSettings, client: UtunesClient
 ) -> int:
+    slow = 0
     for position, album in enumerate(albums):
         try:
             Handoff(album, config, client).advance()
-        except UtunesDown as err:
-            # the others would wait for the same answer
-            waiting = [a.pk for a in albums[position:]]
-            MusicAlbum.objects.filter(pk__in=waiting).update(message=str(err))
-            break
+            slow = 0
         except (UtunesError, OSError) as err:
-            MusicAlbum.objects.filter(pk=album.pk).update(message=str(err))
+            slow = slow + 1 if isinstance(err, UtunesSlow) else 0
+            if isinstance(err, UtunesDown) or slow == SLOW_LIMIT:
+                # the others would wait for the same answer
+                _tell(albums[position:], str(err))
+                break
+            _tell([album], str(err))
     return len(albums)
+
+
+def _tell(albums: list[MusicAlbum], message: str) -> None:
+    """what is in the way now; why it isn't prepared matters for longer"""
+    MusicAlbum.objects.filter(pk__in=[a.pk for a in albums]).exclude(
+        message__startswith=NOT_PREPARED
+    ).update(message=message)

@@ -1,7 +1,6 @@
 """music API urls, /api/music/"""
 
 from django.urls import path
-
 from music import views
 
 urlpatterns = [

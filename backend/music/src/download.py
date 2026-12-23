@@ -11,12 +11,10 @@ import shutil
 from pathlib import Path
 
 import yt_dlp
-from django.utils import timezone
-from mutagen import MutagenError
-
 from appsettings.src.config import AppConfig
 from common.src.env_settings import EnvironmentSettings
 from common.src.helper import rand_sleep
+from django.utils import timezone
 from download.src.yt_dlp_base import YtWrap
 from music.models import AlbumStatus, MusicAlbum, MusicTrack, TrackStatus
 from music.src.lookup import artist_name
@@ -27,6 +25,7 @@ from music.src.tags import (
     fetch_cover,
     write_tags,
 )
+from mutagen import MutagenError
 
 COVER_NAME = "cover.jpg"
 # characters that a Windows share or utunes refuses, and control characters
@@ -53,7 +52,8 @@ def work_folder(config: MusicSettings, album: MusicAlbum) -> Path:
 
 def check_folder(config: MusicSettings) -> None:
     """FileNotFoundError if the handoff folder is away, e.g. not mounted"""
-    if not Path(config.folder).is_dir():
+    # an empty one would be the current directory
+    if not config.folder or not Path(config.folder).is_dir():
         raise FileNotFoundError(
             f"the handoff folder {config.folder} is not there"
         )
@@ -187,7 +187,7 @@ class AlbumDownloader:
         if is_album:
             album_artist = album.artist
         else:
-            album_artist = track.artist or (artists[0] if artists else "")
+            album_artist = artists[0] if artists else ""
         # a single is an album of one song; for the others YouTube doesn't
         # say which number they have
         single = not is_album and bool(name) and name == title
@@ -243,7 +243,17 @@ class AlbumDownloader:
         track.status = TrackStatus.DOWNLOADED
         track.message = ""
         track.downloaded_at = timezone.now()
-        track.save()
+        # not where it landed before: a restore may just have added that
+        track.save(
+            update_fields=[
+                "title",
+                "artist",
+                "file_name",
+                "status",
+                "message",
+                "downloaded_at",
+            ]
+        )
 
     def _complete_album(self) -> None:
         """what the listing didn't say, from the first song: same for all"""

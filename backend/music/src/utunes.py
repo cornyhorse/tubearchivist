@@ -5,7 +5,6 @@ Functionality:
 """
 
 import requests
-
 from music.src.settings import MusicSettings
 
 TIMEOUT = 20
@@ -27,6 +26,10 @@ class UtunesError(Exception):
 
 class UtunesDown(UtunesError):
     """no connection: the next call fails as well"""
+
+
+class UtunesSlow(UtunesError):
+    """no answer in time, maybe only for this batch"""
 
 
 class UtunesRefused(UtunesError):
@@ -60,8 +63,9 @@ class UtunesClient:
         except requests.ConnectionError as err:
             reason = err.__class__.__name__
             raise UtunesDown(f"can't reach utunes: {reason}") from err
+        except requests.Timeout as err:
+            raise UtunesSlow("utunes didn't answer in time") from err
         except requests.RequestException as err:
-            # maybe only slow with this batch, the others get their turn
             reason = err.__class__.__name__
             raise UtunesError(f"no answer from utunes: {reason}") from err
         try:

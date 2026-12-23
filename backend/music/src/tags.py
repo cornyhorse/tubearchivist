@@ -10,10 +10,9 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 import requests
+from common.src.helper import requests_headers
 from mutagen.mp4 import MP4, MP4Cover
 from PIL import Image, UnidentifiedImageError
-
-from common.src.helper import requests_headers
 
 COVER_HOSTS = (".ytimg.com", ".googleusercontent.com", ".ggpht.com")
 COVER_BYTES = 10 * 1024 * 1024

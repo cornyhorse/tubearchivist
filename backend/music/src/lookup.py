@@ -7,10 +7,9 @@ Functionality:
 
 from collections import Counter
 
-from django.db import transaction
-
 from appsettings.src.config import AppConfig
 from common.src.ta_redis import RedisArchivist
+from django.db import transaction
 from download.src.yt_dlp_base import YtWrap
 from jobs.models import CreatedBy, Job, Priority
 from jobs.src.engine import enqueue

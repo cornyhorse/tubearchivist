@@ -1,12 +1,11 @@
 """from a link to the library, and what is left in TA"""
 
 import os
+import shutil
 
 import pytest
 import requests
 import yt_dlp
-from mutagen.mp4 import MP4
-
 from download.src.yt_dlp_base import YtWrap
 from jobs.models import Job, JobStatus
 from jobs.src.engine import execute, get_spec
@@ -26,6 +25,7 @@ from music.tests.conftest import (
     entry,
     listing,
 )
+from mutagen.mp4 import MP4
 
 pytestmark = pytest.mark.django_db
 URL = f"https://music.youtube.com/playlist?list={ALBUM}"
@@ -250,6 +250,15 @@ def test_song_and_playlist(youtube, fake_utunes, music_dir):
     assert file.name == f"01 Single [{SONGS[0]}].m4a"
     single.refresh_from_db()
     assert single.artist == "Miles Davis"
+    assert MP4(file)["aART"] == ["Miles Davis"]
+    # downloaded again, the artists of the record don't become one
+    shutil.rmtree(folder)
+    handoff.poll()
+    MusicAlbum.objects.update(status=AlbumStatus.RETURNED)
+    present.apply_action(single.pk, "retry")
+    run_job()
+    (file,) = music_dir.glob("*/*.m4a")
+    assert MP4(file)["aART"] == ["Miles Davis"]
 
     several = listing(PLAYLIST, "Road trip")
     several["entries"][1].update(channel=None, uploader=None, duration=None)
@@ -273,6 +282,7 @@ def test_song_and_playlist(youtube, fake_utunes, music_dir):
     # the first song was had as a single
     assert [t.youtube_id for t in playlist.tracks.all()] == [SONGS[1]]
     run_job()
+    playlist.refresh_from_db()
     folder = download.folder_name(playlist)
     (file,) = (music_dir / folder).iterdir()
     # utunes would take a number in front for the track number
@@ -624,7 +634,11 @@ def test_refused_prepare(album, fake_utunes):
         AlbumStatus.REVIEW,
         "utunes could not prepare it: utunes: no tracks",
     )
-    # said until a person has seen to it
+    # said until a person has seen to it, also when utunes was away
+    assert "no tracks" in step(album).message
+    fake_utunes.instead["get_ingest_batch"] = requests.ConnectTimeout()
+    assert "no tracks" in step(album).message
+    fake_utunes.instead.clear()
     assert "no tracks" in step(album).message
     fake_utunes.batches[1]["status"] = "ready"
     assert step(album).message == ""
@@ -761,8 +775,64 @@ def test_slow_batch_does_not_hold_up_the_others(album, fake_utunes, youtube):
     fake_utunes.get_ingest_batch = slow
     step(album)
     other.refresh_from_db()
-    assert album.message == "no answer from utunes: ReadTimeout"
+    assert album.message == "utunes didn't answer in time"
     assert other.status == AlbumStatus.RETURNED
+
+
+@pytest.mark.parametrize(
+    "error, asked", [(requests.ReadTimeout, 2), (requests.TooManyRedirects, 3)]
+)
+def test_hung_utunes(youtube, fake_utunes, music_dir, error, asked):
+    """each timeout takes 20 seconds, and a person may be waiting"""
+    for number in range(3):
+        MusicAlbum.objects.create(
+            source_id=f"PL{number}",
+            title="Album",
+            status=AlbumStatus.REVIEW,
+            batch_id=1,
+        )
+    fake_utunes.instead["get_ingest_batch"] = error()
+    assert handoff.poll() == 3
+    assert fake_utunes.names().count("get_ingest_batch") == asked
+    assert not MusicAlbum.objects.filter(message="").exists()
+
+
+@pytest.mark.parametrize("unset", [True, False])
+def test_copies_stay_known_while_the_folder_is_away(
+    album, fake_utunes, music_dir, monkeypatch, unset
+):
+    """with another token nobody would ever delete them"""
+    fake_utunes.batches[1]["status"] = "discarded"
+    step(album)
+    away = music_dir.parent / "away"
+    if unset:
+        monkeypatch.setenv("TA_MUSIC_DIR", "")
+    music_dir.rename(away)
+    with pytest.raises(MusicError, match="is not there"):
+        present.apply_action(album.pk, "retry")
+    if not unset:
+        with pytest.raises(MusicError, match="is not there"):
+            present.apply_action(album.pk, "remove")
+    away.rename(music_dir)
+    monkeypatch.setenv("TA_MUSIC_DIR", str(music_dir))
+    token = album.token
+    album.refresh_from_db()
+    assert (album.token, album.status) == (token, AlbumStatus.RETURNED)
+    present.apply_action(album.pk, "remove")
+    assert not list(music_dir.iterdir())
+
+
+def test_landed_while_the_folder_is_away(album, fake_utunes, music_dir):
+    """finished only when TA's copies are really gone"""
+    fake_utunes.land()
+    away = music_dir.parent / "away"
+    music_dir.rename(away)
+    step(album)
+    assert album.status != AlbumStatus.LANDED
+    assert "is not there" in album.message
+    away.rename(music_dir)
+    assert step(album).status == AlbumStatus.LANDED
+    assert not list(music_dir.iterdir())
 
 
 @pytest.mark.parametrize("left_out", [True, False])

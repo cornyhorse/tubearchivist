@@ -8,12 +8,16 @@ import os
 
 from django.db import transaction
 from django.db.models import Count, Q
-
 from jobs.models import CreatedBy
 from jobs.src.engine import active_jobs
 from jobs.src.present import job_dict
 from music.models import AlbumStatus, MusicAlbum, TrackStatus, new_token
-from music.src.download import complete, folder_name, remove_copies
+from music.src.download import (
+    check_folder,
+    complete,
+    folder_name,
+    remove_copies,
+)
 from music.src.lookup import JOB, MusicError, queue_download
 from music.src.settings import MusicSettings, load
 from music.src.utunes import UtunesClient, UtunesError
@@ -189,9 +193,12 @@ def _new_handoff(album: MusicAlbum) -> None:
     album.batch_id = None
 
 
-def _retry(album: MusicAlbum, _config: MusicSettings) -> None:
+def _retry(album: MusicAlbum, config: MusicSettings) -> None:
     """the job finds out which songs are missing"""
     if album.status == AlbumStatus.RETURNED:
+        # when it is only away, its copies come back with it: they can be
+        # sent then, and with another token nobody would delete them
+        check_folder(config)
         _new_handoff(album)
     album.status = AlbumStatus.DOWNLOADING
     album.message = ""

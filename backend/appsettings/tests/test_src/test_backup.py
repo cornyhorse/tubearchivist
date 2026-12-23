@@ -586,6 +586,7 @@ def test_restore_adds_to_music_that_was_added_again(backup_dir):
             status=status,
             file_name="old.m4a",
             downloaded_at=old,
+            landed_as="/music/old.m4a" if status == "landed" else "",
         )
     handler = DatabaseBackup(reason="manual")
     handler.backup_all_indexes()
@@ -606,9 +607,10 @@ def test_restore_adds_to_music_that_was_added_again(backup_dir):
 
     handler.restore(filename)
 
-    rows = album.tracks.values_list("status", "file_name", "downloaded_at")
+    rows = album.tracks.values_list("status", "landed_as", "downloaded_at")
     assert list(rows) == [
-        ("wanted", "", old),
+        ("wanted", "/music/old.m4a", old),
         ("removed", "", old),
-        ("wanted", "", now),
+        ("wanted", "/music/old.m4a", now),
     ]
+    assert not album.tracks.exclude(file_name="").exists()

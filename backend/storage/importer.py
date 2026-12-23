@@ -13,12 +13,11 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Iterator
 
-from django.db import transaction
-from django.db.models import Sum
-
 from appsettings.models import ConfigDocument
 from channel.models import Channel
 from common.src.db import from_epoch
+from django.db import transaction
+from django.db.models import Sum
 from download.models import Download, DownloadRule, VideoOverride
 from emby.models import EpisodeNumber
 from music.models import MusicAlbum, MusicTrack, TrackStatus
@@ -397,11 +396,13 @@ class EsImporter:
                 youtube_id=values["youtube_id"],
                 defaults=values,
             )
-            if created or track.downloaded_at:
+            if created:
                 continue
-            for key in ("downloaded_at", "landed_at", "landed_as"):
-                setattr(track, key, values[key])
-            track.save()
+            keys = ("downloaded_at", "landed_at", "landed_as")
+            for key in keys:
+                setattr(track, key, getattr(track, key) or values[key])
+            # the download may be running
+            track.save(update_fields=keys)
 
     def import_episode_numbers(self):
         """ta_emby_episode: fork backups only, numbers are kept as they were"""

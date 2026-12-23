@@ -1,10 +1,8 @@
 """music API views, /api/music/"""
 
-from drf_spectacular.utils import OpenApiResponse, extend_schema
-from rest_framework.response import Response
-
 from common.serializers import ErrorResponseSerializer
 from common.views_base import AdminOnly, ApiBaseView
+from drf_spectacular.utils import OpenApiResponse, extend_schema
 from music.models import MusicAlbum
 from music.serializers import (
     MusicActionSerializer,
@@ -22,6 +20,7 @@ from music.src import present
 from music.src.handoff import poll
 from music.src.lookup import add, preview
 from music.src.settings import load
+from rest_framework.response import Response
 
 BAD_REQUEST = OpenApiResponse(
     ErrorResponseSerializer(), description="bad request"

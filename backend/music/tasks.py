@@ -1,7 +1,6 @@
 """celery entry point of the handoff to utunes"""
 
 from celery import shared_task
-
 from music.src.handoff import poll
 
 

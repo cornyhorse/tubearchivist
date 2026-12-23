@@ -5,9 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 import requests
-from PIL import Image
-
 from music.src import tags
+from PIL import Image
 
 
 def picture(size=(1600, 900)) -> bytes:

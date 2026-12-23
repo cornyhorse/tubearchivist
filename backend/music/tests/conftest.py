@@ -7,7 +7,6 @@ from types import SimpleNamespace
 
 import pytest
 import requests
-from PIL import Image
 
 # pylint: disable=unused-import
 from download.tests.conftest import (  # noqa: F401
@@ -15,6 +14,7 @@ from download.tests.conftest import (  # noqa: F401
     fixture_cache_dir,
 )
 from music.src import download, lookup, utunes
+from PIL import Image
 from task.tests.helpers import (  # noqa: F401
     fixture_admin_client,
     fixture_no_broker,
