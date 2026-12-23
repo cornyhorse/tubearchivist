@@ -1695,6 +1695,223 @@ paths:
               schema:
                 $ref: '#/components/schemas/MediaServerTest'
           description: ''
+  /api/music/:
+    get:
+      operationId: music_retrieve
+      description: list and search the record
+      parameters:
+      - in: query
+        name: open
+        schema:
+          type: boolean
+          default: false
+        description: only what isn't finished
+      - in: query
+        name: page
+        schema:
+          type: integer
+      - in: query
+        name: q
+        schema:
+          type: string
+          default: ''
+        description: words of an album, an artist or a song, or an id
+      tags:
+      - music
+      security:
+      - cookieAuth: []
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MusicList'
+          description: ''
+    post:
+      operationId: music_create
+      description: download the audio and hand it over to utunes
+      tags:
+      - music
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MusicAdd'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/MusicAdd'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/MusicAdd'
+        required: true
+      security:
+      - cookieAuth: []
+      - tokenAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MusicAlbum'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: bad request
+  /api/music/{album_id}/:
+    get:
+      operationId: music_retrieve_2
+      description: album with songs
+      parameters:
+      - in: path
+        name: album_id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - music
+      security:
+      - cookieAuth: []
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MusicAlbumDetail'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: not found
+  /api/music/{album_id}/actions/:
+    post:
+      operationId: music_actions_create
+      description: act on an album
+      parameters:
+      - in: path
+        name: album_id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - music
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MusicAction'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/MusicAction'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/MusicAction'
+        required: true
+      security:
+      - cookieAuth: []
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MusicAlbum'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: bad request
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: not found
+  /api/music/check/:
+    post:
+      operationId: music_check_create
+      description: ask utunes how far the music is
+      tags:
+      - music
+      security:
+      - cookieAuth: []
+      - tokenAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/music/preview/:
+    post:
+      operationId: music_preview_create
+      description: read a link from YouTube, stores nothing
+      tags:
+      - music
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MusicUrl'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/MusicUrl'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/MusicUrl'
+        required: true
+      security:
+      - cookieAuth: []
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MusicPreview'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: bad request
+  /api/music/setup/:
+    get:
+      operationId: music_setup_retrieve
+      description: what is set up, never the token
+      tags:
+      - music
+      security:
+      - cookieAuth: []
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MusicSetup'
+          description: ''
+    post:
+      operationId: music_setup_create
+      description: test the connection
+      tags:
+      - music
+      security:
+      - cookieAuth: []
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MusicTest'
+          description: ''
   /api/notification/:
     get:
       operationId: notification_retrieve
@@ -5895,6 +6112,7 @@ components:
       - playlist
       - video
       - library
+      - music
       - none
       type: string
       description: |-
@@ -5902,6 +6120,7 @@ components:
         * `playlist` - playlist
         * `video` - video
         * `library` - library
+        * `music` - music
         * `none` - none
     JobTypeEnum:
       enum:
@@ -6294,6 +6513,405 @@ components:
       required:
       - id
       - username
+    MusicAction:
+      type: object
+      description: POST /api/music/<id>/actions/
+      properties:
+        action:
+          $ref: '#/components/schemas/MusicActionEnum'
+      required:
+      - action
+    MusicActionEnum:
+      enum:
+      - retry
+      - send
+      - remove
+      type: string
+      description: |-
+        * `retry` - retry
+        * `send` - send
+        * `remove` - remove
+    MusicAdd:
+      type: object
+      description: POST /api/music/
+      properties:
+        url:
+          type: string
+          maxLength: 500
+        again:
+          type: boolean
+          default: false
+          description: also the songs that were downloaded before
+      required:
+      - url
+    MusicAlbum:
+      type: object
+      description: an album, a playlist or a song, and how far it is
+      properties:
+        id:
+          type: integer
+        source_id:
+          type: string
+        kind:
+          $ref: '#/components/schemas/MusicKindEnum'
+        title:
+          type: string
+        artist:
+          type: string
+        year:
+          type: integer
+          nullable: true
+        cover_url:
+          type: string
+        state:
+          $ref: '#/components/schemas/MusicStateEnum'
+        message:
+          type: string
+        actions:
+          type: array
+          items:
+            $ref: '#/components/schemas/MusicActionEnum'
+        track_count:
+          type: integer
+        downloaded_count:
+          type: integer
+        landed_count:
+          type: integer
+        utunes_url:
+          type: string
+          nullable: true
+        job:
+          allOf:
+          - $ref: '#/components/schemas/Job'
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        landed_at:
+          type: string
+          format: date-time
+          nullable: true
+      required:
+      - actions
+      - artist
+      - cover_url
+      - created_at
+      - downloaded_count
+      - id
+      - job
+      - kind
+      - landed_at
+      - landed_count
+      - message
+      - source_id
+      - state
+      - title
+      - track_count
+      - utunes_url
+      - year
+    MusicAlbumDetail:
+      type: object
+      description: an album with its songs
+      properties:
+        id:
+          type: integer
+        source_id:
+          type: string
+        kind:
+          $ref: '#/components/schemas/MusicKindEnum'
+        title:
+          type: string
+        artist:
+          type: string
+        year:
+          type: integer
+          nullable: true
+        cover_url:
+          type: string
+        state:
+          $ref: '#/components/schemas/MusicStateEnum'
+        message:
+          type: string
+        actions:
+          type: array
+          items:
+            $ref: '#/components/schemas/MusicActionEnum'
+        track_count:
+          type: integer
+        downloaded_count:
+          type: integer
+        landed_count:
+          type: integer
+        utunes_url:
+          type: string
+          nullable: true
+        job:
+          allOf:
+          - $ref: '#/components/schemas/Job'
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        landed_at:
+          type: string
+          format: date-time
+          nullable: true
+        tracks:
+          type: array
+          items:
+            $ref: '#/components/schemas/MusicTrack'
+      required:
+      - actions
+      - artist
+      - cover_url
+      - created_at
+      - downloaded_count
+      - id
+      - job
+      - kind
+      - landed_at
+      - landed_count
+      - message
+      - source_id
+      - state
+      - title
+      - track_count
+      - tracks
+      - utunes_url
+      - year
+    MusicKindEnum:
+      enum:
+      - album
+      - playlist
+      - song
+      type: string
+      description: |-
+        * `album` - album
+        * `playlist` - playlist
+        * `song` - song
+    MusicList:
+      type: object
+      description: GET /api/music/ response
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/MusicAlbum'
+        paginate:
+          $ref: '#/components/schemas/MusicPaginate'
+      required:
+      - data
+      - paginate
+    MusicPaginate:
+      type: object
+      description: page of the list
+      properties:
+        page:
+          type: integer
+        page_size:
+          type: integer
+        total:
+          type: integer
+      required:
+      - page
+      - page_size
+      - total
+    MusicPreview:
+      type: object
+      description: POST /api/music/preview/ response
+      properties:
+        source_id:
+          type: string
+        kind:
+          $ref: '#/components/schemas/MusicKindEnum'
+        title:
+          type: string
+        artist:
+          type: string
+        cover_url:
+          type: string
+        tracks:
+          type: array
+          items:
+            $ref: '#/components/schemas/MusicPreviewTrack'
+        new_count:
+          type: integer
+          description: songs that were never downloaded
+        album_id:
+          type: integer
+          nullable: true
+        in_progress:
+          type: boolean
+      required:
+      - album_id
+      - artist
+      - cover_url
+      - in_progress
+      - kind
+      - new_count
+      - source_id
+      - title
+      - tracks
+    MusicPreviewTrack:
+      type: object
+      description: a song of a link
+      properties:
+        youtube_id:
+          type: string
+        position:
+          type: integer
+        title:
+          type: string
+        artist:
+          type: string
+        duration_seconds:
+          type: integer
+          nullable: true
+        downloaded_at:
+          type: string
+          format: date-time
+          nullable: true
+        landed_at:
+          type: string
+          format: date-time
+          nullable: true
+      required:
+      - artist
+      - downloaded_at
+      - duration_seconds
+      - landed_at
+      - position
+      - title
+      - youtube_id
+    MusicSetup:
+      type: object
+      description: GET /api/music/setup/ response
+      properties:
+        ready:
+          type: boolean
+        missing:
+          type: array
+          items:
+            type: string
+          description: environment variables that aren't set
+        folder:
+          type: string
+        folder_ok:
+          type: boolean
+        utunes_path:
+          type: string
+        web_url:
+          type: string
+      required:
+      - folder
+      - folder_ok
+      - missing
+      - ready
+      - utunes_path
+      - web_url
+    MusicStateEnum:
+      enum:
+      - downloading
+      - incomplete
+      - ready
+      - processing
+      - review
+      - landed
+      - returned
+      - removed
+      - stopped
+      type: string
+      description: |-
+        * `downloading` - downloading
+        * `incomplete` - incomplete
+        * `ready` - ready
+        * `processing` - processing
+        * `review` - review
+        * `landed` - landed
+        * `returned` - returned
+        * `removed` - removed
+        * `stopped` - stopped
+    MusicTest:
+      type: object
+      description: POST /api/music/setup/ response, see ok and error
+      properties:
+        ok:
+          type: boolean
+        version:
+          type: string
+          nullable: true
+        error:
+          type: string
+          nullable: true
+      required:
+      - error
+      - ok
+      - version
+    MusicTrack:
+      type: object
+      description: a song in the record
+      properties:
+        youtube_id:
+          type: string
+        position:
+          type: integer
+        title:
+          type: string
+        artist:
+          type: string
+        duration_seconds:
+          type: integer
+          nullable: true
+        status:
+          $ref: '#/components/schemas/MusicTrackStatusEnum'
+        message:
+          type: string
+        downloaded_at:
+          type: string
+          format: date-time
+          nullable: true
+        landed_at:
+          type: string
+          format: date-time
+          nullable: true
+        landed_as:
+          type: string
+      required:
+      - artist
+      - downloaded_at
+      - duration_seconds
+      - landed_as
+      - landed_at
+      - message
+      - position
+      - status
+      - title
+      - youtube_id
+    MusicTrackStatusEnum:
+      enum:
+      - wanted
+      - downloaded
+      - failed
+      - landed
+      - not_landed
+      - removed
+      type: string
+      description: |-
+        * `wanted` - Wanted
+        * `downloaded` - Downloaded
+        * `failed` - Failed
+        * `landed` - Landed
+        * `not_landed` - Not Landed
+        * `removed` - Removed
+    MusicUrl:
+      type: object
+      description: a link to an album, a playlist or a song
+      properties:
+        url:
+          type: string
+          maxLength: 500
+      required:
+      - url
     NeedsValueEnum:
       enum:
       - date

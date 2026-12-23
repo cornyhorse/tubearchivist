@@ -21,6 +21,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django_celery_beat.models import CrontabSchedule
 from download.models import Download, DownloadRule, VideoOverride
+from music.models import MusicAlbum, MusicTrack
 from playlist.models import Playlist, PlaylistEntry
 from storage.importer import ImportReport
 from task.models import CustomPeriodicTask
@@ -528,3 +529,88 @@ def test_restore_of_a_backup_without_overrides_removes_them(backup_dir):
     handler.restore(filename)
 
     assert not VideoOverride.objects.exists()
+
+
+def test_record_of_music_survives(backup_dir):
+    """a restore brings it back, and never deletes or changes what's there"""
+    old = datetime(2026, 1, 2, tzinfo=timezone.utc)
+    album = MusicAlbum.objects.create(
+        source_id="OLAK1", kind="album", title="Kind Of Blue", landed_at=old
+    )
+    MusicAlbum.objects.update(created_at=old)
+    MusicTrack.objects.create(
+        album=album,
+        youtube_id="song1",
+        position=1,
+        title="So What",
+        downloaded_at=old,
+        landed_as="/music/1.m4a",
+    )
+
+    def state():
+        return [
+            {k: v for k, v in row.items() if k not in ignored}
+            for model in (MusicAlbum, MusicTrack)
+            for row in model.objects.order_by("pk").values()
+        ]
+
+    ignored = ("id", "album_id", "updated_at")
+    before = state()
+    handler = DatabaseBackup(reason="manual")
+    handler.backup_all_indexes()
+    filename = handler.get_all_backup_files()[0]["filename"]
+    MusicAlbum.objects.all().delete()
+    MusicAlbum.objects.create(source_id="OLAK2", kind="album", title="New")
+
+    handler.restore(filename)
+    MusicAlbum.objects.get(source_id="OLAK2").delete()
+    assert state() == before
+
+    MusicAlbum.objects.update(title="Renamed since")
+    handler.restore(filename)
+    assert MusicAlbum.objects.get().title == "Renamed since"
+    assert MusicTrack.objects.count() == 1
+
+
+def test_restore_adds_to_music_that_was_added_again(backup_dir):
+    """the present state stays, nothing that was downloaded is forgotten"""
+    old = datetime(2026, 1, 2, tzinfo=timezone.utc)
+    fields = {"source_id": "PL1", "kind": "playlist", "title": "Road trip"}
+    album = MusicAlbum.objects.create(**fields)
+    for position, status in enumerate(["landed", "downloaded", "landed"]):
+        MusicTrack.objects.create(
+            album=album,
+            youtube_id=f"song{position}",
+            position=position,
+            title="Song",
+            status=status,
+            file_name="old.m4a",
+            downloaded_at=old,
+            landed_as="/music/old.m4a" if status == "landed" else "",
+        )
+    handler = DatabaseBackup(reason="manual")
+    handler.backup_all_indexes()
+    filename = handler.get_all_backup_files()[0]["filename"]
+    album.delete()
+    album = MusicAlbum.objects.create(**fields)
+    now = datetime(2026, 5, 5, tzinfo=timezone.utc)
+    MusicTrack.objects.create(
+        album=album, youtube_id="song0", position=0, title="Song"
+    )
+    MusicTrack.objects.create(
+        album=album,
+        youtube_id="song2",
+        position=2,
+        title="Song",
+        downloaded_at=now,
+    )
+
+    handler.restore(filename)
+
+    rows = album.tracks.values_list("status", "landed_as", "downloaded_at")
+    assert list(rows) == [
+        ("wanted", "/music/old.m4a", old),
+        ("removed", "", old),
+        ("wanted", "/music/old.m4a", now),
+    ]
+    assert not album.tracks.exclude(file_name="").exists()

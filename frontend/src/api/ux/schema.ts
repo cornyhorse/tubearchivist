@@ -573,6 +573,110 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/music/': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** @description list and search the record */
+    get: operations['music_retrieve'];
+    put?: never;
+    /** @description download the audio and hand it over to utunes */
+    post: operations['music_create'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/music/{album_id}/': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** @description album with songs */
+    get: operations['music_retrieve_2'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/music/{album_id}/actions/': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** @description act on an album */
+    post: operations['music_actions_create'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/music/check/': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** @description ask utunes how far the music is */
+    post: operations['music_check_create'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/music/preview/': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** @description read a link from YouTube, stores nothing */
+    post: operations['music_preview_create'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/music/setup/': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** @description what is set up, never the token */
+    get: operations['music_setup_retrieve'];
+    put?: never;
+    /** @description test the connection */
+    post: operations['music_setup_create'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/notification/': {
     parameters: {
       query?: never;
@@ -2416,10 +2520,11 @@ export interface components {
      *     * `playlist` - playlist
      *     * `video` - video
      *     * `library` - library
+     *     * `music` - music
      *     * `none` - none
      * @enum {string}
      */
-    JobTargetKindEnum: 'channel' | 'playlist' | 'video' | 'library' | 'none';
+    JobTargetKindEnum: 'channel' | 'playlist' | 'video' | 'library' | 'music' | 'none';
     /**
      * @description * `check_subscriptions` - check_subscriptions
      *     * `check_channel` - check_channel
@@ -2620,6 +2725,181 @@ export interface components {
     MembershipUser: {
       id: number;
       username: string;
+    };
+    /** @description POST /api/music/<id>/actions/ */
+    MusicAction: {
+      action: components['schemas']['MusicActionEnum'];
+    };
+    /**
+     * @description * `retry` - retry
+     *     * `send` - send
+     *     * `remove` - remove
+     * @enum {string}
+     */
+    MusicActionEnum: 'retry' | 'send' | 'remove';
+    /** @description POST /api/music/ */
+    MusicAdd: {
+      url: string;
+      /**
+       * @description also the songs that were downloaded before
+       * @default false
+       */
+      again: boolean;
+    };
+    /** @description an album, a playlist or a song, and how far it is */
+    MusicAlbum: {
+      id: number;
+      source_id: string;
+      kind: components['schemas']['MusicKindEnum'];
+      title: string;
+      artist: string;
+      year: number | null;
+      cover_url: string;
+      state: components['schemas']['MusicStateEnum'];
+      message: string;
+      actions: components['schemas']['MusicActionEnum'][];
+      track_count: number;
+      downloaded_count: number;
+      landed_count: number;
+      utunes_url: string | null;
+      job: components['schemas']['Job'] | null;
+      /** Format: date-time */
+      created_at: string;
+      /** Format: date-time */
+      landed_at: string | null;
+    };
+    /** @description an album with its songs */
+    MusicAlbumDetail: {
+      id: number;
+      source_id: string;
+      kind: components['schemas']['MusicKindEnum'];
+      title: string;
+      artist: string;
+      year: number | null;
+      cover_url: string;
+      state: components['schemas']['MusicStateEnum'];
+      message: string;
+      actions: components['schemas']['MusicActionEnum'][];
+      track_count: number;
+      downloaded_count: number;
+      landed_count: number;
+      utunes_url: string | null;
+      job: components['schemas']['Job'] | null;
+      /** Format: date-time */
+      created_at: string;
+      /** Format: date-time */
+      landed_at: string | null;
+      tracks: components['schemas']['MusicTrack'][];
+    };
+    /**
+     * @description * `album` - album
+     *     * `playlist` - playlist
+     *     * `song` - song
+     * @enum {string}
+     */
+    MusicKindEnum: 'album' | 'playlist' | 'song';
+    /** @description GET /api/music/ response */
+    MusicList: {
+      data: components['schemas']['MusicAlbum'][];
+      paginate: components['schemas']['MusicPaginate'];
+    };
+    /** @description page of the list */
+    MusicPaginate: {
+      page: number;
+      page_size: number;
+      total: number;
+    };
+    /** @description POST /api/music/preview/ response */
+    MusicPreview: {
+      source_id: string;
+      kind: components['schemas']['MusicKindEnum'];
+      title: string;
+      artist: string;
+      cover_url: string;
+      tracks: components['schemas']['MusicPreviewTrack'][];
+      /** @description songs that were never downloaded */
+      new_count: number;
+      album_id: number | null;
+      in_progress: boolean;
+    };
+    /** @description a song of a link */
+    MusicPreviewTrack: {
+      youtube_id: string;
+      position: number;
+      title: string;
+      artist: string;
+      duration_seconds: number | null;
+      /** Format: date-time */
+      downloaded_at: string | null;
+      /** Format: date-time */
+      landed_at: string | null;
+    };
+    /** @description GET /api/music/setup/ response */
+    MusicSetup: {
+      ready: boolean;
+      /** @description environment variables that aren't set */
+      missing: string[];
+      folder: string;
+      folder_ok: boolean;
+      utunes_path: string;
+      web_url: string;
+    };
+    /**
+     * @description * `downloading` - downloading
+     *     * `incomplete` - incomplete
+     *     * `ready` - ready
+     *     * `processing` - processing
+     *     * `review` - review
+     *     * `landed` - landed
+     *     * `returned` - returned
+     *     * `removed` - removed
+     *     * `stopped` - stopped
+     * @enum {string}
+     */
+    MusicStateEnum:
+      | 'downloading'
+      | 'incomplete'
+      | 'ready'
+      | 'processing'
+      | 'review'
+      | 'landed'
+      | 'returned'
+      | 'removed'
+      | 'stopped';
+    /** @description POST /api/music/setup/ response, see ok and error */
+    MusicTest: {
+      ok: boolean;
+      version: string | null;
+      error: string | null;
+    };
+    /** @description a song in the record */
+    MusicTrack: {
+      youtube_id: string;
+      position: number;
+      title: string;
+      artist: string;
+      duration_seconds: number | null;
+      status: components['schemas']['MusicTrackStatusEnum'];
+      message: string;
+      /** Format: date-time */
+      downloaded_at: string | null;
+      /** Format: date-time */
+      landed_at: string | null;
+      landed_as: string;
+    };
+    /**
+     * @description * `wanted` - Wanted
+     *     * `downloaded` - Downloaded
+     *     * `failed` - Failed
+     *     * `landed` - Landed
+     *     * `not_landed` - Not Landed
+     *     * `removed` - Removed
+     * @enum {string}
+     */
+    MusicTrackStatusEnum: 'wanted' | 'downloaded' | 'failed' | 'landed' | 'not_landed' | 'removed';
+    /** @description a link to an album, a playlist or a song */
+    MusicUrl: {
+      url: string;
     };
     /**
      * @description * `date` - date
@@ -5294,6 +5574,230 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['MediaServerTest'];
+        };
+      };
+    };
+  };
+  music_retrieve: {
+    parameters: {
+      query?: {
+        /** @description only what isn't finished */
+        open?: boolean;
+        page?: number;
+        /** @description words of an album, an artist or a song, or an id */
+        q?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MusicList'];
+        };
+      };
+    };
+  };
+  music_create: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['MusicAdd'];
+        'application/x-www-form-urlencoded': components['schemas']['MusicAdd'];
+        'multipart/form-data': components['schemas']['MusicAdd'];
+      };
+    };
+    responses: {
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MusicAlbum'];
+        };
+      };
+      /** @description bad request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  music_retrieve_2: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        album_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MusicAlbumDetail'];
+        };
+      };
+      /** @description not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  music_actions_create: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        album_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['MusicAction'];
+        'application/x-www-form-urlencoded': components['schemas']['MusicAction'];
+        'multipart/form-data': components['schemas']['MusicAction'];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MusicAlbum'];
+        };
+      };
+      /** @description bad request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  music_check_create: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description No response body */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  music_preview_create: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['MusicUrl'];
+        'application/x-www-form-urlencoded': components['schemas']['MusicUrl'];
+        'multipart/form-data': components['schemas']['MusicUrl'];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MusicPreview'];
+        };
+      };
+      /** @description bad request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  music_setup_retrieve: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MusicSetup'];
+        };
+      };
+    };
+  };
+  music_setup_create: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MusicTest'];
         };
       };
     };

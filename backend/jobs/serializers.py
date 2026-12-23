@@ -63,7 +63,14 @@ JOB_ACTIONS = [
     "move_down",
     "move_to_bottom",
 ]
-TARGET_KINDS = ["channel", "playlist", "video", "library", "none"]
+TARGET_KINDS = [
+    "channel",
+    "playlist",
+    "video",
+    "library",
+    "music",
+    "none",
+]
 PRIORITY_NAMES = ["high", "normal", "low"]
 
 

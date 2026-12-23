@@ -20,6 +20,7 @@ from django.db import transaction
 from django.db.models import Sum
 from download.models import Download, DownloadRule, VideoOverride
 from emby.models import EpisodeNumber
+from music.models import MusicAlbum, MusicTrack, TrackStatus
 from playlist.models import Playlist, PlaylistEntry
 from user.models import Account, UserConfig
 from video.models import Comment, CommentRefresh, SubtitleLine, Video
@@ -122,6 +123,7 @@ class EsImporter:
             self.import_download_rules()
             self.import_video_overrides()
             self.import_episode_numbers()
+            self.import_music()
 
         self.verify()
         return self.report
@@ -348,6 +350,60 @@ class EsImporter:
         if imported:
             self.report.counts["video_override"] = imported
 
+    def import_music(self):
+        """
+        ta_music: fork backups only; the record of downloaded music. What
+        is known already is newer than the backup and stays
+        """
+        imported = 0
+        for source_id, doc in self.docs("ta_music"):
+            values = _from_doc(doc, ALBUM_DOC_FIELDS)
+            album, created = MusicAlbum.objects.get_or_create(
+                source_id=source_id, defaults=values
+            )
+            if not created:
+                self._merge_music(album, doc["tracks"])
+                continue
+            # set to now when a row is created
+            MusicAlbum.objects.filter(pk=album.pk).update(
+                created_at=values["created_at"]
+            )
+            MusicTrack.objects.bulk_create(
+                MusicTrack(album=album, **_from_doc(t, TRACK_DOC_FIELDS))
+                for t in doc["tracks"]
+            )
+            imported += 1
+        if imported:
+            self.report.counts["music"] = imported
+
+    @staticmethod
+    def _merge_music(album: MusicAlbum, docs: list[dict]) -> None:
+        """
+        an album that was added again since the backup: only add when its
+        songs were downloaded before, its present state stays
+        """
+        for doc in docs:
+            values = _from_doc(doc, TRACK_DOC_FIELDS)
+            # its file, if there was one, belongs to an earlier handoff
+            values["file_name"] = ""
+            if values["status"] not in (
+                TrackStatus.LANDED,
+                TrackStatus.NOT_LANDED,
+            ):
+                values["status"] = TrackStatus.REMOVED
+            track, created = MusicTrack.objects.get_or_create(
+                album=album,
+                youtube_id=values["youtube_id"],
+                defaults=values,
+            )
+            if created:
+                continue
+            keys = ("downloaded_at", "landed_at", "landed_as")
+            for key in keys:
+                setattr(track, key, getattr(track, key) or values[key])
+            # the download may be running
+            track.save(update_fields=keys)
+
     def import_episode_numbers(self):
         """ta_emby_episode: fork backups only, numbers are kept as they were"""
         numbers = [
@@ -478,6 +534,60 @@ class EsImporter:
                 self.report.mismatches.append(
                     f"{label}: {key} {rebuilt.get(key)!r} != {value!r}"
                 )
+
+
+ALBUM_DOC_FIELDS = [
+    "source_id",
+    "kind",
+    "title",
+    "artist",
+    "year",
+    "cover_url",
+    "track_total",
+    "status",
+    "message",
+    "token",
+    "batch_id",
+    "created_at",
+    "landed_at",
+]
+TRACK_DOC_FIELDS = [
+    "youtube_id",
+    "position",
+    "title",
+    "artist",
+    "duration_seconds",
+    "status",
+    "message",
+    "file_name",
+    "downloaded_at",
+    "landed_at",
+    "landed_as",
+]
+TIME_FIELDS = ["created_at", "downloaded_at", "landed_at"]
+
+
+def _to_doc(item, fields: list[str]) -> dict:
+    doc = {key: getattr(item, key) for key in fields}
+    for key in TIME_FIELDS:
+        if doc.get(key):
+            doc[key] = doc[key].isoformat()
+    return doc
+
+
+def _from_doc(doc: dict, fields: list[str]) -> dict:
+    values = {key: doc[key] for key in fields if key in doc}
+    for key in TIME_FIELDS:
+        if values.get(key):
+            values[key] = datetime.fromisoformat(values[key])
+    return values
+
+
+def album_to_doc(album) -> dict:
+    """MusicAlbum with its songs as a backup document"""
+    doc = _to_doc(album, ALBUM_DOC_FIELDS)
+    doc["tracks"] = [_to_doc(t, TRACK_DOC_FIELDS) for t in album.tracks.all()]
+    return doc
 
 
 def _normalize(value):

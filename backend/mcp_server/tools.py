@@ -31,6 +31,9 @@ from jobs.src.handlers import request_emby_write
 from jobs.src.present import filter_jobs, jobs_dicts, summary
 from jobs.src.schedules import schedule_dicts
 from mediaserver.src.jobs import manual_notify
+from music.src.lookup import add as add_album
+from music.src.present import album_dict, albums_dicts, find
+from music.src.settings import load as music_settings
 from playlist.models import Playlist
 from video.models import Video
 
@@ -448,6 +451,32 @@ def notify_media_server(args: dict) -> dict:
     return jobs_dicts([job])[0]
 
 
+def add_music(args: dict) -> dict:
+    """download music and hand it to utunes, where a person lands it"""
+    if not args.get("url"):
+        raise ToolError("give url: a link to an album, a playlist or a song")
+    config = music_settings()
+    if not config.ready:
+        raise ToolError(f"music isn't set up: {', '.join(config.missing)}")
+    try:
+        album = add_album(
+            args["url"], again=bool(args.get("again")), created_by=AGENT
+        )
+    except ValueError as err:
+        raise ToolError(str(err)) from err
+    return album_dict(album)
+
+
+def search_music(args: dict) -> dict:
+    """the record of music that was downloaded"""
+    albums = find(args.get("query") or "")
+    limit = _limit(args, 20, 100)
+    return {
+        "total": albums.count(),
+        "albums": albums_dicts(list(albums[:limit])),
+    }
+
+
 def _tool(name, title, description, properties, handler, **hints):
     required = hints.pop("required", [])
     return {
@@ -712,6 +741,33 @@ TOOLS = [
         notify_media_server,
         idempotent=True,
         open_world=True,
+    ),
+    _tool(
+        "add_music",
+        "Add music",
+        "Download the audio of an album, a playlist or a song from YouTube "
+        "Music and hand it to utunes, where a person reviews it and lands "
+        "it in the music library. Songs that were downloaded before are "
+        "left out unless again is true.",
+        {
+            "url": {"type": "string"},
+            "again": {"type": "boolean", "default": False},
+        },
+        add_music,
+        required=["url"],
+        open_world=True,
+    ),
+    _tool(
+        "search_music",
+        "Search downloaded music",
+        "Was this album, artist or song downloaded from YouTube Music "
+        "before, and is it in the library? Without a query the newest.",
+        {
+            "query": {"type": "string"},
+            "limit": {"type": "integer", "minimum": 1, "maximum": 100},
+        },
+        search_music,
+        read_only=True,
     ),
 ]
 BY_NAME = {tool["name"]: tool for tool in TOOLS}

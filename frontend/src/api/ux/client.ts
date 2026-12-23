@@ -49,6 +49,13 @@ export type VideoNumber = Schemas['VideoNumber'];
 export type MediaServer = Schemas['MediaServer'];
 export type MediaServerTest = Schemas['MediaServerTest'];
 export type Library = Schemas['Library'];
+export type MusicPreview = Schemas['MusicPreview'];
+export type MusicAlbum = Schemas['MusicAlbum'];
+export type MusicAlbumDetail = Schemas['MusicAlbumDetail'];
+export type MusicTrack = Schemas['MusicTrack'];
+export type MusicAction = Schemas['MusicActionEnum'];
+export type MusicSetup = Schemas['MusicSetup'];
+export type MusicTest = Schemas['MusicTest'];
 
 /** fill the fields the schema marks optional */
 export const toRuleBody = (rule: Partial<Rule> | null | undefined): RuleBody | null =>
@@ -190,3 +197,18 @@ export const refreshMediaServer = (libraryId?: string) =>
     '/api/mediaserver/refresh/',
     libraryId ? { library_id: libraryId } : {},
   );
+
+// --- music ---
+
+export const listMusic = (params: { q?: string; open?: boolean; page?: number }) =>
+  get<Schemas['MusicList']>('/api/music/', params);
+export const getMusic = (id: number) => get<MusicAlbumDetail>(`/api/music/${id}/`);
+export const previewMusic = (url: string) =>
+  send<MusicPreview>('POST', '/api/music/preview/', { url });
+export const addMusic = (url: string, again: boolean) =>
+  send<MusicAlbum>('POST', '/api/music/', { url, again });
+export const musicAction = (id: number, action: MusicAction) =>
+  send<MusicAlbum>('POST', `/api/music/${id}/actions/`, { action });
+export const checkMusic = () => send<null>('POST', '/api/music/check/');
+export const getMusicSetup = () => get<MusicSetup>('/api/music/setup/');
+export const testMusicSetup = () => send<MusicTest>('POST', '/api/music/setup/');

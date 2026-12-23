@@ -11,6 +11,7 @@ import useAppSettings from '../functions/useAppSettings';
 import useLoad from '../functions/useLoad';
 import { PLAYER_FIELDS } from '../configuration/settingsFields';
 import MediaServerSettings from '../components/settings/MediaServerSettings';
+import MusicSettings from '../components/settings/MusicSettings';
 
 const loadToken = async () => (await loadApiToken()).data?.token;
 
@@ -38,6 +39,7 @@ const SettingsMediaServer = () => {
 
         <LoadError error={error} retry={reload} />
         <MediaServerSettings />
+        <MusicSettings />
 
         <SettingsSection id="apps" title="Other apps">
           <SettingRow

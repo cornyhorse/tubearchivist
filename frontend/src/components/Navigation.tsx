@@ -14,7 +14,8 @@ const ENTRIES: NavEntry[] = [
   { to: Routes.Playlists, label: 'Playlists', icon: 'playlists', phone: true },
   { to: Routes.Downloads, label: 'Found videos', icon: 'found', admin: true, phone: true },
   { to: Routes.Queue, label: 'Queue', icon: 'queue', admin: true, phone: true },
-  // five fit in the phone's tab bar; Rules is in the user menu there
+  // five fit in the phone's tab bar; these are in the user menu there
+  { to: Routes.Music, label: 'Music', icon: 'music', admin: true },
   { to: Routes.Rules, label: 'Rules', icon: 'rules', admin: true },
 ];
 

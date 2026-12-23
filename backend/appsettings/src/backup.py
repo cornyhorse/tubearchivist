@@ -36,6 +36,7 @@ INDEXES = [
     "download_rule",
     "video_override",
     "emby_episode",
+    "music",
 ]
 RESTORE_INDEXES = frozenset(f"ta_{index}" for index in INDEXES)
 CHUNK_SIZE = 500
@@ -48,8 +49,10 @@ def _document_sources() -> dict:
     from channel.models import Channel
     from download.models import Download, DownloadRule, VideoOverride
     from emby.models import EpisodeNumber
+    from music.models import MusicAlbum
     from playlist.models import Playlist
     from storage.importer import (
+        album_to_doc,
         download_to_doc,
         episode_to_doc,
         override_to_doc,
@@ -102,6 +105,12 @@ def _document_sources() -> dict:
             (str(n.pk), episode_to_doc(n))
             for n in EpisodeNumber.objects.order_by("pk")
         ),
+        "music": lambda: (
+            (a.source_id, album_to_doc(a))
+            for a in MusicAlbum.objects.prefetch_related("tracks").order_by(
+                "pk"
+            )
+        ),
     }
 
 
@@ -135,7 +144,8 @@ def iter_documents(index: str):
 
 def wipe_data(keep_overrides: bool = False) -> None:
     """
-    delete all TA data rows, children first
+    delete all TA data rows, children first; the record of downloaded music
+    is never deleted, a restore only adds to it
     keep_overrides: the backup to restore was made before it had them
     """
     # pylint: disable=import-outside-toplevel
