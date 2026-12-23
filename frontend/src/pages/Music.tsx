@@ -39,7 +39,9 @@ const State = ({ album }: { album: MusicAlbum }) => {
         </a>
       ) : (
         <span className={problem ? 'ux-failed' : undefined}>
-          {STATE_LABEL[album.state]}
+          {album.state === 'landed' && album.landed_count < album.track_count
+            ? `${album.landed_count} of ${songs(album.track_count)} in your library`
+            : STATE_LABEL[album.state]}
           {album.state === 'landed' && album.landed_at && `, ${ago(album.landed_at)}`}
         </span>
       )}
@@ -107,7 +109,11 @@ const Music = () => {
       className: 'ux-col-title',
       render: album => (
         <>
-          <button type="button" className="ux-link-button" onClick={() => setShown(album)}>
+          <button
+            type="button"
+            className="ux-link-button ux-music-title"
+            onClick={() => setShown(album)}
+          >
             {album.title}
           </button>
           <br />

@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 import requests
+from PIL import Image
 
 # pylint: disable=unused-import
 from download.tests.conftest import (  # noqa: F401
@@ -14,7 +15,6 @@ from download.tests.conftest import (  # noqa: F401
     fixture_cache_dir,
 )
 from music.src import download, lookup, utunes
-from PIL import Image
 from task.tests.helpers import (  # noqa: F401
     fixture_admin_client,
     fixture_no_broker,
@@ -46,8 +46,10 @@ def listing(source_id: str = ALBUM, title: str = "Album - Kind Of Blue"):
         "id": source_id,
         "title": title,
         "thumbnails": [
-            {"url": "https://i.ytimg.com/small", "width": 10},
-            {"url": "https://i.ytimg.com/large", "width": 1200},
+            {"url": "https://i9.ytimg.com/s_p/A/small.jpg?s=1", "width": 180},
+            {"url": "https://i9.ytimg.com/s_p/A/large.jpg?s=1", "width": 640},
+            # this one doesn't exist
+            {"url": "https://i9.ytimg.com/s_p/A/max.jpg", "width": 1200},
             {"url": "https://i.ytimg.com/unknown"},
         ],
         "entries": [
@@ -70,9 +72,11 @@ class FakeYoutube:
         self.errors: dict = {}
         self.downloaded: list[str] = []
         self.read: list[str] = []
+        self.requests: list[dict] = []
 
     def wrap(self, request, _config):
         """stands in for YtWrap(...)"""
+        self.requests.append(request)
         return SimpleNamespace(
             extract=self.extract,
             download=lambda url: self.download(request, url),
@@ -81,6 +85,8 @@ class FakeYoutube:
     def extract(self, url):
         """a listing"""
         self.read.append(url)
+        if isinstance(self.errors.get(url), Exception):
+            raise self.errors[url]
         found = self.listings.get(url)
         return found, None if found else self.errors.get(url)
 

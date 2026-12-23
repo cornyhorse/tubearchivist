@@ -29,7 +29,7 @@ stopped or cancelled.
 | `ready` | the folder is complete, utunes doesn't have it yet | `processing` |
 | `processing` | utunes copies, scans or prepares it | `review` |
 | `review` | waits for a person in utunes | `landed`, `returned` |
-| `returned` | discarded in utunes, or utunes doesn't know it any more; TA still has its copies | a person sends or drops it |
+| `returned` | discarded in utunes, or utunes doesn't know it any more; TA still has its copies | a person sends or drops it; if the copies are gone, downloads it again |
 | `landed` | done, TA's copies are deleted | |
 | `removed` | dropped by a person, TA's copies are deleted | |
 
@@ -49,8 +49,9 @@ and the album says why.
   out by a person, or skipped by utunes as a duplicate. Otherwise the album is
   `returned` and its copies stay.
 - **The record stays.** `MusicTrack.downloaded_at` is never cleared. It is in
-  the backup zip (`music`), a restore brings it back, and a restore never
-  deletes entries that are newer than the backup.
+  the backup zip (`music`) and a restore brings it back. A restore never
+  deletes what is newer; to an album that was added again it only adds which
+  songs were downloaded before.
 
 ## Setup
 

@@ -1793,6 +1793,11 @@ input[list='video-heights'] {
   padding-left: 32px;
 }
 
+/* its padding would move the title off the line below it */
+.ux-music-title {
+  padding-left: 0;
+}
+
 .ux-table .ux-col-avatar img.ux-music-cover {
   border-radius: 4px;
   object-fit: cover;

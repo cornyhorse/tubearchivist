@@ -7,9 +7,10 @@ Functionality:
 
 from collections import Counter
 
+from django.db import transaction
+
 from appsettings.src.config import AppConfig
 from common.src.ta_redis import RedisArchivist
-from django.db import transaction
 from download.src.yt_dlp_base import YtWrap
 from jobs.models import CreatedBy, Job, Priority
 from jobs.src.engine import enqueue
@@ -29,6 +30,8 @@ CACHE_SECONDS = 600
 MAX_TRACKS = 500
 TOPIC = " - Topic"
 VARIOUS = "Various Artists"
+# the channel of releases that YouTube has no artist channel for
+NO_ARTIST = "Release - Topic"
 
 
 class MusicError(ValueError):
@@ -37,6 +40,8 @@ class MusicError(ValueError):
 
 def artist_name(name: str | None) -> str:
     """name of an artist's channel without YouTube's addition"""
+    if name == NO_ARTIST:
+        return ""
     return (name or "").removesuffix(TOPIC).strip()
 
 
@@ -61,8 +66,15 @@ def _track(entry: dict, position: int) -> dict:
 
 
 def _cover_url(meta: dict) -> str:
-    """the largest picture"""
-    sized = [t for t in meta.get("thumbnails") or [] if t.get("width")]
+    """
+    the largest picture. For albums yt-dlp adds an address without a
+    signature, which YouTube answers with a 404
+    """
+    sized = [
+        t
+        for t in meta.get("thumbnails") or []
+        if t.get("width") and ("/s_p/" not in t["url"] or "?" in t["url"])
+    ]
     best = max(sized, key=lambda t: t["width"], default={})
     return best.get("url") or meta.get("thumbnail") or ""
 
@@ -71,7 +83,8 @@ def _read(link: MusicLink) -> dict:
     """the listing of a link, LookupError if YouTube doesn't give one"""
     request = {
         "skip_download": True,
-        "extract_flat": True,
+        # not True: that leaves the redirect of a browse link unread
+        "extract_flat": "in_playlist",
         "playlistend": MAX_TRACKS + 1,
     }
     meta, error = YtWrap(request, AppConfig().config).extract(link.url)
@@ -136,7 +149,7 @@ def preview(url: str) -> dict:
     """what a link is, and which of its songs were downloaded before"""
     try:
         listing = read_link(parse_link(url))
-    except LookupError as err:
+    except (LookupError, ConnectionError) as err:
         raise MusicError(str(err)) from err
     had = record_of([t["youtube_id"] for t in listing["tracks"]])
     tracks = [
@@ -190,6 +203,7 @@ def add(
     fields = {
         key: found[key] for key in ("kind", "title", "artist", "cover_url")
     }
+    fields["track_total"] = found["tracks"][-1]["position"]
     with transaction.atomic():
         album, created = MusicAlbum.objects.select_for_update().get_or_create(
             source_id=found["source_id"], defaults=fields

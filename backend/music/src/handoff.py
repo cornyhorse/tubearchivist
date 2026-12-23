@@ -11,9 +11,10 @@ answer that got lost doesn't lead to a second batch.
 from datetime import datetime
 
 from django.utils import timezone
+
 from jobs.src.locks import LockBusy, music_lock
 from music.models import WITH_UTUNES, AlbumStatus, MusicAlbum, TrackStatus
-from music.src.download import folder_name, remove_copies
+from music.src.download import check_folder, folder_name, remove_copies
 from music.src.settings import MusicSettings, load
 from music.src.utunes import (
     UtunesClient,
@@ -25,6 +26,8 @@ from music.src.utunes import (
 
 NOTE_LENGTH = 200
 GONE = "utunes doesn't have it any more"
+LOST = "the downloaded songs are gone"
+NOT_PREPARED = "utunes could not prepare it: "
 
 
 def note(album: MusicAlbum) -> str:
@@ -63,6 +66,10 @@ class Handoff:
         album = self.album
         batch = self.client.find_batch(album.token)
         if not batch:
+            check_folder(self.config)
+            if not self.config.handoff(folder_name(album)).is_dir():
+                self._set(AlbumStatus.RETURNED, LOST)
+                return
             path = self.config.as_utunes_sees(folder_name(album))
             batch = self.client.start_batch(path, note(album))
         album.batch_id = batch["id"]
@@ -88,8 +95,10 @@ class Handoff:
             self._discarded(batch)
         elif status == "scanned" and album.status == AlbumStatus.PROCESSING:
             self._prepare()
-        elif status in ("scanned", "ready"):
+        elif status == "ready":
             self._set(AlbumStatus.REVIEW)
+        elif status == "scanned":
+            self._set(AlbumStatus.REVIEW, self._not_prepared(batch))
         else:
             self._set(album.status, self._job_error(batch))
 
@@ -102,17 +111,23 @@ class Handoff:
         try:
             self.client.prepare(self.album.batch_id)
         except UtunesRefused as err:
-            message = str(err)
+            message = f"{NOT_PREPARED}{err}"
         self._set(AlbumStatus.REVIEW, message)
+
+    def _not_prepared(self, batch: dict) -> str:
+        """why it isn't ready, for as long as that is so"""
+        if self.album.message.startswith(NOT_PREPARED):
+            return self.album.message
+        return self._job_error(batch)
 
     @staticmethod
     def _job_error(batch: dict) -> str:
         """why the work of utunes on the batch stopped, if it did"""
         job = batch.get("job") or {}
-        if job.get("status") != "failed":
+        if job.get("status") not in ("failed", "cancelled"):
             return ""
-        reason = job.get("error") or job.get("message") or "see utunes"
-        return f"utunes could not read it: {reason}"
+        reason = job.get("error") or job.get("message") or "look there"
+        return f"utunes stopped working on it: {reason}"
 
     def _record(self, batch: dict) -> dict[int, dict]:
         """

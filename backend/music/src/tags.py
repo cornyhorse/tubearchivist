@@ -5,17 +5,22 @@ Functionality:
 """
 
 import io
+import re
 from pathlib import Path
 from urllib.parse import urlparse
 
 import requests
-from common.src.helper import requests_headers
 from mutagen.mp4 import MP4, MP4Cover
 from PIL import Image, UnidentifiedImageError
+
+from common.src.helper import requests_headers
 
 COVER_HOSTS = (".ytimg.com", ".googleusercontent.com", ".ggpht.com")
 COVER_BYTES = 10 * 1024 * 1024
 COVER_SIZE = 1200
+# album art comes in the size that the address asks for
+ART_HOST = ".googleusercontent.com"
+ART_SIZE = re.compile(r"=w\d+-h\d+")
 SOURCE_TAG = "----:com.tubearchivist:youtube_id"
 # a file this much shorter than the song is not complete
 LENGTH_MARGIN = 3
@@ -23,6 +28,17 @@ LENGTH_MARGIN = 3
 
 class IncompleteSong(ValueError):
     """the file isn't the whole song"""
+
+
+def album_art(info: dict) -> str:
+    """address of the square cover in what yt-dlp knows of a song"""
+    found = [
+        picture["url"]
+        for picture in info.get("thumbnails") or []
+        if (urlparse(picture["url"]).hostname or "").endswith(ART_HOST)
+    ]
+    # the largest one is last
+    return found[-1] if found else ""
 
 
 def _square(data: bytes) -> bytes:
@@ -48,7 +64,7 @@ def fetch_cover(url: str | None) -> bytes | None:
         return None
     try:
         with requests.get(
-            url,
+            ART_SIZE.sub(f"=w{COVER_SIZE}-h{COVER_SIZE}", url),
             headers=requests_headers(),
             timeout=15,
             stream=True,

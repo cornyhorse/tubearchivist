@@ -2,10 +2,11 @@
 
 # pylint: disable=abstract-method
 
+from rest_framework import serializers
+
 from jobs.serializers import JobSerializer
 from music.models import TrackStatus
 from music.src.present import ACTIONS, STATES
-from rest_framework import serializers
 
 KINDS = ["album", "playlist", "song"]
 

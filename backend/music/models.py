@@ -68,6 +68,8 @@ class MusicAlbum(models.Model):
     artist = models.TextField(blank=True, default="")
     year = models.IntegerField(null=True, blank=True)
     cover_url = models.TextField(blank=True, default="")
+    # songs of the album on YouTube, also those that weren't wanted
+    track_total = models.IntegerField(default=0)
     status = models.CharField(
         max_length=16,
         choices=AlbumStatus.choices,

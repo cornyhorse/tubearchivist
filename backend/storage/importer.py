@@ -13,14 +13,15 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Iterator
 
+from django.db import transaction
+from django.db.models import Sum
+
 from appsettings.models import ConfigDocument
 from channel.models import Channel
 from common.src.db import from_epoch
-from django.db import transaction
-from django.db.models import Sum
 from download.models import Download, DownloadRule, VideoOverride
 from emby.models import EpisodeNumber
-from music.models import MusicAlbum, MusicTrack
+from music.models import MusicAlbum, MusicTrack, TrackStatus
 from playlist.models import Playlist, PlaylistEntry
 from user.models import Account, UserConfig
 from video.models import Comment, CommentRefresh, SubtitleLine, Video
@@ -362,6 +363,7 @@ class EsImporter:
                 source_id=source_id, defaults=values
             )
             if not created:
+                self._merge_music(album, doc["tracks"])
                 continue
             # set to now when a row is created
             MusicAlbum.objects.filter(pk=album.pk).update(
@@ -374,6 +376,32 @@ class EsImporter:
             imported += 1
         if imported:
             self.report.counts["music"] = imported
+
+    @staticmethod
+    def _merge_music(album: MusicAlbum, docs: list[dict]) -> None:
+        """
+        an album that was added again since the backup: only add when its
+        songs were downloaded before, its present state stays
+        """
+        for doc in docs:
+            values = _from_doc(doc, TRACK_DOC_FIELDS)
+            # its file, if there was one, belongs to an earlier handoff
+            values["file_name"] = ""
+            if values["status"] not in (
+                TrackStatus.LANDED,
+                TrackStatus.NOT_LANDED,
+            ):
+                values["status"] = TrackStatus.REMOVED
+            track, created = MusicTrack.objects.get_or_create(
+                album=album,
+                youtube_id=values["youtube_id"],
+                defaults=values,
+            )
+            if created or track.downloaded_at:
+                continue
+            for key in ("downloaded_at", "landed_at", "landed_as"):
+                setattr(track, key, values[key])
+            track.save()
 
     def import_episode_numbers(self):
         """ta_emby_episode: fork backups only, numbers are kept as they were"""
@@ -514,6 +542,7 @@ ALBUM_DOC_FIELDS = [
     "artist",
     "year",
     "cover_url",
+    "track_total",
     "status",
     "message",
     "token",

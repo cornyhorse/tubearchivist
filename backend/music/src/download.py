@@ -11,16 +11,22 @@ import shutil
 from pathlib import Path
 
 import yt_dlp
+from django.utils import timezone
+from mutagen import MutagenError
+
 from appsettings.src.config import AppConfig
 from common.src.env_settings import EnvironmentSettings
 from common.src.helper import rand_sleep
-from django.utils import timezone
 from download.src.yt_dlp_base import YtWrap
 from music.models import AlbumStatus, MusicAlbum, MusicTrack, TrackStatus
 from music.src.lookup import artist_name
 from music.src.settings import MusicSettings
-from music.src.tags import check_length, fetch_cover, write_tags
-from mutagen import MutagenError
+from music.src.tags import (
+    album_art,
+    check_length,
+    fetch_cover,
+    write_tags,
+)
 
 COVER_NAME = "cover.jpg"
 # characters that a Windows share or utunes refuses, and control characters
@@ -45,11 +51,21 @@ def work_folder(config: MusicSettings, album: MusicAlbum) -> Path:
     return config.handoff(f".{album.token}")
 
 
+def check_folder(config: MusicSettings) -> None:
+    """FileNotFoundError if the handoff folder is away, e.g. not mounted"""
+    if not Path(config.folder).is_dir():
+        raise FileNotFoundError(
+            f"the handoff folder {config.folder} is not there"
+        )
+
+
 def remove_copies(config: MusicSettings, album: MusicAlbum) -> None:
     """
     delete TA's own copies of an album; only the two folders that carry the
-    token of this handoff. OSError if they can't be deleted
+    token of this handoff. OSError if they can't be deleted, also when the
+    share is away: the copies would come back with it
     """
+    check_folder(config)
     for folder in (
         work_folder(config, album),
         config.handoff(folder_name(album)),
@@ -76,10 +92,11 @@ class AlbumDownloader:
         download each wanted song; one that fails doesn't stop the others
         ConnectionError and DownloadCancelled pass, what is done stays done
         """
-        if not Path(self.settings.folder).is_dir():
-            raise FileNotFoundError(
-                f"the handoff folder {self.settings.folder} is not there"
-            )
+        check_folder(self.settings)
+        shown = self.settings.handoff(folder_name(self.album))
+        if shown.is_dir() and not self.folder.exists():
+            # complete() was cut off: the songs are all there
+            os.replace(shown, self.folder)
         self.folder.mkdir(exist_ok=True)
         self._own(self.folder)
         self._forget_lost()
@@ -183,18 +200,15 @@ class AlbumDownloader:
             # one year for all, or utunes makes several folders
             "year": album.year if is_album else info.get("release_year"),
             "track": track.position if is_album else int(single),
-            "total": self._last_position() if is_album else int(single),
+            "total": album.track_total if is_album else int(single),
         }
-
-    def _last_position(self) -> int:
-        """number of songs of the album, with those not downloaded now"""
-        last = self.album.tracks.order_by("-position").first()
-        return last.position
 
     def _cover(self) -> bytes | None:
         """cover of the album, fetched once; else of the song"""
         if self.album.kind != "album":
-            return fetch_cover(self._info.get("thumbnail"))
+            return fetch_cover(
+                album_art(self._info) or self._info.get("thumbnail")
+            )
         path = self.folder / COVER_NAME
         if not path.exists():
             cover = fetch_cover(self.album.cover_url)
@@ -207,9 +221,8 @@ class AlbumDownloader:
     def _keep(self, track: MusicTrack, source: Path) -> None:
         """tag the song and put it in the handoff folder"""
         album = self.album
-        if album.kind == "album" and not album.year:
-            album.year = self._info.get("release_year")
-            album.save(update_fields=["year"])
+        if album.kind == "album":
+            self._complete_album()
         tags = self._tags(track)
         write_tags(source, tags, self._cover())
         # the id finds the song again in utunes, the library names it anew
@@ -228,6 +241,16 @@ class AlbumDownloader:
         track.message = ""
         track.downloaded_at = timezone.now()
         track.save()
+
+    def _complete_album(self) -> None:
+        """what the listing didn't say, from the first song: same for all"""
+        album, info = self.album, self._info
+        album.year = album.year or info.get("release_year")
+        album.artist = album.artist or (info.get("artists") or [""])[0]
+        if not (self.folder / COVER_NAME).exists():
+            # better than the one in the listing, whose address expires
+            album.cover_url = album_art(info) or album.cover_url
+        album.save(update_fields=["year", "artist", "cover_url"])
 
     @staticmethod
     def _own(path: Path) -> None:

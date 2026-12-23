@@ -4,6 +4,7 @@ Functionality:
 """
 
 import yt_dlp
+
 from jobs.src.context import JobContext
 from jobs.src.handlers import outage
 from jobs.src.registry import JobError, register

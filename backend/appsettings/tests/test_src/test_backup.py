@@ -570,3 +570,45 @@ def test_record_of_music_survives(backup_dir):
     handler.restore(filename)
     assert MusicAlbum.objects.get().title == "Renamed since"
     assert MusicTrack.objects.count() == 1
+
+
+def test_restore_adds_to_music_that_was_added_again(backup_dir):
+    """the present state stays, nothing that was downloaded is forgotten"""
+    old = datetime(2026, 1, 2, tzinfo=timezone.utc)
+    fields = {"source_id": "PL1", "kind": "playlist", "title": "Road trip"}
+    album = MusicAlbum.objects.create(**fields)
+    for position, status in enumerate(["landed", "downloaded", "landed"]):
+        MusicTrack.objects.create(
+            album=album,
+            youtube_id=f"song{position}",
+            position=position,
+            title="Song",
+            status=status,
+            file_name="old.m4a",
+            downloaded_at=old,
+        )
+    handler = DatabaseBackup(reason="manual")
+    handler.backup_all_indexes()
+    filename = handler.get_all_backup_files()[0]["filename"]
+    album.delete()
+    album = MusicAlbum.objects.create(**fields)
+    now = datetime(2026, 5, 5, tzinfo=timezone.utc)
+    MusicTrack.objects.create(
+        album=album, youtube_id="song0", position=0, title="Song"
+    )
+    MusicTrack.objects.create(
+        album=album,
+        youtube_id="song2",
+        position=2,
+        title="Song",
+        downloaded_at=now,
+    )
+
+    handler.restore(filename)
+
+    rows = album.tracks.values_list("status", "file_name", "downloaded_at")
+    assert list(rows) == [
+        ("wanted", "", old),
+        ("removed", "", old),
+        ("wanted", "", now),
+    ]

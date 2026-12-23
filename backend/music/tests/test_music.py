@@ -5,6 +5,8 @@ import os
 import pytest
 import requests
 import yt_dlp
+from mutagen.mp4 import MP4
+
 from download.src.yt_dlp_base import YtWrap
 from jobs.models import Job, JobStatus
 from jobs.src.engine import execute, get_spec
@@ -24,7 +26,6 @@ from music.tests.conftest import (
     entry,
     listing,
 )
-from mutagen.mp4 import MP4
 
 pytestmark = pytest.mark.django_db
 URL = f"https://music.youtube.com/playlist?list={ALBUM}"
@@ -181,6 +182,9 @@ def test_album_to_library(youtube, fake_utunes, music_dir, cache_dir):
     assert again.token != old_token
     run_job()
     assert youtube.downloaded == [SONGS[2]]
+    (folder,) = music_dir.iterdir()
+    (file,) = folder.glob("*.m4a")
+    assert MP4(file)["trkn"] == [(3, 3)]
     # and all of it, when asked for
     fake_utunes.land(2)
     music_poll()
@@ -201,10 +205,31 @@ def lookup_again(youtube):
     youtube.read.clear()
 
 
+def test_cover(youtube, music_dir):
+    """from the first song, or else the largest that exists"""
+    listed = "https://i9.ytimg.com/s_p/A/large.jpg?s=1"
+    assert preview(URL)["cover_url"] == listed
+    art = "https://yt3.googleusercontent.com/abc=w544-h544-l90-rj"
+    youtube.infos[SONGS[0]] = {"thumbnails": [{"url": art}]}
+    album = add(URL)
+    run_job()
+    album.refresh_from_db()
+    assert album.cover_url == art
+
+
 def test_listing_is_kept(youtube):
     preview(URL)
     preview(URL)
     assert len(youtube.read) == 1
+
+
+def test_browse_link(youtube):
+    """leads to the playlist of the album, which is what is recorded"""
+    browse = "https://music.youtube.com/browse/MPREb_4pL8gzRtw1p"
+    youtube.listings[browse] = listing()
+    assert preview(browse)["source_id"] == ALBUM
+    # with True yt-dlp returns the redirect itself, without songs
+    assert youtube.requests[0]["extract_flat"] == "in_playlist"
 
 
 def test_song_and_playlist(youtube, fake_utunes, music_dir):
@@ -262,8 +287,24 @@ def test_various_artists_and_nobody(youtube):
     assert preview(URL)["artist"] == "Various Artists"
     lookup_again(youtube)
     for item in several["entries"]:
-        item["channel"] = None
+        item["channel"] = "Release - Topic"
     assert preview(URL)["artist"] == ""
+
+
+def test_artist_from_the_first_song(youtube, music_dir, monkeypatch):
+    """YouTube has a stand-in channel for artists without one"""
+    url = f"https://www.youtube.com/playlist?list={ALBUM}"
+    for item in youtube.listings[url]["entries"]:
+        item["channel"] = "Release - Topic"
+    youtube.infos[SONGS[1]] = {"artists": ["Bill Evans"]}
+    monkeypatch.setattr(handoff, "load", lambda: load().__class__(*[""] * 5))
+    album = add(URL)
+    run_job()
+    album.refresh_from_db()
+    assert album.artist == "Miles Davis"
+    for name in visible(music_dir / download.folder_name(album))[:2]:
+        song = MP4(music_dir / download.folder_name(album) / name)
+        assert song["aART"] == ["Miles Davis"]
 
 
 @pytest.mark.parametrize(
@@ -287,6 +328,17 @@ def test_unreadable(youtube, found, error, message):
     youtube.listings[url], youtube.errors[url] = found, error
     with pytest.raises(MusicError, match=message):
         preview(URL)
+
+
+def test_youtube_is_away(youtube, music_dir, admin_client):
+    """a bot check or no network: say so, for the preview and the add"""
+    url = f"https://www.youtube.com/playlist?list={ALBUM}"
+    youtube.listings[url] = None
+    youtube.errors[url] = ConnectionError(YtWrap.BOT_ERROR_LOG)
+    for path in ("/api/music/preview/", "/api/music/"):
+        bad = admin_client.post(path, {"url": URL}, format="json")
+        assert bad.status_code == 400
+        assert bad.json()["error"] == YtWrap.BOT_ERROR_LOG
 
 
 # downloads that don't work
@@ -420,6 +472,21 @@ def test_stop(youtube, music_dir, monkeypatch):
     assert not youtube.downloaded
 
 
+def test_cut_off_when_complete(youtube, fake_utunes, music_dir):
+    """killed after the rename: nothing is downloaded again"""
+    youtube.errors[SONGS[1]] = "Video unavailable"
+    album = add(URL)
+    run_job()
+    shown = music_dir / download.folder_name(album)
+    (music_dir / f".{album.token}").rename(shown)
+    youtube.errors.clear()
+    youtube.downloaded.clear()
+    assert run_job().status == JobStatus.DONE
+    assert youtube.downloaded == [SONGS[1]]
+    assert visible(music_dir) == [shown.name]
+    assert fake_utunes.batches
+
+
 def test_share_is_gone(youtube, music_dir):
     album = add(URL)
     music_dir.rmdir()
@@ -550,16 +617,33 @@ def test_refused_prepare(album, fake_utunes):
     step(album)
     assert (album.status, album.message) == (
         AlbumStatus.REVIEW,
-        "utunes: no tracks",
+        "utunes could not prepare it: utunes: no tracks",
     )
+    # said until a person has seen to it
+    assert "no tracks" in step(album).message
+    fake_utunes.batches[1]["status"] = "ready"
+    assert step(album).message == ""
+
+
+def test_prepare_fails_later(album, fake_utunes):
+    batch = fake_utunes.batches[1]
+    batch["status"] = "scanned"
+    step(album)
+    failed = {"status": "failed", "error": "disk full"}
+    batch.update(status="scanned", job=failed)
+    assert "disk full" in step(album).message
 
 
 @pytest.mark.parametrize(
     "job,message",
     [
         ({"status": "running"}, ""),
-        ({"status": "failed", "error": "boom"}, "utunes could not read it"),
-        ({"status": "failed"}, "see utunes"),
+        (
+            {"status": "failed", "error": "boom"},
+            "utunes stopped working on it: boom",
+        ),
+        ({"status": "cancelled"}, "utunes stopped working on it"),
+        ({"status": "failed"}, "look there"),
     ],
 )
 def test_job_in_utunes(album, fake_utunes, job, message):
@@ -612,10 +696,68 @@ def test_send_again_without_copies(album, fake_utunes, music_dir):
     old = (album.token, album.status)
     (folder,) = music_dir.iterdir()
     folder.rename(music_dir.parent / "elsewhere")
+    # only downloading them again helps, and that is a new handoff
+    with pytest.raises(MusicError, match="send doesn't apply"):
+        present.apply_action(album.pk, "send")
+    present.apply_action(album.pk, "retry")
+    album.refresh_from_db()
+    assert old[0] != album.token
+    assert run_job().status == JobStatus.DONE
+    assert len(fake_utunes.batches) == 2
+
+
+def test_ready_without_copies(youtube, fake_utunes, music_dir):
+    """a restored database: the album doesn't wait for ever"""
+    fake_utunes.instead["list_ingest_batches"] = requests.ConnectTimeout()
+    album = add(URL)
+    run_job()
+    fake_utunes.instead.clear()
+    (folder,) = music_dir.iterdir()
+    # the share is away: that can change again
+    music_dir.rename(music_dir.parent / "away")
+    step(album)
+    assert album.status == AlbumStatus.READY
+    assert "is not there" in album.message
+    (music_dir.parent / "away").rename(music_dir)
+    folder.rename(music_dir.parent / "lost")
+    step(album)
+    assert (album.status, album.message) == (
+        AlbumStatus.RETURNED,
+        handoff.LOST,
+    )
+    assert "ingest_folder" not in fake_utunes.names()
+
+
+def test_send_fails_when_the_folder_goes_at_that_moment(
+    album, fake_utunes, music_dir, monkeypatch
+):
+    fake_utunes.batches[1]["status"] = "discarded"
+    step(album)
+    monkeypatch.setattr(present.os, "replace", lambda *_: None)
     with pytest.raises(MusicError, match="songs are gone"):
         present.apply_action(album.pk, "send")
-    album.refresh_from_db()
-    assert (album.token, album.status) == old
+    assert MusicAlbum.objects.get().token == album.token
+
+
+def test_slow_batch_does_not_hold_up_the_others(album, fake_utunes, youtube):
+    song = entry(SONGS[2], "Other")
+    youtube.listings[f"https://www.youtube.com/watch?v={SONGS[2]}"] = song
+    other = add(SONGS[2])
+    run_job()
+    other.refresh_from_db()
+    fake_utunes.batches[2]["status"] = "discarded"
+    normal = fake_utunes.get_ingest_batch
+
+    def slow(batch_id, limit):
+        if batch_id == 1:
+            raise requests.ReadTimeout()
+        return normal(batch_id, limit)
+
+    fake_utunes.get_ingest_batch = slow
+    step(album)
+    other.refresh_from_db()
+    assert album.message == "no answer from utunes: ReadTimeout"
+    assert other.status == AlbumStatus.RETURNED
 
 
 @pytest.mark.parametrize("left_out", [True, False])
@@ -715,6 +857,10 @@ def test_remove_when_not_set_up(youtube, music_dir, monkeypatch):
     album = add(URL)
     Job.objects.all().delete()
     monkeypatch.delenv("TA_MUSIC_DIR")
+    album.tracks.update(status=TrackStatus.DOWNLOADED)
+    with pytest.raises(MusicError, match="can't delete its copies"):
+        present.apply_action(album.pk, "remove")
+    album.tracks.update(status=TrackStatus.WANTED)
     present.apply_action(album.pk, "remove")
     assert set(MusicTrack.objects.values_list("status", flat=True)) == {
         TrackStatus.REMOVED

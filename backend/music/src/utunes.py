@@ -5,6 +5,7 @@ Functionality:
 """
 
 import requests
+
 from music.src.settings import MusicSettings
 
 TIMEOUT = 20
@@ -25,7 +26,7 @@ class UtunesError(Exception):
 
 
 class UtunesDown(UtunesError):
-    """no answer, or none from utunes itself: the next call fails as well"""
+    """no connection: the next call fails as well"""
 
 
 class UtunesRefused(UtunesError):
@@ -56,14 +57,17 @@ class UtunesClient:
                 # a redirect would take the token along to another address
                 allow_redirects=False,
             )
-        except requests.RequestException as err:
-            # the message of a connection error never contains the headers
+        except requests.ConnectionError as err:
             reason = err.__class__.__name__
             raise UtunesDown(f"can't reach utunes: {reason}") from err
+        except requests.RequestException as err:
+            # maybe only slow with this batch, the others get their turn
+            reason = err.__class__.__name__
+            raise UtunesError(f"no answer from utunes: {reason}") from err
         try:
             answer = response.json()
         except requests.exceptions.JSONDecodeError as err:
-            raise UtunesDown(
+            raise UtunesError(
                 f"utunes gave no usable answer (HTTP {response.status_code})"
             ) from err
         if not isinstance(answer, dict) or not answer.get("ok"):

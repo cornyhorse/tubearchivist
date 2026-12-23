@@ -177,7 +177,14 @@ describe('the list', () => {
   it('links to the review in utunes and says how far the others are', async () => {
     answers['GET /api/music/'] = list([
       album(),
-      album({ id: 2, title: 'B', state: 'landed', landed_at: new Date().toISOString() }),
+      album({
+        id: 2,
+        title: 'B',
+        state: 'landed',
+        landed_count: 2,
+        landed_at: new Date().toISOString(),
+      }),
+      album({ id: 5, title: 'E', state: 'landed', landed_count: 1 }),
       album({
         id: 3,
         title: 'C',
@@ -191,6 +198,7 @@ describe('the list', () => {
     const link = await screen.findByRole('link', { name: 'Waiting for you in utunes' });
     expect(link.getAttribute('href')).toBe('https://utunes.example/ingest/4/');
     expect(screen.getByText('In your library, just now')).toBeTruthy();
+    expect(screen.getByText('1 of 2 songs in your library')).toBeTruthy();
     expect(screen.getByText('Song 2 of 2')).toBeTruthy();
     expect(screen.getByText('1 of 2 songs')).toBeTruthy();
     expect(screen.getByText('discarded in utunes')).toBeTruthy();

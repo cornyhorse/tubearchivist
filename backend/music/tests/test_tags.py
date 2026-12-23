@@ -5,8 +5,9 @@ from types import SimpleNamespace
 
 import pytest
 import requests
-from music.src import tags
 from PIL import Image
+
+from music.src import tags
 
 
 def picture(size=(1600, 900)) -> bytes:
@@ -16,7 +17,7 @@ def picture(size=(1600, 900)) -> bytes:
     return output.getvalue()
 
 
-def serve(monkeypatch, data: bytes, status: int = 200):
+def serve(monkeypatch, data: bytes, status: int = 200, asked=None):
     """answer requests.get with data"""
 
     class Response:
@@ -38,7 +39,12 @@ def serve(monkeypatch, data: bytes, status: int = 200):
             if status >= 400:
                 raise requests.HTTPError()
 
-    monkeypatch.setattr(tags.requests, "get", lambda url, **kwargs: Response())
+    def get(url, **_kwargs):
+        if asked is not None:
+            asked.append(url)
+        return Response()
+
+    monkeypatch.setattr(tags.requests, "get", get)
 
 
 def test_cover_is_square(monkeypatch):
@@ -46,6 +52,24 @@ def test_cover_is_square(monkeypatch):
     cover = tags.fetch_cover("https://i.ytimg.com/x.jpg")
     with Image.open(io.BytesIO(cover)) as image:
         assert (image.format, image.size) == ("JPEG", (1200, 1200))
+
+
+def test_album_art(monkeypatch):
+    """the square one of the song, asked for in full size"""
+    art = "https://yt3.googleusercontent.com/abc=w544-h544-l90-rj"
+    info = {
+        "thumbnails": [
+            {"url": "https://yt3.googleusercontent.com/abc=w226-h226-l90-rj"},
+            {"url": art},
+            {"url": "https://i.ytimg.com/vi/x/maxresdefault.jpg"},
+        ]
+    }
+    assert tags.album_art(info) == art
+    assert tags.album_art({}) == ""
+    asked = []
+    serve(monkeypatch, picture(), asked=asked)
+    assert tags.fetch_cover(art)
+    assert asked == [art.replace("544", "1200")]
 
 
 @pytest.mark.parametrize(

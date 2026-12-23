@@ -8,6 +8,7 @@ import os
 
 from django.db import transaction
 from django.db.models import Count, Q
+
 from jobs.models import CreatedBy
 from jobs.src.engine import active_jobs
 from jobs.src.present import job_dict
@@ -56,8 +57,10 @@ def _state(album: MusicAlbum, job) -> str:
     return album.status
 
 
-def _allowed(state: str, downloaded: int) -> list[str]:
+def _allowed(state: str, downloaded: int | bool) -> list[str]:
     """actions for a state; downloaded: songs in the handoff folder"""
+    if state == AlbumStatus.RETURNED and not downloaded:
+        return ["retry", "remove"]
     if state == STOPPED:
         return ["retry", "remove"]
     if state == AlbumStatus.INCOMPLETE:
@@ -88,6 +91,10 @@ def albums_dicts(albums: list[MusicAlbum]) -> list[dict]:
         job = jobs.get(str(album.pk))
         state = _state(album, job)
         count = counts[album.pk]
+        held = count["held"]
+        if state == AlbumStatus.RETURNED:
+            # a restore or a new disk: the songs can be gone
+            held = config.handoff(folder_name(album)).is_dir()
         result.append(
             {
                 "id": album.pk,
@@ -99,7 +106,7 @@ def albums_dicts(albums: list[MusicAlbum]) -> list[dict]:
                 "cover_url": album.cover_url,
                 "state": state,
                 "message": album.message,
-                "actions": _allowed(state, count["held"]),
+                "actions": _allowed(state, held),
                 "track_count": count["total"],
                 "downloaded_count": count["downloaded"],
                 "landed_count": count["landed"],
@@ -176,26 +183,35 @@ def apply_action(
     return album
 
 
+def _new_handoff(album: MusicAlbum) -> None:
+    """something new for utunes: the last batch may still be there"""
+    album.token = new_token()
+    album.batch_id = None
+
+
 def _retry(album: MusicAlbum, _config: MusicSettings) -> None:
+    """the job finds out which songs are missing"""
+    if album.status == AlbumStatus.RETURNED:
+        _new_handoff(album)
     album.status = AlbumStatus.DOWNLOADING
     album.message = ""
     album.save()
 
 
 def _send(album: MusicAlbum, config: MusicSettings) -> None:
-    """hand over, as something new: the last batch may still be there"""
+    """hand over what is there"""
     old = config.handoff(folder_name(album))
     if album.status == AlbumStatus.RETURNED:
-        album.token = new_token()
-        album.batch_id = None
-        if old.is_dir():
-            os.replace(old, config.handoff(folder_name(album)))
+        _new_handoff(album)
+        os.replace(old, config.handoff(folder_name(album)))
     complete(album, config)
 
 
 def _remove(album: MusicAlbum, config: MusicSettings) -> None:
     if config.folder:
         remove_copies(config, album)
+    elif album.tracks.filter(status=TrackStatus.DOWNLOADED).exists():
+        raise MusicError("TA_MUSIC_DIR isn't set, TA can't delete its copies")
     album.tracks.exclude(
         status__in=[TrackStatus.LANDED, TrackStatus.NOT_LANDED]
     ).update(status=TrackStatus.REMOVED)
