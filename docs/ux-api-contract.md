@@ -374,3 +374,20 @@ when the source's opt in made the downloads.
 3. Anything missing for the channel table (rule and numbering badges come
    from `/api/rules/effective/?channel=` per row, or should
    `GET /api/channel/` include `rule_summary` and `numbering` directly)?
+
+## Music — `/api/music/`
+
+Songs from YouTube Music on their way to utunes, and the record of what was
+downloaded. Design: [fork/youtube-music.md](fork/youtube-music.md). Admins only.
+Job type `music_download` (lane `download`, target kind `music`).
+
+| Method | Path | Body or query | Response |
+|---|---|---|---|
+| GET | `/api/music/` | `q` (words of album, artist or song, or an id), `open` (not finished), `page` | `{data: [album], paginate: {page, page_size, total}}` |
+| POST | `/api/music/preview/` | `{url}` | the album with each song's `downloaded_at` and `landed_at`, `new_count`, `in_progress`; 400 `{error}` |
+| POST | `/api/music/` | `{url, again?}` | 201 album; downloads the songs that were never downloaded, all of them with `again` |
+| GET | `/api/music/<id>/` | | album with `tracks` |
+| POST | `/api/music/<id>/actions/` | `{action}`: `retry`, `send`, `remove`; the ones allowed now are in `actions` | album |
+| POST | `/api/music/check/` | | 204; asks utunes now |
+| GET | `/api/music/setup/` | | `{ready, missing, folder, folder_ok, utunes_path, web_url}`, never the token |
+| POST | `/api/music/setup/` | | connection test `{ok, version, error}`, always 200 |
