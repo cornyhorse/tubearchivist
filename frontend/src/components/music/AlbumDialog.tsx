@@ -1,11 +1,14 @@
-import { useCallback } from 'react';
-import { getMusic, MusicTrack } from '../../api/ux/client';
+import { FormEvent, useCallback, useState } from 'react';
+import { editMusic, getMusic, MusicAlbumDetail, MusicTrack } from '../../api/ux/client';
+import errorText from '../../functions/errorText';
 import formatDate from '../../functions/formatDates';
 import useLoad from '../../functions/useLoad';
 import LoadError from '../LoadError';
 import LoadingIndicator from '../LoadingIndicator';
 import DataTable, { Column } from '../ux/DataTable';
 import Modal from '../ux/Modal';
+import { editsOf, formOf, originalOfAlbum, SEPARATOR } from './metadata';
+import MetadataFields from './MetadataFields';
 import { TRACK_LABEL } from './musicText';
 
 const COLUMNS: Column<MusicTrack>[] = [
@@ -20,11 +23,15 @@ const COLUMNS: Column<MusicTrack>[] = [
         target="_blank"
         rel="noreferrer"
       >
-        {track.title}
+        {track.edits.title || track.title}
       </a>
     ),
   },
-  { key: 'artist', header: 'Artist', render: track => track.artist },
+  {
+    key: 'artist',
+    header: 'Artist',
+    render: track => track.edits.artists?.join(SEPARATOR) || track.artist,
+  },
   {
     key: 'downloaded',
     header: 'Downloaded',
@@ -48,26 +55,105 @@ const COLUMNS: Column<MusicTrack>[] = [
   },
 ];
 
-type AlbumDialogProps = { id: number; title: string; onClose: () => void };
+type EditAlbumProps = {
+  album: MusicAlbumDetail;
+  onSaved: (album: MusicAlbumDetail) => void;
+  onCancel: () => void;
+};
+
+/** change the metadata while TA has the songs */
+const EditAlbum = ({ album, onSaved, onCancel }: EditAlbumProps) => {
+  const original = originalOfAlbum(album);
+  const before = {
+    album: album.edits,
+    tracks: album.tracks.map(({ youtube_id, edits }) => ({ ...edits, youtube_id })),
+  };
+  const [form, setForm] = useState(() => formOf(before));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const save = async (event: FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      const { data } = await editMusic(album.id, editsOf(form, before));
+      onSaved(data as MusicAlbumDetail);
+    } catch (failure) {
+      setError(errorText(failure));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form onSubmit={save}>
+      <MetadataFields original={original} form={form} onChange={setForm} />
+      {error && (
+        <p className="ux-error-text" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="button-box">
+        <button type="submit" disabled={busy}>
+          Save
+        </button>
+        <button type="button" onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+};
+
+type AlbumDialogProps = {
+  id: number;
+  title: string;
+  onClose: () => void;
+  onChanged: () => void;
+};
 
 /** the songs of one album, as the record has them */
-const AlbumDialog = ({ id, title, onClose }: AlbumDialogProps) => {
+const AlbumDialog = ({ id, title, onClose, onChanged }: AlbumDialogProps) => {
+  const [editing, setEditing] = useState(false);
+  const [saved, setSaved] = useState<MusicAlbumDetail>();
   const {
-    data: album,
+    data: loaded,
     error,
     reload,
   } = useLoad(useCallback(async () => (await getMusic(id)).data, [id]));
+  // what was loaded is older
+  const album = saved ?? loaded;
 
   return (
     <Modal title={title} onClose={onClose} wide>
       <LoadError error={error} retry={reload} />
       {!album && !error && <LoadingIndicator />}
-      {album && (
-        <DataTable
-          caption={`Songs of ${title}`}
-          rows={album.tracks}
-          columns={COLUMNS}
-          rowKey={track => track.youtube_id}
+      {album && !editing && (
+        <>
+          <DataTable
+            caption={`Songs of ${title}`}
+            rows={album.tracks}
+            columns={COLUMNS}
+            rowKey={track => track.youtube_id}
+          />
+          {album.editable && (
+            <div className="button-box">
+              <button type="button" onClick={() => setEditing(true)}>
+                Edit metadata
+              </button>
+              <span className="ux-muted">Until utunes has the songs</span>
+            </div>
+          )}
+        </>
+      )}
+      {album && editing && (
+        <EditAlbum
+          album={album}
+          onCancel={() => setEditing(false)}
+          onSaved={answer => {
+            setSaved(answer);
+            setEditing(false);
+            onChanged();
+          }}
         />
       )}
     </Modal>

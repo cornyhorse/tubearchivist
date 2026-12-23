@@ -64,8 +64,9 @@ def _check(ctx: JobContext, album: MusicAlbum) -> str:
     message = (
         f"{count} of {album.tracks.count()} songs could not be downloaded"
     )
+    # not the metadata, a person may be changing it
     album.message = message
     if ctx.job.attempts >= ctx.job.max_attempts:
         album.status = AlbumStatus.INCOMPLETE
-    album.save()
+    album.save(update_fields=["status", "message"])
     return f"{message}: {failed.first().message}"

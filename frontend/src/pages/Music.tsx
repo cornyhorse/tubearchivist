@@ -11,7 +11,7 @@ import {
 } from '../api/ux/client';
 import AddMusic from '../components/music/AddMusic';
 import AlbumDialog from '../components/music/AlbumDialog';
-import { isMoving, songs, STATE_LABEL } from '../components/music/musicText';
+import { isMoving, songs, STATE_LABEL, titleOf } from '../components/music/musicText';
 import LoadError from '../components/LoadError';
 import LoadingIndicator from '../components/LoadingIndicator';
 import ScrollToTopOnNavigate from '../components/ScrollToTop';
@@ -98,7 +98,10 @@ const Music = () => {
       key: 'cover',
       header: '',
       className: 'ux-col-cover',
-      render: album => album.cover_url && <img src={album.cover_url} alt="" loading="lazy" />,
+      render: album =>
+        album.cover_url && (
+          <img referrerPolicy="no-referrer" src={album.cover_url} alt="" loading="lazy" />
+        ),
     },
     {
       key: 'title',
@@ -111,10 +114,14 @@ const Music = () => {
             className="ux-link-button ux-music-title"
             onClick={() => setShown(album)}
           >
-            {album.title}
+            {titleOf(album)}
           </button>
           <br />
-          <span className="ux-muted">{[album.artist, album.year].filter(Boolean).join(' · ')}</span>
+          <span className="ux-muted">
+            {[album.edits.album_artist || album.artist, album.edits.year || album.year]
+              .filter(Boolean)
+              .join(' · ')}
+          </span>
         </>
       ),
     },
@@ -140,7 +147,7 @@ const Music = () => {
               type="button"
               className="ux-row-button"
               title="Download the songs that are missing"
-              aria-label={`Try again: ${album.title}`}
+              aria-label={`Try again: ${titleOf(album)}`}
               onClick={() => attempt(() => act(album, 'retry'))}
             >
               Try again
@@ -151,7 +158,7 @@ const Music = () => {
               type="button"
               className="ux-row-button"
               title="Hand the downloaded songs over to utunes"
-              aria-label={`Send to utunes: ${album.title}`}
+              aria-label={`Send to utunes: ${titleOf(album)}`}
               onClick={() => attempt(() => act(album, 'send'))}
             >
               Send to utunes
@@ -162,7 +169,7 @@ const Music = () => {
               type="button"
               className="ux-row-button"
               title="Delete TA’s copies; the record stays"
-              aria-label={`Don’t keep: ${album.title}`}
+              aria-label={`Don’t keep: ${titleOf(album)}`}
               onClick={() => setRemoving(album)}
             >
               Don’t keep…
@@ -281,10 +288,17 @@ const Music = () => {
         )}
       </div>
 
-      {shown && <AlbumDialog id={shown.id} title={shown.title} onClose={() => setShown(null)} />}
+      {shown && (
+        <AlbumDialog
+          id={shown.id}
+          title={titleOf(shown)}
+          onClose={() => setShown(null)}
+          onChanged={reload}
+        />
+      )}
       {removing && (
         <ConfirmDialog
-          title={`Don’t keep ${removing.title}?`}
+          title={`Don’t keep ${titleOf(removing)}?`}
           onClose={() => setRemoving(null)}
           choices={[
             {

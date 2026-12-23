@@ -167,7 +167,7 @@ def test_album_to_library(youtube, fake_utunes, music_dir, cache_dir):
     assert found["new_count"] == 0
     assert found["album_id"] == album.pk
     assert not found["in_progress"]
-    with pytest.raises(MusicError, match="downloaded before"):
+    with pytest.raises(MusicError, match="all of it already"):
         add(URL)
 
     # one more song on the album: only that one
@@ -762,7 +762,9 @@ def test_send_fails_when_the_folder_goes_at_that_moment(
 ):
     fake_utunes.batches[1]["status"] = "discarded"
     step(album)
-    monkeypatch.setattr(present.os, "replace", lambda *_: None)
+    monkeypatch.setattr(
+        present, "apply_edits", lambda _album, folder: shutil.rmtree(folder)
+    )
     with pytest.raises(MusicError, match="songs are gone"):
         present.apply_action(album.pk, "send")
     assert MusicAlbum.objects.get().token == album.token

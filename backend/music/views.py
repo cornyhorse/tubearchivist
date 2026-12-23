@@ -9,6 +9,10 @@ from music.serializers import (
     MusicAddSerializer,
     MusicAlbumDetailSerializer,
     MusicAlbumSerializer,
+    MusicArtistDetailSerializer,
+    MusicArtistQuerySerializer,
+    MusicArtistSerializer,
+    MusicEditsSerializer,
     MusicListQuerySerializer,
     MusicListSerializer,
     MusicPreviewSerializer,
@@ -17,8 +21,10 @@ from music.serializers import (
     MusicUrlSerializer,
 )
 from music.src import present
+from music.src.catalog import artist_releases, find_artists
 from music.src.handoff import poll
 from music.src.lookup import add, preview
+from music.src.metadata import set_edits
 from music.src.settings import load
 from rest_framework.response import Response
 
@@ -86,7 +92,7 @@ class MusicListView(ApiBaseView):
 
 class MusicPreviewView(ApiBaseView):
     """resolves to /api/music/preview/
-    POST: what a link is and what of it was downloaded before
+    POST: what a link is and what of it you have already
     """
 
     permission_classes = [AdminOnly]
@@ -103,6 +109,74 @@ class MusicPreviewView(ApiBaseView):
             return Response(preview(serializer.validated_data["url"]))
         except ValueError as err:
             return _error(str(err))
+
+
+class MusicArtistsView(ApiBaseView):
+    """resolves to /api/music/artists/
+    GET: artists on YouTube Music with that name
+    """
+
+    permission_classes = [AdminOnly]
+
+    @extend_schema(
+        parameters=[MusicArtistQuerySerializer()],
+        responses={200: MusicArtistSerializer(many=True), 400: BAD_REQUEST},
+    )
+    def get(self, request):
+        """search YouTube Music, stores nothing"""
+        query = MusicArtistQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        try:
+            return Response(find_artists(query.validated_data["q"]))
+        except ValueError as err:
+            return _error(str(err))
+
+
+class MusicArtistView(ApiBaseView):
+    """resolves to /api/music/artists/<artist_id>/
+    GET: the albums, EPs and singles of an artist
+    """
+
+    permission_classes = [AdminOnly]
+
+    @extend_schema(
+        responses={200: MusicArtistDetailSerializer(), 400: BAD_REQUEST}
+    )
+    def get(self, request, artist_id):
+        """all releases, and which of them are in the record"""
+        # pylint: disable=unused-argument
+        try:
+            return Response(artist_releases(artist_id))
+        except ValueError as err:
+            return _error(str(err))
+
+
+class MusicEditsView(ApiBaseView):
+    """resolves to /api/music/<album_id>/edits/
+    PUT: change the metadata of an album that utunes doesn't have yet
+    """
+
+    permission_classes = [AdminOnly]
+
+    @extend_schema(
+        request=MusicEditsSerializer(),
+        responses={
+            200: MusicAlbumDetailSerializer(),
+            400: BAD_REQUEST,
+            404: NOT_FOUND,
+        },
+    )
+    def put(self, request, album_id):
+        """replaces all changes; what is left out is as YouTube has it"""
+        serializer = MusicEditsSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            album = set_edits(album_id, serializer.validated_data)
+        except MusicAlbum.DoesNotExist:
+            return _error("not in the record", 404)
+        except ValueError as err:
+            return _error(str(err))
+        return Response(present.album_dict(album))
 
 
 class MusicAlbumView(ApiBaseView):

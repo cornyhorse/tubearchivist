@@ -544,6 +544,7 @@ ALBUM_DOC_FIELDS = [
     "year",
     "cover_url",
     "track_total",
+    "edits",
     "status",
     "message",
     "token",
@@ -563,6 +564,8 @@ TRACK_DOC_FIELDS = [
     "downloaded_at",
     "landed_at",
     "landed_as",
+    "tags",
+    "edits",
 ]
 TIME_FIELDS = ["created_at", "downloaded_at", "landed_at"]
 

@@ -21,6 +21,9 @@ from music.models import (
     TrackStatus,
     new_token,
 )
+from music.src import metadata
+from music.src.errors import MusicError
+from music.src.library import look_up
 from music.src.links import MusicLink, parse_link
 
 JOB = "music_download"
@@ -28,13 +31,8 @@ CACHE_SECONDS = 600
 # utunes takes 1000 files per batch by default, and nobody reviews more
 MAX_TRACKS = 500
 TOPIC = " - Topic"
-VARIOUS = "Various Artists"
 # the channel of releases that YouTube has no artist channel for
 NO_ARTIST = "Release - Topic"
-
-
-class MusicError(ValueError):
-    """the request can't be done, the message says why"""
 
 
 def artist_name(name: str | None) -> str:
@@ -50,7 +48,7 @@ def _main_artist(tracks: list[dict]) -> str:
     if not names:
         return ""
     name, count = names.most_common(1)[0]
-    return name if count * 2 > len(tracks) else VARIOUS
+    return name if count * 2 > len(tracks) else metadata.VARIOUS
 
 
 def _track(entry: dict, position: int) -> dict:
@@ -144,16 +142,23 @@ def record_of(youtube_ids: list[str]) -> dict[str, MusicTrack]:
     return {row.youtube_id: row for row in rows}
 
 
-def preview(url: str) -> dict:
-    """what a link is, and which of its songs were downloaded before"""
+def _is_new(track: dict) -> bool:
+    """never downloaded, and not in the library from elsewhere"""
+    return not track["downloaded_at"] and not track["in_library"]
+
+
+def preview(url: str, ask_library: bool = True) -> dict:
+    """what a link is, and which of its songs are there already"""
     try:
         listing = read_link(parse_link(url))
     except (LookupError, ConnectionError) as err:
         raise MusicError(str(err)) from err
     had = record_of([t["youtube_id"] for t in listing["tracks"]])
+    owned = look_up(listing, ask_library)
     tracks = [
         {
             **track,
+            "in_library": track["youtube_id"] in owned["songs"],
             "downloaded_at": getattr(
                 had.get(track["youtube_id"]), "downloaded_at", None
             ),
@@ -167,10 +172,26 @@ def preview(url: str) -> dict:
     return {
         **listing,
         "tracks": tracks,
-        "new_count": sum(not t["downloaded_at"] for t in tracks),
+        "year": album.year if album else None,
+        "edits": metadata.edits_dict(album),
+        "library_albums": owned["albums"],
+        "library_error": owned["error"],
+        "new_count": sum(map(_is_new, tracks)),
         "album_id": album.pk if album else None,
         "in_progress": bool(album and album.status not in SETTLED),
     }
+
+
+def choose(
+    found: dict, again: bool = False, songs: list[str] | None = None
+) -> list[dict]:
+    """the songs of a preview to download"""
+    if songs is None:
+        return [t for t in found["tracks"] if again or _is_new(t)]
+    wanted = [t for t in found["tracks"] if t["youtube_id"] in songs]
+    if len(wanted) != len(set(songs)):
+        raise MusicError("YouTube lists other songs now, look it up again")
+    return wanted
 
 
 def queue_download(album: MusicAlbum, created_by: str) -> Job:
@@ -186,17 +207,26 @@ def queue_download(album: MusicAlbum, created_by: str) -> Job:
 
 
 def add(
-    url: str, again: bool = False, created_by: str = CreatedBy.USER
+    url: str,
+    again: bool = False,
+    songs: list[str] | None = None,
+    edits: dict | None = None,
+    created_by: str = CreatedBy.USER,
 ) -> MusicAlbum:
     """
     download an album, a playlist or a song
-    songs that were downloaded before are left out, unless again
+    songs that were downloaded before, or that the library has, are left out,
+    unless again
+    songs: exactly these youtube ids, as a person saw them in the preview.
+    Without it the library is asked again, and may answer differently
+    edits: metadata to use instead of YouTube's; None keeps what was changed
+    the last time
     """
-    found = preview(url)
-    wanted = [t for t in found["tracks"] if again or not t["downloaded_at"]]
+    found = preview(url, ask_library=songs is None)
+    wanted = choose(found, again, songs)
     if not wanted:
         raise MusicError(
-            "all of it was downloaded before; choose to download it again"
+            "you have all of it already; choose to download it again"
         )
 
     fields = {
@@ -229,6 +259,9 @@ def add(
                     "file_name": "",
                 },
             )
+        if edits is not None:
+            listed = [track["youtube_id"] for track in found["tracks"]]
+            metadata.store_edits(album, edits, listed)
     queue_download(album, created_by)
     return album
 

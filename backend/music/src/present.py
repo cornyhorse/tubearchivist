@@ -13,12 +13,17 @@ from jobs.src.engine import active_jobs
 from jobs.src.present import job_dict
 from music.models import AlbumStatus, MusicAlbum, TrackStatus, new_token
 from music.src.download import (
+    apply_edits,
     check_folder,
-    complete,
+    finished_folder,
     folder_name,
+    keep_tags,
     remove_copies,
+    show,
 )
-from music.src.lookup import JOB, MusicError, queue_download
+from music.src.errors import MusicError
+from music.src.lookup import JOB, queue_download
+from music.src.metadata import EDITABLE
 from music.src.settings import MusicSettings, load
 from music.src.utunes import UtunesClient, UtunesError
 
@@ -53,6 +58,11 @@ def test() -> dict:
     except UtunesError as err:
         return {"ok": False, "version": None, "error": str(err)}
     return {"ok": True, "version": answer["version"], "error": None}
+
+
+def state_of(album: MusicAlbum) -> str:
+    """where an album is"""
+    return _state(album, active_jobs(JOB, [str(album.pk)]))
 
 
 def _state(album: MusicAlbum, job) -> str:
@@ -110,6 +120,8 @@ def albums_dicts(albums: list[MusicAlbum]) -> list[dict]:
                 "cover_url": album.cover_url,
                 "state": state,
                 "message": album.message,
+                "edits": album.edits,
+                "editable": album.status in EDITABLE,
                 "actions": _allowed(state, held),
                 "track_count": count["total"],
                 "downloaded_count": count["downloaded"],
@@ -136,6 +148,8 @@ def album_dict(album: MusicAlbum) -> dict:
         "downloaded_at",
         "landed_at",
         "landed_as",
+        "tags",
+        "edits",
     )
     return {
         **albums_dicts([album])[0],
@@ -155,11 +169,15 @@ def find(query: str = "", open_only: bool = False):
             Q(title__icontains=word)
             | Q(artist__icontains=word)
             | Q(source_id=word)
+            | Q(edits__album__icontains=word)
+            | Q(edits__album_artist__icontains=word)
             | Q(
                 pk__in=MusicAlbum.objects.filter(
                     Q(tracks__title__icontains=word)
                     | Q(tracks__artist__icontains=word)
                     | Q(tracks__youtube_id=word)
+                    | Q(tracks__edits__title__icontains=word)
+                    | Q(tracks__edits__artists__icontains=word)
                 ).values("pk")
             )
         )
@@ -174,6 +192,8 @@ def apply_action(
     remove: delete TA's copies, the record stays
     MusicAlbum.DoesNotExist, or MusicError with the reason
     """
+    if action == "send":
+        _keep_tags(album_id)
     with transaction.atomic():
         album = MusicAlbum.objects.select_for_update().get(pk=album_id)
         if action not in albums_dicts([album])[0]["actions"]:
@@ -185,6 +205,15 @@ def apply_action(
     if action == "retry":
         queue_download(album, created_by)
     return album
+
+
+def _keep_tags(album_id: int) -> None:
+    """on its own: it has to last when the hand-over fails"""
+    album = MusicAlbum.objects.get(pk=album_id)
+    try:
+        keep_tags(album, finished_folder(album, load()))
+    except OSError as err:
+        raise MusicError(str(err)) from err
 
 
 def _new_handoff(album: MusicAlbum) -> None:
@@ -207,11 +236,11 @@ def _retry(album: MusicAlbum, config: MusicSettings) -> None:
 
 def _send(album: MusicAlbum, config: MusicSettings) -> None:
     """hand over what is there"""
-    old = config.handoff(folder_name(album))
+    folder = finished_folder(album, config)
+    apply_edits(album, folder)
     if album.status == AlbumStatus.RETURNED:
         _new_handoff(album)
-        os.replace(old, config.handoff(folder_name(album)))
-    complete(album, config)
+    show(album, config, folder)
 
 
 def _remove(album: MusicAlbum, config: MusicSettings) -> None:

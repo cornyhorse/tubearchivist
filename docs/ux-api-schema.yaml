@@ -1835,6 +1835,112 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
           description: not found
+  /api/music/{album_id}/edits/:
+    put:
+      operationId: music_edits_update
+      description: replaces all changes; what is left out is as YouTube has it
+      parameters:
+      - in: path
+        name: album_id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - music
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MusicEdits'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/MusicEdits'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/MusicEdits'
+      security:
+      - cookieAuth: []
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MusicAlbumDetail'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: bad request
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: not found
+  /api/music/artists/:
+    get:
+      operationId: music_artists_list
+      description: search YouTube Music, stores nothing
+      parameters:
+      - in: query
+        name: q
+        schema:
+          type: string
+          maxLength: 200
+          minLength: 1
+        description: name of an artist
+        required: true
+      tags:
+      - music
+      security:
+      - cookieAuth: []
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/MusicArtist'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: bad request
+  /api/music/artists/{artist_id}/:
+    get:
+      operationId: music_artists_retrieve
+      description: all releases, and which of them are in the record
+      parameters:
+      - in: path
+        name: artist_id
+        schema:
+          type: string
+        required: true
+      tags:
+      - music
+      security:
+      - cookieAuth: []
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MusicArtistDetail'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: bad request
   /api/music/check/:
     post:
       operationId: music_check_create
@@ -6538,10 +6644,20 @@ components:
         url:
           type: string
           maxLength: 500
+        edits:
+          allOf:
+          - $ref: '#/components/schemas/MusicEdits'
+          description: metadata to use instead of YouTube's
         again:
           type: boolean
           default: false
-          description: also the songs that were downloaded before
+          description: also the songs that you have already
+        songs:
+          type: array
+          items:
+            type: string
+          description: exactly these youtube ids of the preview, instead of again
+          maxItems: 1000
       required:
       - url
     MusicAlbum:
@@ -6567,6 +6683,11 @@ components:
           $ref: '#/components/schemas/MusicStateEnum'
         message:
           type: string
+        edits:
+          $ref: '#/components/schemas/MusicAlbumTags'
+        editable:
+          type: boolean
+          description: 'TA has the songs: the metadata can be changed here'
         actions:
           type: array
           items:
@@ -6597,6 +6718,8 @@ components:
       - cover_url
       - created_at
       - downloaded_count
+      - editable
+      - edits
       - id
       - job
       - kind
@@ -6632,6 +6755,11 @@ components:
           $ref: '#/components/schemas/MusicStateEnum'
         message:
           type: string
+        edits:
+          $ref: '#/components/schemas/MusicAlbumTags'
+        editable:
+          type: boolean
+          description: 'TA has the songs: the metadata can be changed here'
         actions:
           type: array
           items:
@@ -6666,6 +6794,8 @@ components:
       - cover_url
       - created_at
       - downloaded_count
+      - editable
+      - edits
       - id
       - job
       - kind
@@ -6679,6 +6809,71 @@ components:
       - tracks
       - utunes_url
       - year
+    MusicAlbumTags:
+      type: object
+      description: 'metadata of an album or a song; empty: as YouTube has it'
+      properties:
+        album:
+          type: string
+          maxLength: 300
+        album_artist:
+          type: string
+          maxLength: 300
+        year:
+          type: integer
+          maximum: 2999
+          minimum: 1000
+          nullable: true
+        genre:
+          type: string
+          maxLength: 100
+    MusicArtist:
+      type: object
+      description: an artist on YouTube Music
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        image_url:
+          type: string
+      required:
+      - id
+      - image_url
+      - name
+    MusicArtistDetail:
+      type: object
+      description: an artist with all releases
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        image_url:
+          type: string
+        releases:
+          type: array
+          items:
+            $ref: '#/components/schemas/MusicRelease'
+        library_error:
+          type: string
+          description: why the library couldn't be asked
+      required:
+      - id
+      - image_url
+      - library_error
+      - name
+      - releases
+    MusicEdits:
+      type: object
+      description: what a person changed of an album and its songs
+      properties:
+        album:
+          $ref: '#/components/schemas/MusicAlbumTags'
+        tracks:
+          type: array
+          items:
+            $ref: '#/components/schemas/MusicTrackEdit'
     MusicKindEnum:
       enum:
       - album
@@ -6689,6 +6884,24 @@ components:
         * `album` - album
         * `playlist` - playlist
         * `song` - song
+    MusicLibraryAlbum:
+      type: object
+      description: an album of the music library
+      properties:
+        title:
+          type: string
+        artist:
+          type: string
+        year:
+          type: integer
+          nullable: true
+        library:
+          type: string
+      required:
+      - artist
+      - library
+      - title
+      - year
     MusicList:
       type: object
       description: GET /api/music/ response
@@ -6734,9 +6947,25 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/MusicPreviewTrack'
+        year:
+          type: integer
+          nullable: true
+          description: known when it was downloaded before
+        edits:
+          allOf:
+          - $ref: '#/components/schemas/MusicEdits'
+          description: changed the last time
+        library_albums:
+          type: array
+          items:
+            $ref: '#/components/schemas/MusicLibraryAlbum'
+          description: where the library has it, or songs of it
+        library_error:
+          type: string
+          description: why the library couldn't be asked
         new_count:
           type: integer
-          description: songs that were never downloaded
+          description: songs that were never downloaded and aren't in the library
         album_id:
           type: integer
           nullable: true
@@ -6746,12 +6975,16 @@ components:
       - album_id
       - artist
       - cover_url
+      - edits
       - in_progress
       - kind
+      - library_albums
+      - library_error
       - new_count
       - source_id
       - title
       - tracks
+      - year
     MusicPreviewTrack:
       type: object
       description: a song of a link
@@ -6775,14 +7008,69 @@ components:
           type: string
           format: date-time
           nullable: true
+        in_library:
+          type: boolean
+          description: wherever it came from, as far as utunes knows
       required:
       - artist
       - downloaded_at
       - duration_seconds
+      - in_library
       - landed_at
       - position
       - title
       - youtube_id
+    MusicRelease:
+      type: object
+      description: an album, an EP or a single of an artist
+      properties:
+        source_id:
+          type: string
+          description: takes the place of a link
+        title:
+          type: string
+        type:
+          $ref: '#/components/schemas/MusicReleaseTypeEnum'
+        year:
+          type: integer
+          nullable: true
+        cover_url:
+          type: string
+        album_id:
+          type: integer
+          nullable: true
+          description: in the record
+        state:
+          nullable: true
+          oneOf:
+          - $ref: '#/components/schemas/MusicStateEnum'
+          - $ref: '#/components/schemas/NullEnum'
+        in_library:
+          type: boolean
+          description: wherever it came from, as far as utunes knows
+        library_songs:
+          type: integer
+          description: songs that the library has of it
+      required:
+      - album_id
+      - cover_url
+      - in_library
+      - library_songs
+      - source_id
+      - state
+      - title
+      - type
+      - year
+    MusicReleaseTypeEnum:
+      enum:
+      - album
+      - ep
+      - single
+      type: string
+      description: |-
+        * `album` - album
+        * `ep` - ep
+        * `single` - single
     MusicSetup:
       type: object
       description: GET /api/music/setup/ response
@@ -6876,16 +7164,61 @@ components:
           nullable: true
         landed_as:
           type: string
+        tags:
+          allOf:
+          - $ref: '#/components/schemas/MusicTrackTags'
+          description: as YouTube has them, empty before the download
+        edits:
+          $ref: '#/components/schemas/MusicTrackTags'
       required:
       - artist
       - downloaded_at
       - duration_seconds
+      - edits
       - landed_as
       - landed_at
       - message
       - position
       - status
+      - tags
       - title
+      - youtube_id
+    MusicTrackEdit:
+      type: object
+      description: what a person changed of a song
+      properties:
+        album:
+          type: string
+          maxLength: 300
+        album_artist:
+          type: string
+          maxLength: 300
+        year:
+          type: integer
+          maximum: 2999
+          minimum: 1000
+          nullable: true
+        genre:
+          type: string
+          maxLength: 100
+        title:
+          type: string
+          maxLength: 300
+        artists:
+          type: array
+          items:
+            type: string
+            maxLength: 300
+          maxItems: 30
+        track:
+          type: integer
+          maximum: 999
+          minimum: 1
+          nullable: true
+        youtube_id:
+          type: string
+          maxLength: 16
+      required:
       - youtube_id
     MusicTrackStatusEnum:
       enum:
@@ -6903,6 +7236,38 @@ components:
         * `landed` - Landed
         * `not_landed` - Not Landed
         * `removed` - Removed
+    MusicTrackTags:
+      type: object
+      description: metadata of a song; counts before that of the album
+      properties:
+        album:
+          type: string
+          maxLength: 300
+        album_artist:
+          type: string
+          maxLength: 300
+        year:
+          type: integer
+          maximum: 2999
+          minimum: 1000
+          nullable: true
+        genre:
+          type: string
+          maxLength: 100
+        title:
+          type: string
+          maxLength: 300
+        artists:
+          type: array
+          items:
+            type: string
+            maxLength: 300
+          maxItems: 30
+        track:
+          type: integer
+          maximum: 999
+          minimum: 1
+          nullable: true
     MusicUrl:
       type: object
       description: a link to an album, a playlist or a song

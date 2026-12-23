@@ -625,6 +625,57 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/music/{album_id}/edits/': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /** @description replaces all changes; what is left out is as YouTube has it */
+    put: operations['music_edits_update'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/music/artists/': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** @description search YouTube Music, stores nothing */
+    get: operations['music_artists_list'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/music/artists/{artist_id}/': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** @description all releases, and which of them are in the record */
+    get: operations['music_artists_retrieve'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/music/check/': {
     parameters: {
       query?: never;
@@ -2740,11 +2791,15 @@ export interface components {
     /** @description POST /api/music/ */
     MusicAdd: {
       url: string;
+      /** @description metadata to use instead of YouTube's */
+      edits?: components['schemas']['MusicEdits'];
       /**
-       * @description also the songs that were downloaded before
+       * @description also the songs that you have already
        * @default false
        */
       again: boolean;
+      /** @description exactly these youtube ids of the preview, instead of again */
+      songs?: string[];
     };
     /** @description an album, a playlist or a song, and how far it is */
     MusicAlbum: {
@@ -2757,6 +2812,9 @@ export interface components {
       cover_url: string;
       state: components['schemas']['MusicStateEnum'];
       message: string;
+      edits: components['schemas']['MusicAlbumTags'];
+      /** @description TA has the songs: the metadata can be changed here */
+      editable: boolean;
       actions: components['schemas']['MusicActionEnum'][];
       track_count: number;
       downloaded_count: number;
@@ -2779,6 +2837,9 @@ export interface components {
       cover_url: string;
       state: components['schemas']['MusicStateEnum'];
       message: string;
+      edits: components['schemas']['MusicAlbumTags'];
+      /** @description TA has the songs: the metadata can be changed here */
+      editable: boolean;
       actions: components['schemas']['MusicActionEnum'][];
       track_count: number;
       downloaded_count: number;
@@ -2791,6 +2852,33 @@ export interface components {
       landed_at: string | null;
       tracks: components['schemas']['MusicTrack'][];
     };
+    /** @description metadata of an album or a song; empty: as YouTube has it */
+    MusicAlbumTags: {
+      album?: string;
+      album_artist?: string;
+      year?: number | null;
+      genre?: string;
+    };
+    /** @description an artist on YouTube Music */
+    MusicArtist: {
+      id: string;
+      name: string;
+      image_url: string;
+    };
+    /** @description an artist with all releases */
+    MusicArtistDetail: {
+      id: string;
+      name: string;
+      image_url: string;
+      releases: components['schemas']['MusicRelease'][];
+      /** @description why the library couldn't be asked */
+      library_error: string;
+    };
+    /** @description what a person changed of an album and its songs */
+    MusicEdits: {
+      album?: components['schemas']['MusicAlbumTags'];
+      tracks?: components['schemas']['MusicTrackEdit'][];
+    };
     /**
      * @description * `album` - album
      *     * `playlist` - playlist
@@ -2798,6 +2886,13 @@ export interface components {
      * @enum {string}
      */
     MusicKindEnum: 'album' | 'playlist' | 'song';
+    /** @description an album of the music library */
+    MusicLibraryAlbum: {
+      title: string;
+      artist: string;
+      year: number | null;
+      library: string;
+    };
     /** @description GET /api/music/ response */
     MusicList: {
       data: components['schemas']['MusicAlbum'][];
@@ -2817,7 +2912,15 @@ export interface components {
       artist: string;
       cover_url: string;
       tracks: components['schemas']['MusicPreviewTrack'][];
-      /** @description songs that were never downloaded */
+      /** @description known when it was downloaded before */
+      year: number | null;
+      /** @description changed the last time */
+      edits: components['schemas']['MusicEdits'];
+      /** @description where the library has it, or songs of it */
+      library_albums: components['schemas']['MusicLibraryAlbum'][];
+      /** @description why the library couldn't be asked */
+      library_error: string;
+      /** @description songs that were never downloaded and aren't in the library */
       new_count: number;
       album_id: number | null;
       in_progress: boolean;
@@ -2833,7 +2936,32 @@ export interface components {
       downloaded_at: string | null;
       /** Format: date-time */
       landed_at: string | null;
+      /** @description wherever it came from, as far as utunes knows */
+      in_library: boolean;
     };
+    /** @description an album, an EP or a single of an artist */
+    MusicRelease: {
+      /** @description takes the place of a link */
+      source_id: string;
+      title: string;
+      type: components['schemas']['MusicReleaseTypeEnum'];
+      year: number | null;
+      cover_url: string;
+      /** @description in the record */
+      album_id: number | null;
+      state: (components['schemas']['MusicStateEnum'] | components['schemas']['NullEnum']) | null;
+      /** @description wherever it came from, as far as utunes knows */
+      in_library: boolean;
+      /** @description songs that the library has of it */
+      library_songs: number;
+    };
+    /**
+     * @description * `album` - album
+     *     * `ep` - ep
+     *     * `single` - single
+     * @enum {string}
+     */
+    MusicReleaseTypeEnum: 'album' | 'ep' | 'single';
     /** @description GET /api/music/setup/ response */
     MusicSetup: {
       ready: boolean;
@@ -2886,6 +3014,20 @@ export interface components {
       /** Format: date-time */
       landed_at: string | null;
       landed_as: string;
+      /** @description as YouTube has them, empty before the download */
+      tags: components['schemas']['MusicTrackTags'];
+      edits: components['schemas']['MusicTrackTags'];
+    };
+    /** @description what a person changed of a song */
+    MusicTrackEdit: {
+      album?: string;
+      album_artist?: string;
+      year?: number | null;
+      genre?: string;
+      title?: string;
+      artists?: string[];
+      track?: number | null;
+      youtube_id: string;
     };
     /**
      * @description * `wanted` - Wanted
@@ -2897,6 +3039,16 @@ export interface components {
      * @enum {string}
      */
     MusicTrackStatusEnum: 'wanted' | 'downloaded' | 'failed' | 'landed' | 'not_landed' | 'removed';
+    /** @description metadata of a song; counts before that of the album */
+    MusicTrackTags: {
+      album?: string;
+      album_artist?: string;
+      year?: number | null;
+      genre?: string;
+      title?: string;
+      artists?: string[];
+      track?: number | null;
+    };
     /** @description a link to an album, a playlist or a song */
     MusicUrl: {
       url: string;
@@ -5703,6 +5855,112 @@ export interface operations {
       };
       /** @description not found */
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  music_edits_update: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        album_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: {
+      content: {
+        'application/json': components['schemas']['MusicEdits'];
+        'application/x-www-form-urlencoded': components['schemas']['MusicEdits'];
+        'multipart/form-data': components['schemas']['MusicEdits'];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MusicAlbumDetail'];
+        };
+      };
+      /** @description bad request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  music_artists_list: {
+    parameters: {
+      query: {
+        /** @description name of an artist */
+        q: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MusicArtist'][];
+        };
+      };
+      /** @description bad request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  music_artists_retrieve: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        artist_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MusicArtistDetail'];
+        };
+      };
+      /** @description bad request */
+      400: {
         headers: {
           [name: string]: unknown;
         };

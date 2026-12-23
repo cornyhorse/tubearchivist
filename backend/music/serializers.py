@@ -4,6 +4,7 @@
 
 from jobs.serializers import JobSerializer
 from music.models import TrackStatus
+from music.src.catalog import TYPES
 from music.src.present import ACTIONS, STATES
 from rest_framework import serializers
 
@@ -16,13 +17,87 @@ class MusicUrlSerializer(serializers.Serializer):
     url = serializers.CharField(max_length=500)
 
 
+class NoOtherFields(serializers.Serializer):
+    """a field that doesn't exist is a mistake, not nothing"""
+
+    # pylint: disable=abstract-method
+
+    def to_internal_value(self, data):
+        """say which one it is"""
+        if isinstance(data, dict):
+            if other := sorted(data.keys() - self.fields.keys()):
+                raise serializers.ValidationError(
+                    {str(key): ["there is no such field"] for key in other}
+                )
+        return super().to_internal_value(data)
+
+
+class MusicAlbumTagsSerializer(NoOtherFields):
+    """metadata of an album or a song; empty: as YouTube has it"""
+
+    album = serializers.CharField(
+        required=False, allow_blank=True, max_length=300
+    )
+    album_artist = serializers.CharField(
+        required=False, allow_blank=True, max_length=300
+    )
+    year = serializers.IntegerField(
+        required=False, allow_null=True, min_value=1000, max_value=2999
+    )
+    genre = serializers.CharField(
+        required=False, allow_blank=True, max_length=100
+    )
+
+
+class MusicTrackTagsSerializer(MusicAlbumTagsSerializer):
+    """metadata of a song; counts before that of the album"""
+
+    title = serializers.CharField(
+        required=False, allow_blank=True, max_length=300
+    )
+    artists = serializers.ListField(
+        child=serializers.CharField(max_length=300),
+        required=False,
+        max_length=30,
+    )
+    track = serializers.IntegerField(
+        required=False, allow_null=True, min_value=1, max_value=999
+    )
+
+
+class MusicTrackEditSerializer(MusicTrackTagsSerializer):
+    """what a person changed of a song"""
+
+    youtube_id = serializers.CharField(max_length=16)
+
+
+class MusicEditsSerializer(NoOtherFields):
+    """what a person changed of an album and its songs"""
+
+    album = MusicAlbumTagsSerializer(required=False)
+    tracks = MusicTrackEditSerializer(many=True, required=False)
+
+
 class MusicAddSerializer(MusicUrlSerializer):
     """POST /api/music/"""
+
+    edits = MusicEditsSerializer(
+        required=False,
+        help_text="metadata to use instead of YouTube's",
+    )
 
     again = serializers.BooleanField(
         required=False,
         default=False,
-        help_text="also the songs that were downloaded before",
+        help_text="also the songs that you have already",
+    )
+
+    songs = serializers.ListField(
+        child=serializers.CharField(),
+        required=False,
+        allow_empty=False,
+        max_length=1000,
+        help_text="exactly these youtube ids of the preview, instead of again",
     )
 
 
@@ -41,6 +116,49 @@ class MusicListQuerySerializer(serializers.Serializer):
     page = serializers.IntegerField(required=False)
 
 
+class MusicArtistQuerySerializer(serializers.Serializer):
+    """GET /api/music/artists/"""
+
+    q = serializers.CharField(max_length=200, help_text="name of an artist")
+
+
+class MusicArtistSerializer(serializers.Serializer):
+    """an artist on YouTube Music"""
+
+    id = serializers.CharField()
+    name = serializers.CharField()
+    image_url = serializers.CharField(allow_blank=True)
+
+
+class MusicReleaseSerializer(serializers.Serializer):
+    """an album, an EP or a single of an artist"""
+
+    source_id = serializers.CharField(help_text="takes the place of a link")
+    title = serializers.CharField()
+    type = serializers.ChoiceField(choices=TYPES)
+    year = serializers.IntegerField(allow_null=True)
+    cover_url = serializers.CharField(allow_blank=True)
+    album_id = serializers.IntegerField(
+        allow_null=True, help_text="in the record"
+    )
+    state = serializers.ChoiceField(choices=STATES, allow_null=True)
+    in_library = serializers.BooleanField(
+        help_text="wherever it came from, as far as utunes knows"
+    )
+    library_songs = serializers.IntegerField(
+        help_text="songs that the library has of it"
+    )
+
+
+class MusicArtistDetailSerializer(MusicArtistSerializer):
+    """an artist with all releases"""
+
+    releases = MusicReleaseSerializer(many=True)
+    library_error = serializers.CharField(
+        allow_blank=True, help_text="why the library couldn't be asked"
+    )
+
+
 class MusicPreviewTrackSerializer(serializers.Serializer):
     """a song of a link"""
 
@@ -51,6 +169,18 @@ class MusicPreviewTrackSerializer(serializers.Serializer):
     duration_seconds = serializers.IntegerField(allow_null=True)
     downloaded_at = serializers.DateTimeField(allow_null=True)
     landed_at = serializers.DateTimeField(allow_null=True)
+    in_library = serializers.BooleanField(
+        help_text="wherever it came from, as far as utunes knows"
+    )
+
+
+class MusicLibraryAlbumSerializer(serializers.Serializer):
+    """an album of the music library"""
+
+    title = serializers.CharField()
+    artist = serializers.CharField(allow_blank=True)
+    year = serializers.IntegerField(allow_null=True)
+    library = serializers.CharField(allow_blank=True)
 
 
 class MusicPreviewSerializer(serializers.Serializer):
@@ -62,8 +192,18 @@ class MusicPreviewSerializer(serializers.Serializer):
     artist = serializers.CharField(allow_blank=True)
     cover_url = serializers.CharField(allow_blank=True)
     tracks = MusicPreviewTrackSerializer(many=True)
+    year = serializers.IntegerField(
+        allow_null=True, help_text="known when it was downloaded before"
+    )
+    edits = MusicEditsSerializer(help_text="changed the last time")
+    library_albums = MusicLibraryAlbumSerializer(
+        many=True, help_text="where the library has it, or songs of it"
+    )
+    library_error = serializers.CharField(
+        allow_blank=True, help_text="why the library couldn't be asked"
+    )
     new_count = serializers.IntegerField(
-        help_text="songs that were never downloaded"
+        help_text="songs that were never downloaded and aren't in the library"
     )
     album_id = serializers.IntegerField(allow_null=True)
     in_progress = serializers.BooleanField()
@@ -81,6 +221,10 @@ class MusicAlbumSerializer(serializers.Serializer):
     cover_url = serializers.CharField(allow_blank=True)
     state = serializers.ChoiceField(choices=STATES)
     message = serializers.CharField(allow_blank=True)
+    edits = MusicAlbumTagsSerializer()
+    editable = serializers.BooleanField(
+        help_text="TA has the songs: the metadata can be changed here"
+    )
     actions = serializers.ListField(
         child=serializers.ChoiceField(choices=ACTIONS)
     )
@@ -106,6 +250,10 @@ class MusicTrackSerializer(serializers.Serializer):
     downloaded_at = serializers.DateTimeField(allow_null=True)
     landed_at = serializers.DateTimeField(allow_null=True)
     landed_as = serializers.CharField(allow_blank=True)
+    tags = MusicTrackTagsSerializer(
+        help_text="as YouTube has them, empty before the download"
+    )
+    edits = MusicTrackTagsSerializer()
 
 
 class MusicAlbumDetailSerializer(MusicAlbumSerializer):

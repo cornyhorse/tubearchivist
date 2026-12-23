@@ -5,6 +5,7 @@ Functionality:
   UI, REST and MCP behave the same
 """
 
+import json
 from datetime import timedelta
 
 from channel.models import Channel, EmbyShow
@@ -31,7 +32,11 @@ from jobs.src.handlers import request_emby_write
 from jobs.src.present import filter_jobs, jobs_dicts, summary
 from jobs.src.schedules import schedule_dicts
 from mediaserver.src.jobs import manual_notify
+from music.serializers import MusicEditsSerializer
+from music.src.catalog import artist_releases, find_artists
 from music.src.lookup import add as add_album
+from music.src.lookup import choose as choose_songs
+from music.src.lookup import preview as preview_music
 from music.src.present import album_dict, albums_dicts, find
 from music.src.settings import load as music_settings
 from playlist.models import Playlist
@@ -458,13 +463,44 @@ def add_music(args: dict) -> dict:
     config = music_settings()
     if not config.ready:
         raise ToolError(f"music isn't set up: {', '.join(config.missing)}")
+    edits = None
+    if args.get("metadata") is not None:
+        serializer = MusicEditsSerializer(data=args["metadata"])
+        if not serializer.is_valid():
+            raise ToolError(f"metadata: {json.dumps(serializer.errors)}")
+        edits = serializer.validated_data
     try:
+        found = preview_music(args["url"])
+        wanted = choose_songs(found, again=bool(args.get("again")))
+        ids = [track["youtube_id"] for track in wanted]
         album = add_album(
-            args["url"], again=bool(args.get("again")), created_by=AGENT
+            args["url"], songs=ids, edits=edits, created_by=AGENT
         )
     except ValueError as err:
         raise ToolError(str(err)) from err
-    return album_dict(album)
+    return {
+        **album_dict(album),
+        "left_out": [
+            {
+                key: track[key]
+                for key in ("title", "downloaded_at", "in_library")
+            }
+            for track in found["tracks"]
+            if track["youtube_id"] not in ids
+        ],
+        "library_albums": found["library_albums"],
+        "library_error": found["library_error"],
+    }
+
+
+def find_music_artist(args: dict) -> dict:
+    """artists on YouTube Music, or the releases of one of them"""
+    try:
+        if args.get("artist_id"):
+            return artist_releases(args["artist_id"])
+        return {"artists": find_artists(args.get("artist") or "")}
+    except ValueError as err:
+        raise ToolError(str(err)) from err
 
 
 def search_music(args: dict) -> dict:
@@ -747,14 +783,42 @@ TOOLS = [
         "Add music",
         "Download the audio of an album, a playlist or a song from YouTube "
         "Music and hand it to utunes, where a person reviews it and lands "
-        "it in the music library. Songs that were downloaded before are "
-        "left out unless again is true.",
+        "it in the music library. Songs that were downloaded before, or "
+        "that the library has, are left out unless again is true. "
+        "metadata replaces what YouTube says: album {album, album_artist, "
+        "year, genre} for all songs, tracks [{youtube_id, title, "
+        "artists, track, ...}] for single ones.",
         {
-            "url": {"type": "string"},
+            "url": {
+                "type": "string",
+                "description": "a link, or a source_id of find_music_artist",
+            },
             "again": {"type": "boolean", "default": False},
+            "metadata": {
+                "type": "object",
+                "properties": {
+                    "album": {"type": "object"},
+                    "tracks": {"type": "array", "items": {"type": "object"}},
+                },
+            },
         },
         add_music,
         required=["url"],
+        open_world=True,
+    ),
+    _tool(
+        "find_music_artist",
+        "Find music by artist",
+        "Search YouTube Music for artists by name; with the id of one of "
+        "them, list their albums, EPs and singles, which of them were "
+        "downloaded before (state) and which are in the music library, "
+        "wherever they came from (in_library).",
+        {
+            "artist": {"type": "string"},
+            "artist_id": {"type": "string"},
+        },
+        find_music_artist,
+        read_only=True,
         open_world=True,
     ),
     _tool(
