@@ -225,11 +225,11 @@ describe('searching for an artist', () => {
     open();
     await search('miles');
     fireEvent.click(await screen.findByRole('button', { name: 'Miles Davis' }));
-    expect(await screen.findByRole('button', { name: /^Record 48/ })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /^Record 49/ })).toBeNull();
+    expect(await screen.findByText('Record 48')).toBeTruthy();
+    expect(screen.queryByText('Record 49')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
-    expect(screen.getByRole('button', { name: /^Record 49/ })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: /^Record 9/ }));
+    expect(screen.getByText('Record 49')).toBeTruthy();
+    fireEvent.click(screen.getByText('Record 9'));
     const dialog = await screen.findByRole('dialog');
     fireEvent.click(await within(dialog).findByRole('button', { name: 'Download 1 song' }));
     expect(await screen.findByText('Downloading Record 9.')).toBeTruthy();
@@ -237,6 +237,11 @@ describe('searching for an artist', () => {
       'OLAK5uy_9',
       'OLAK5uy_9',
     ]);
+    // the year that the list showed is written
+    expect((posts()[1].body as { edits: object }).edits).toEqual({
+      album: { year: 1959 },
+      tracks: [],
+    });
     // there may be more to choose
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.getByRole('heading', { name: 'Miles Davis' })).toBeTruthy();
@@ -252,8 +257,8 @@ describe('searching for an artist', () => {
     fireEvent.click(screen.getByRole('tab', { name: /Albums/ }));
     const filter = screen.getByRole('searchbox', { name: /Filter the releases/ });
     fireEvent.change(filter, { target: { value: '1977' } });
-    await waitFor(() => expect(screen.queryByRole('button', { name: /^Record 1 / })).toBeNull());
-    expect(screen.getByRole('button', { name: /^Record 27/ })).toBeTruthy();
+    await waitFor(() => expect(screen.queryByText('Record 1')).toBeNull());
+    expect(screen.getByText('Record 27')).toBeTruthy();
     fireEvent.change(filter, { target: { value: 'zzz' } });
     expect(await screen.findByText('Nothing matches.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /Other artists/ }));
@@ -268,7 +273,7 @@ describe('searching for an artist', () => {
     open();
     await search('new');
     fireEvent.click(await screen.findByRole('button', { name: 'Miles Davis' }));
-    fireEvent.click(await screen.findByRole('button', { name: /^Record 1/ }));
+    fireEvent.click(await screen.findByText('Record 1'));
     const dialog = await screen.findByRole('dialog');
     expect((await within(dialog).findByRole('alert')).textContent).toContain('boom');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
@@ -317,10 +322,7 @@ describe('metadata', () => {
       preview({
         edits: {
           album: { genre: 'Jazz' },
-          tracks: [
-            { youtube_id: 'song2', artists: ['A', 'B'], genre: 'Blues' },
-            { youtube_id: 'gone', title: 'x' },
-          ],
+          tracks: [{ youtube_id: 'song2', artists: ['A', 'B'], genre: 'Blues' }],
         },
       }),
     ];
@@ -347,18 +349,33 @@ describe('metadata', () => {
       url: URL_TEXT,
       again: false,
       edits: {
-        album: { year: 1997, genre: 'Jazz' },
+        // what is typed counts, also when the listing says the same
+        album: { year: 1997, genre: 'Jazz', album_artist: 'Miles Davis' },
         tracks: [
+          { youtube_id: 'song2', artists: ['A', 'B'], genre: 'Blues' },
           {
             youtube_id: 'song1',
             title: 'So What (Take 2)',
             artists: ['Miles Davis', 'Bill Evans'],
             track: 7,
           },
-          { youtube_id: 'song2', artists: ['A', 'B'], genre: 'Blues' },
         ],
       },
     });
+  });
+
+  it('keeps earlier changes that are the same as the listing', async () => {
+    const edits = {
+      album: { album: 'Kind Of Blue' },
+      tracks: [{ youtube_id: 'song1', title: 'Song 1', artists: ['Miles Davis'], track: 1 }],
+    };
+    answers['POST /api/music/preview/'] = [200, preview({ edits })];
+    answers['POST /api/music/'] = [201, album()];
+    open();
+    await lookUp();
+    fireEvent.click(await screen.findByRole('button', { name: 'Download 1 song' }));
+    await screen.findByText('Downloading Kind Of Blue.');
+    expect((posts()[1].body as { edits: object }).edits).toEqual(edits);
   });
 
   it('makes an album of a playlist, and has one set of fields for a song', async () => {
@@ -389,7 +406,7 @@ describe('metadata', () => {
         tags: { title: 'So What', artists: ['Miles', 'Bill'], album: 'Kind Of Blue', track: 1 },
         edits: { title: 'So What!' },
       }),
-      track(2, { status: 'failed', message: '', landed_as: '' }),
+      track(2, { status: 'landed', message: '', landed_as: '' }),
     ];
     answers['GET /api/music/'] = list([album(row)]);
     answers['GET /api/music/1/'] = [200, album({ ...row, tracks: songs })];
@@ -399,17 +416,25 @@ describe('metadata', () => {
     const dialog = await screen.findByRole('dialog');
     expect(await within(dialog).findByText('So What!')).toBeTruthy();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Edit metadata' }));
-    type('Title of song 1', '');
+    // there is only one left to change
+    expect(screen.queryByLabelText('Title of song 2')).toBeNull();
+    type('Title', '');
     type('Genre', 'Jazz');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     expect((await within(dialog).findByRole('alert')).textContent).toContain('boom');
-    answers['PUT /api/music/1/edits/'] = [200, album({ tracks: songs })];
+    answers['PUT /api/music/1/edits/'] = [
+      200,
+      album({ ...row, edits: { genre: 'Jazz' }, tracks: songs }),
+    ];
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     fireEvent.click(await within(dialog).findByRole('button', { name: 'Edit metadata' }));
     expect(sent.filter(item => item.call.startsWith('PUT'))[1].body).toEqual({
       album: { album: 'Blue', album_artist: 'Miles', year: 1960, genre: 'Jazz' },
       tracks: [],
     });
+    // the form begins with what was saved, not with what was loaded before
+    expect((screen.getByLabelText('Genre') as HTMLInputElement).value).toBe('Jazz');
+    expect((screen.getByLabelText('Album') as HTMLInputElement).value).toBe('Kind Of Blue');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(within(dialog).queryByRole('button', { name: 'Save' })).toBeNull();
   });

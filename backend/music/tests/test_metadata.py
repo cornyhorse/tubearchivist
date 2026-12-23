@@ -246,16 +246,112 @@ def test_file_is_damaged(youtube, fake_utunes, music_dir):
     assert first.name in [f.name for f in music_dir.glob("*/*.m4a")]
 
 
+def back_from_utunes(fake_utunes) -> MusicAlbum:
+    """an album that was discarded there"""
+    album = add(URL)
+    run_job()
+    fake_utunes.batches[1]["status"] = "discarded"
+    handoff.poll()
+    album.refresh_from_db()
+    return album
+
+
+def test_record_cant_be_saved(youtube, fake_utunes, music_dir, monkeypatch):
+    """after the rename; the folder gets the name back that is known"""
+    album = back_from_utunes(fake_utunes)
+    normal = MusicAlbum.save
+
+    def fail(self, *args, **kwargs):
+        if self.status == AlbumStatus.READY:
+            raise OSError("no space")
+        return normal(self, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(MusicAlbum, "save", fail)
+        with pytest.raises(MusicError, match="no space"):
+            present.apply_action(album.pk, "send")
+    (folder,) = music_dir.iterdir()
+    assert album.token in folder.name
+    present.apply_action(album.pk, "send")
+    album.refresh_from_db()
+    (folder,) = music_dir.iterdir()
+    assert album.token in folder.name
+
+
+def test_undone_after_a_failure(youtube, fake_utunes, music_dir):
+    """the first song was changed already; YouTube's tags are kept before"""
+    album = back_from_utunes(fake_utunes)
+    MusicTrack.objects.update(tags={})
+    set_edits(album.pk, {"album": {"album": "Other"}})
+    (folder,) = music_dir.iterdir()
+    last = sorted(folder.glob("*.m4a"))[-1]
+    normal = download.change_tags
+
+    def fail(path, tags):
+        if path == last:
+            raise download.MutagenError("no answer")
+        normal(path, tags)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(download, "change_tags", fail)
+        with pytest.raises(MusicError, match="Title 2: no answer"):
+            present.apply_action(album.pk, "send")
+    assert tags_of(music_dir, SONGS[0])["album"] == ["Other"]
+    set_edits(album.pk, {})
+    present.apply_action(album.pk, "send")
+    for youtube_id in SONGS[:2]:
+        assert tags_of(music_dir, youtube_id)["album"] == ["Kind Of Blue"]
+
+
+def test_old_song_cant_be_read(youtube, fake_utunes, music_dir):
+    """one is damaged, one is gone; only the damaged one is in the way"""
+    album = back_from_utunes(fake_utunes)
+    MusicTrack.objects.update(tags={})
+    (folder,) = music_dir.iterdir()
+    first, second = sorted(folder.glob("*.m4a"))
+    second.unlink()
+    good = first.read_bytes()
+    first.write_bytes(b"no music")
+    with pytest.raises(MusicError, match="Title 1"):
+        present.apply_action(album.pk, "send")
+    first.write_bytes(good)
+    present.apply_action(album.pk, "send")
+    assert MusicTrack.objects.get(youtube_id=SONGS[0]).tags["year"] == 1959
+
+
+def test_stopped_while_writing(youtube, fake_utunes, music_dir, monkeypatch):
+    """there is only one copy of a song: it is replaced, never changed"""
+    album = back_from_utunes(fake_utunes)
+    set_edits(album.pk, EDITS)
+    (folder,) = music_dir.iterdir()
+    before = {f.name: f.read_bytes() for f in folder.iterdir()}
+
+    def fail(self, *_args, **_kwargs):
+        with open(self.filename, "wb") as file:
+            file.write(b"half")
+        raise OSError("disk full")
+
+    monkeypatch.setattr(MP4, "save", fail)
+    with pytest.raises(MusicError, match="disk full"):
+        present.apply_action(album.pk, "send")
+    assert before == {f.name: f.read_bytes() for f in folder.iterdir()}
+
+
 def test_not_metadata(youtube, music_dir, admin_client):
     for edits in (
         {"album": {"year": 12}},
         {"tracks": [{"title": "no id"}]},
         {"tracks": [{"youtube_id": SONGS[0], "track": 0}]},
+        {"tracks": [{"youtube_id": "no-such-song", "title": "x"}]},
+        {"album": {"titel": "x"}},
+        {"songs": []},
+        ["album"],
     ):
         bad = admin_client.post(
             "/api/music/", {"url": ALBUM, "edits": edits}, format="json"
         )
         assert bad.status_code == 400
+    assert not MusicAlbum.objects.exists()
     gone = admin_client.put("/api/music/99/edits/", {}, format="json")
     assert gone.status_code == 404
 
@@ -269,12 +365,15 @@ def test_stopped_before_the_status_was_saved(
 
     def crash(self, *args, **kwargs):
         if self.status == AlbumStatus.READY:
-            raise OSError("stopped")
+            # nothing can put the name back when the container stops
+            patch.setattr(download.os, "replace", lambda *_: None)
+            raise SystemExit
         return normal(self, *args, **kwargs)
 
     with monkeypatch.context() as patch:
         patch.setattr(MusicAlbum, "save", crash)
-        run_job()
+        with pytest.raises(SystemExit):
+            run_job()
     assert len(list(music_dir.glob("[!.]*/*.m4a"))) == 2
     set_edits(album.pk, EDITS)
     album.refresh_from_db()

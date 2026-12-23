@@ -73,7 +73,8 @@ const ArtistReleases = ({ id, onAdded, onBack }: ArtistReleasesProps) => {
 
   return (
     <div className="ux-music-artist">
-      <button type="button" className="ux-link-button" onClick={onBack}>
+      {/* the button that was pressed is gone, the keyboard goes on from here */}
+      <button type="button" className="ux-link-button" onClick={onBack} autoFocus>
         ← Other artists
       </button>
       <LoadError error={error} retry={reload} />

@@ -15,9 +15,11 @@ from music.models import AlbumStatus, MusicAlbum, TrackStatus, new_token
 from music.src.download import (
     apply_edits,
     check_folder,
-    complete,
+    finished_folder,
     folder_name,
+    keep_tags,
     remove_copies,
+    show,
 )
 from music.src.errors import MusicError
 from music.src.lookup import JOB, queue_download
@@ -190,6 +192,8 @@ def apply_action(
     remove: delete TA's copies, the record stays
     MusicAlbum.DoesNotExist, or MusicError with the reason
     """
+    if action == "send":
+        _keep_tags(album_id)
     with transaction.atomic():
         album = MusicAlbum.objects.select_for_update().get(pk=album_id)
         if action not in albums_dicts([album])[0]["actions"]:
@@ -201,6 +205,15 @@ def apply_action(
     if action == "retry":
         queue_download(album, created_by)
     return album
+
+
+def _keep_tags(album_id: int) -> None:
+    """on its own: it has to last when the hand-over fails"""
+    album = MusicAlbum.objects.get(pk=album_id)
+    try:
+        keep_tags(album, finished_folder(album, load()))
+    except OSError as err:
+        raise MusicError(str(err)) from err
 
 
 def _new_handoff(album: MusicAlbum) -> None:
@@ -223,13 +236,11 @@ def _retry(album: MusicAlbum, config: MusicSettings) -> None:
 
 def _send(album: MusicAlbum, config: MusicSettings) -> None:
     """hand over what is there"""
-    old = config.handoff(folder_name(album))
+    folder = finished_folder(album, config)
+    apply_edits(album, folder)
     if album.status == AlbumStatus.RETURNED:
-        # first what can fail: the folder has to keep a token that is known
-        apply_edits(album, old)
         _new_handoff(album)
-        os.replace(old, config.handoff(folder_name(album)))
-    complete(album, config)
+    show(album, config, folder)
 
 
 def _remove(album: MusicAlbum, config: MusicSettings) -> None:

@@ -21,6 +21,8 @@ from ytmusicapi.exceptions import YTMusicError
 
 ARTIST_ID = re.compile(r"(MPLA)?UC[\w-]{22}")
 MAX_ARTISTS = 12
+# an album can have the name of its single: this many songs at most
+MOST_SONGS = {"single": 3, "ep": 8}
 # as YouTube Music calls them, by the section of the artist's page
 SECTIONS = {"albums": "album", "singles": "single"}
 TYPES = ["album", "ep", "single"]
@@ -39,7 +41,7 @@ def _ask(key: str, question: Callable[[YTMusic], list | dict]):
         raise MusicError(f"can't reach YouTube Music: {reason}") from err
     except YTMusicError as err:
         raise MusicError(f"YouTube Music: {err}") from err
-    except (LookupError, TypeError, ValueError) as err:
+    except (AttributeError, LookupError, TypeError, ValueError) as err:
         # its pages have no fixed form
         raise MusicError(
             "YouTube Music gave an answer that TA can't read"
@@ -83,7 +85,7 @@ def _release(item: dict, section: str) -> dict | None:
         or ""
     )
     try:
-        if parse_link(source_id).kind != "album":
+        if parse_link(source_id).kind != "album" or not item.get("title"):
             return None
     except ValueError:
         return None
@@ -135,16 +137,21 @@ def artist_releases(artist_id: str) -> dict:
         )
     }
     # YouTube doesn't always say the id that the record has
+    named = MusicAlbum.objects.filter(
+        kind="album", artist__iexact=artist["name"]
+    )
     by_title = {
-        album.title.casefold(): album
-        for album in MusicAlbum.objects.filter(
-            kind="album", artist__iexact=artist["name"]
-        )
+        (kind, album.title.casefold()): album
+        for album in named
+        for kind, most in MOST_SONGS.items()
+        if album.track_total <= most
     }
     for release in releases:
         album = by_id.get(release["source_id"])
         if not album and release["source_id"].startswith("MPREb_"):
-            album = by_title.get(release["title"].casefold())
+            album = by_title.get(
+                (release["type"], release["title"].casefold())
+            )
         release["album_id"] = album.pk if album else None
         release["state"] = state_of(album) if album else None
     return artist

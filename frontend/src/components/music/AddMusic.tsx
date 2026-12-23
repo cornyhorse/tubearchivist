@@ -76,7 +76,7 @@ const AddMusic = ({ onAdded }: AddMusicProps) => {
             type="text"
             className="ux-wide-input"
             placeholder="Artist or link"
-            maxLength={200}
+            maxLength={500}
             value={text}
             onChange={event => change(event.target.value)}
           />

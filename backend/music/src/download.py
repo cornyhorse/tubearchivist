@@ -278,6 +278,23 @@ class AlbumDownloader:
             os.chown(path, uid, gid)
 
 
+def keep_tags(album: MusicAlbum, folder: Path) -> None:
+    """
+    read what YouTube says of songs that were downloaded before TA kept it.
+    Commit this before the files are changed: after that they don't tell
+    """
+    songs = album.tracks.filter(status=TrackStatus.DOWNLOADED, tags={})
+    for track in songs:
+        path = folder / track.file_name
+        if not path.is_file():
+            continue
+        try:
+            tags = read_tags(path)
+        except MutagenError as err:
+            raise OSError(f"{track.title}: {err}") from err
+        songs.filter(pk=track.pk).update(tags=tags)
+
+
 def apply_edits(album: MusicAlbum, folder: Path) -> None:
     """write what a person changed into the songs; safe to repeat"""
     for track in album.tracks.filter(status=TrackStatus.DOWNLOADED):
@@ -285,31 +302,46 @@ def apply_edits(album: MusicAlbum, folder: Path) -> None:
         if not path.is_file():
             continue
         try:
-            if not track.tags:
-                # downloaded before TA kept them
-                track.tags = read_tags(path)
-                track.save(update_fields=["tags"])
             change_tags(path, effective(album, track))
         except MutagenError as err:
             raise OSError(f"{track.title}: {err}") from err
 
 
-@transaction.atomic
+def finished_folder(album: MusicAlbum, config: MusicSettings) -> Path:
+    """where the songs are before the hand-over"""
+    folder = work_folder(config, album)
+    if folder.is_dir():
+        return folder
+    # it was stopped after the rename, or utunes gave the songs back
+    return config.handoff(folder_name(album))
+
+
 def complete(album: MusicAlbum, config: MusicSettings) -> None:
     """
     show the finished folder to utunes; safe to repeat. A change of the
     metadata comes before this or is refused, never in between
     """
-    now = MusicAlbum.objects.select_for_update().get(pk=album.pk)
-    album.edits = now.edits
-    folder = work_folder(config, album)
+    keep_tags(album, finished_folder(album, config))
+    with transaction.atomic():
+        now = MusicAlbum.objects.select_for_update().get(pk=album.pk)
+        album.edits = now.edits
+        folder = finished_folder(album, config)
+        # before utunes can see it
+        apply_edits(album, folder)
+        show(album, config, folder)
+
+
+def show(album: MusicAlbum, config: MusicSettings, folder: Path) -> None:
+    """give the folder the name that utunes is told"""
     target = config.handoff(folder_name(album))
-    # before utunes can see it, unless this was stopped after the rename
-    apply_edits(album, folder if folder.is_dir() else target)
-    if folder.is_dir():
-        os.replace(folder, target)
-    if not target.is_dir():
+    if not folder.is_dir():
         raise FileNotFoundError("the downloaded songs are gone")
+    os.replace(folder, target)
     album.status = AlbumStatus.READY
     album.message = ""
-    album.save(update_fields=["status", "message", "token", "batch_id"])
+    try:
+        album.save(update_fields=["status", "message", "token", "batch_id"])
+    except Exception:
+        # the record keeps the old token, so the folder has to as well
+        os.replace(target, folder)
+        raise

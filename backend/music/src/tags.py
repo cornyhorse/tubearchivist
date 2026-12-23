@@ -5,7 +5,9 @@ Functionality:
 """
 
 import io
+import os
 import re
+import shutil
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -120,17 +122,30 @@ def read_tags(path: Path) -> dict:
 def change_tags(path: Path, tags: dict) -> None:
     """write other tags into a song that has some, if they are different"""
     song = MP4(path)
-    changed = False
-    for atom, value in _atoms(tags).items():
-        if (song.get(atom) or []) == value:
-            continue
-        changed = True
-        if value:
-            song[atom] = value
-        else:
-            del song[atom]
-    if changed:
+    changes = {
+        atom: value
+        for atom, value in _atoms(tags).items()
+        if (song.get(atom) or []) != value
+    }
+    if not changes:
+        return
+    # there is no other copy: a stop halfway must not damage it. utunes
+    # skips hidden files
+    partial = path.with_name(f".{path.name}")
+    try:
+        shutil.copy2(path, partial)
+        owner = path.stat()
+        os.chown(partial, owner.st_uid, owner.st_gid)
+        song = MP4(partial)
+        for atom, value in changes.items():
+            if value:
+                song[atom] = value
+            else:
+                del song[atom]
         song.save()
+        os.replace(partial, path)
+    finally:
+        partial.unlink(missing_ok=True)
 
 
 def write_tags(

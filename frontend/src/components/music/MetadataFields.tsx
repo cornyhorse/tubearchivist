@@ -1,5 +1,5 @@
 import { useId } from 'react';
-import { AlbumForm, MetadataForm, Original, TrackForm } from './metadata';
+import { AlbumFields, MetadataForm, Original, TrackFields } from './metadata';
 
 type MetadataFieldsProps = {
   original: Original;
@@ -12,7 +12,7 @@ const MetadataFields = ({ original, form, onChange }: MetadataFieldsProps) => {
   const id = useId();
   const { kind } = original;
 
-  const albumField = (key: keyof AlbumForm, label: string, placeholder?: string) => (
+  const albumField = (key: keyof AlbumFields, label: string, placeholder?: string) => (
     <label htmlFor={`${id}-${key}`}>
       {label}
       <input
@@ -22,7 +22,7 @@ const MetadataFields = ({ original, form, onChange }: MetadataFieldsProps) => {
         max={key === 'year' ? 2999 : undefined}
         maxLength={key === 'genre' ? 100 : 300}
         placeholder={placeholder}
-        value={form.album[key]}
+        value={form.album[key] ?? original.album[key]}
         onChange={event =>
           onChange({ ...form, album: { ...form.album, [key]: event.target.value } })
         }
@@ -31,7 +31,12 @@ const MetadataFields = ({ original, form, onChange }: MetadataFieldsProps) => {
   );
 
   // on a phone the placeholder says what a field is, there is no table head
-  const trackField = (youtubeId: string, position: number, key: keyof TrackForm, name: string) => (
+  const trackField = (
+    youtubeId: string,
+    position: number,
+    key: keyof TrackFields,
+    name: string,
+  ) => (
     <input
       type={key === 'track' ? 'number' : 'text'}
       min={key === 'track' ? 1 : undefined}
@@ -39,7 +44,7 @@ const MetadataFields = ({ original, form, onChange }: MetadataFieldsProps) => {
       maxLength={key === 'artists' ? undefined : 300}
       placeholder={name}
       aria-label={original.songs.length > 1 ? `${name} of song ${position}` : name}
-      value={form.tracks[youtubeId][key]}
+      value={form.tracks[youtubeId]?.[key] ?? original.tracks[youtubeId][key]}
       onChange={event =>
         onChange({
           ...form,

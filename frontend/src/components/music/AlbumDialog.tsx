@@ -55,16 +55,20 @@ const COLUMNS: Column<MusicTrack>[] = [
   },
 ];
 
-type EditAlbumProps = { album: MusicAlbumDetail; onDone: () => void };
+type EditAlbumProps = {
+  album: MusicAlbumDetail;
+  onSaved: (album: MusicAlbumDetail) => void;
+  onCancel: () => void;
+};
 
 /** change the metadata while TA has the songs */
-const EditAlbum = ({ album, onDone }: EditAlbumProps) => {
+const EditAlbum = ({ album, onSaved, onCancel }: EditAlbumProps) => {
   const original = originalOfAlbum(album);
   const before = {
     album: album.edits,
     tracks: album.tracks.map(({ youtube_id, edits }) => ({ ...edits, youtube_id })),
   };
-  const [form, setForm] = useState(() => formOf(original, before));
+  const [form, setForm] = useState(() => formOf(before));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -72,13 +76,12 @@ const EditAlbum = ({ album, onDone }: EditAlbumProps) => {
     event.preventDefault();
     setBusy(true);
     try {
-      await editMusic(album.id, editsOf(form, original, before));
+      const { data } = await editMusic(album.id, editsOf(form, before));
+      onSaved(data as MusicAlbumDetail);
     } catch (failure) {
       setError(errorText(failure));
       setBusy(false);
-      return;
     }
-    onDone();
   };
 
   return (
@@ -93,7 +96,7 @@ const EditAlbum = ({ album, onDone }: EditAlbumProps) => {
         <button type="submit" disabled={busy}>
           Save
         </button>
-        <button type="button" onClick={onDone}>
+        <button type="button" onClick={onCancel}>
           Cancel
         </button>
       </div>
@@ -111,11 +114,14 @@ type AlbumDialogProps = {
 /** the songs of one album, as the record has them */
 const AlbumDialog = ({ id, title, onClose, onChanged }: AlbumDialogProps) => {
   const [editing, setEditing] = useState(false);
+  const [saved, setSaved] = useState<MusicAlbumDetail>();
   const {
-    data: album,
+    data: loaded,
     error,
     reload,
   } = useLoad(useCallback(async () => (await getMusic(id)).data, [id]));
+  // what was loaded is older
+  const album = saved ?? loaded;
 
   return (
     <Modal title={title} onClose={onClose} wide>
@@ -142,9 +148,10 @@ const AlbumDialog = ({ id, title, onClose, onChanged }: AlbumDialogProps) => {
       {album && editing && (
         <EditAlbum
           album={album}
-          onDone={() => {
+          onCancel={() => setEditing(false)}
+          onSaved={answer => {
+            setSaved(answer);
             setEditing(false);
-            reload();
             onChanged();
           }}
         />

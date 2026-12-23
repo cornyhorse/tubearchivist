@@ -20,8 +20,8 @@ type FoundMusicProps = {
 /** what a link is: what of it was downloaded before, its metadata, and downloading it */
 const FoundMusic = ({ url, preview, release, onAdded }: FoundMusicProps) => {
   const year = release?.year;
-  const original = useMemo(() => originalOfPreview(preview, year), [preview, year]);
-  const [form, setForm] = useState(() => formOf(original, preview.edits));
+  const original = useMemo(() => originalOfPreview(preview), [preview]);
+  const [form, setForm] = useState(() => formOf(preview.edits, year));
   const [editing, setEditing] = useState(false);
   const [again, setAgain] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -29,8 +29,13 @@ const FoundMusic = ({ url, preview, release, onAdded }: FoundMusicProps) => {
 
   const had = preview.tracks.length - preview.new_count;
   const count = again ? preview.tracks.length : preview.new_count;
-  const edits = editsOf(form, original, preview.edits);
-  const isChanged = Object.keys(edits.album ?? {}).length > 0 || !!edits.tracks?.length;
+  const edits = editsOf(form, preview.edits);
+  // the year of the artist's list isn't the person's
+  const { year: chosenYear, ...others } = edits.album ?? {};
+  const isChanged =
+    Object.keys(others).length > 0 ||
+    !!edits.tracks?.length ||
+    (!!chosenYear && chosenYear !== year);
 
   const add = async (event: FormEvent) => {
     event.preventDefault();
@@ -73,7 +78,7 @@ const FoundMusic = ({ url, preview, release, onAdded }: FoundMusicProps) => {
           <ol>
             {preview.tracks.map(track => (
               <li key={track.youtube_id} value={track.position}>
-                {form.tracks[track.youtube_id].title || track.title}{' '}
+                {form.tracks[track.youtube_id]?.title || track.title}{' '}
                 <span className="ux-muted">
                   {duration(track.duration_seconds)}
                   {track.downloaded_at &&
@@ -106,7 +111,13 @@ const FoundMusic = ({ url, preview, release, onAdded }: FoundMusicProps) => {
               <button type="submit" disabled={busy || count === 0}>
                 {count === 0 ? 'Nothing new to download' : `Download ${songs(count)}`}
               </button>
-              <button type="button" onClick={() => setEditing(!editing)}>
+              <button
+                type="button"
+                onClick={event => {
+                  // a wrong field has to be on the page to be shown
+                  if (!editing || event.currentTarget.form?.reportValidity()) setEditing(!editing);
+                }}
+              >
                 {editing ? 'Back to the songs' : 'Edit metadata'}
               </button>
               {isChanged && !editing && <span className="ux-muted">With your changes</span>}

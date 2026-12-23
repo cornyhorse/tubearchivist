@@ -16,6 +16,9 @@ if __name__ == "__main__":
         port=PORT,
         proxy_headers=False,
         workers=4,
+        # a worker that is slow to answer is killed, with the requests it
+        # works on. 5 seconds are not enough on a busy machine
+        timeout_worker_healthcheck=60,
         log_level=LOG_LEVEL,
         reload=False,
     )

@@ -46,7 +46,7 @@ yt-dlp finds the same but returns ids without titles. It isn't an official
 API: when YouTube changes its pages the search says so, and links go on
 working, because they are read with yt-dlp. Answers are kept for ten
 minutes. A release is marked when it's in the record: by its id, or, for a
-single that YouTube lists without its playlist, by title and artist.
+single that YouTube lists without its playlist, by title, artist and size.
 
 ## Metadata
 
@@ -57,12 +57,17 @@ What is written into a song comes from three places, the first one counts:
 3. what YouTube says (`MusicTrack.tags`).
 
 - An empty field is no change: YouTube's value stays.
+- The year that an artist's list shows is sent along as a change: the songs
+  themselves don't always have it.
 - It can be changed before the download, while it runs, and while an album is
   `incomplete` or `returned`. From `ready` on utunes has the songs or is about
   to, and its own editor is the place.
 - The changes are written into the files when they are handed over
   (`download.apply_edits`), so they can be made and undone without another
-  download. File names stay as YouTube has them.
+  download. Each song is changed in a hidden copy that then takes its place.
+  File names stay as YouTube has them.
+- A song that landed isn't changed any more, also when the rest of its album
+  comes back.
 - A playlist that gets an album name becomes one album: its songs are
   numbered in the order of the playlist, the album artist is "Various
   Artists" and the year is empty unless a person says otherwise. Different

@@ -66,6 +66,9 @@ def store_edits(album: MusicAlbum, edits: dict) -> None:
     """replace all changes of an album; the caller holds its row"""
     tracks = {track.youtube_id: track for track in album.tracks.all()}
     given = {row["youtube_id"]: row for row in edits.get("tracks") or []}
+    if unknown := given.keys() - tracks.keys():
+        names = ", ".join(sorted(unknown))
+        raise MusicError(f"not a song of {album}: {names}")
     album.edits = _changes(edits.get("album") or {}, ALBUM_FIELDS)
     album.save(update_fields=["edits"])
     for youtube_id, track in tracks.items():

@@ -71,6 +71,8 @@ def fixture_music(redis_ns, monkeypatch):
                 # these can't be downloaded
                 {"title": "Song", "browseId": "song0000001"},
                 {"title": "Nothing"},
+                # and this one has no name
+                {"browseId": "MPREb_9UAPsnjJDUx"},
             ],
         },
     }
@@ -153,6 +155,20 @@ def test_releases(music, admin_client):
     assert music.asked == [ARTIST]
 
 
+def test_album_named_like_its_single(music):
+    """that one landed, the single didn't"""
+    MusicAlbum.objects.create(
+        source_id=OTHER,
+        kind="album",
+        title="So What",
+        artist="Miles Davis",
+        track_total=9,
+        status=AlbumStatus.LANDED,
+    )
+    releases = catalog.artist_releases(ARTIST)["releases"]
+    assert [r["state"] for r in releases] == [None, "landed", None]
+
+
 def test_artist_without_releases(music):
     music.page.clear()
     music.page["name"] = "New"
@@ -165,6 +181,7 @@ def test_artist_without_releases(music):
         (requests.ConnectTimeout(), "can't reach YouTube Music: Connect"),
         (YTMusicServerError("HTTP 400"), "YouTube Music: HTTP 400"),
         (KeyError("contents"), "an answer that TA can't read"),
+        (AttributeError("get"), "an answer that TA can't read"),
     ],
 )
 def test_no_answer(music, admin_client, monkeypatch, error, message):

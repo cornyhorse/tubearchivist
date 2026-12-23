@@ -17,7 +17,22 @@ class MusicUrlSerializer(serializers.Serializer):
     url = serializers.CharField(max_length=500)
 
 
-class MusicAlbumTagsSerializer(serializers.Serializer):
+class NoOtherFields(serializers.Serializer):
+    """a field that doesn't exist is a mistake, not nothing"""
+
+    # pylint: disable=abstract-method
+
+    def to_internal_value(self, data):
+        """say which one it is"""
+        if isinstance(data, dict):
+            if other := sorted(data.keys() - self.fields.keys()):
+                raise serializers.ValidationError(
+                    {str(key): ["there is no such field"] for key in other}
+                )
+        return super().to_internal_value(data)
+
+
+class MusicAlbumTagsSerializer(NoOtherFields):
     """metadata of an album or a song; empty: as YouTube has it"""
 
     album = serializers.CharField(
@@ -56,7 +71,7 @@ class MusicTrackEditSerializer(MusicTrackTagsSerializer):
     youtube_id = serializers.CharField(max_length=16)
 
 
-class MusicEditsSerializer(serializers.Serializer):
+class MusicEditsSerializer(NoOtherFields):
     """what a person changed of an album and its songs"""
 
     album = MusicAlbumTagsSerializer(required=False)
