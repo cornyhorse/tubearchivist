@@ -53,6 +53,17 @@ class TrackStatus(models.TextChoices):
     REMOVED = "removed"
 
 
+class ApprovalState(models.TextChoices):
+    """
+    what became of the finished metadata that was sent to utunes, for this
+    handoff; empty as long as that is still to do
+    """
+
+    APPROVED = "approved"
+    # utunes asked something, the album waits for a person there
+    GIVEN_UP = "given_up"
+
+
 def new_token() -> str:
     """names one handoff, so that a repeat of it can be recognised"""
     return f"ta-{secrets.token_hex(5)}"
@@ -85,6 +96,17 @@ class MusicAlbum(models.Model):
     landed_at = models.DateTimeField(null=True, blank=True)
     # metadata that a person changed, see music.src.metadata
     edits = models.JSONField(default=dict, blank=True)
+    # a person says that the metadata is finished: it is approved in utunes
+    # without the Pending page there. Empty: off; else library_id, library,
+    # folder, no_genre and placeholders_ok
+    finished = models.JSONField(default=dict, blank=True)
+    approval = models.CharField(
+        max_length=16, choices=ApprovalState.choices, blank=True, default=""
+    )
+    # why it was given up, in words
+    approval_note = models.TextField(blank=True, default="")
+    # see music.src.approval
+    approval_details = models.JSONField(default=dict, blank=True)
 
     class Meta:
         ordering = ["-created_at", "-id"]
@@ -92,6 +114,12 @@ class MusicAlbum(models.Model):
 
     def __str__(self):
         return f"{self.artist} - {self.title}" if self.artist else self.title
+
+    def forget_approval(self) -> None:
+        """it is still to do; the caller saves"""
+        self.approval = ""
+        self.approval_note = ""
+        self.approval_details = {}
 
 
 class MusicTrack(models.Model):

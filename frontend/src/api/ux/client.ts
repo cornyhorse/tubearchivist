@@ -60,6 +60,8 @@ export type MusicTrack = Schemas['MusicTrack'];
 export type MusicAction = Schemas['MusicActionEnum'];
 export type MusicSetup = Schemas['MusicSetup'];
 export type MusicTest = Schemas['MusicTest'];
+export type MusicFinished = Schemas['MusicFinished'];
+export type MusicProblem = Schemas['MusicProblem'];
 
 /** fill the fields the schema marks optional */
 export const toRuleBody = (rule: Partial<Rule> | null | undefined): RuleBody | null =>
@@ -209,10 +211,17 @@ export const listMusic = (params: { q?: string; open?: boolean; page?: number })
 export const getMusic = (id: number) => get<MusicAlbumDetail>(`/api/music/${id}/`);
 export const previewMusic = (url: string) =>
   send<MusicPreview>('POST', '/api/music/preview/', { url });
-export const addMusic = (url: string, songs: string[], edits: MusicEdits) =>
-  send<MusicAlbum>('POST', '/api/music/', { url, songs, edits });
-export const editMusic = (id: number, edits: MusicEdits) =>
-  send<MusicAlbumDetail>('PUT', `/api/music/${id}/edits/`, edits);
+export const addMusic = (
+  url: string,
+  songs: string[],
+  edits: MusicEdits,
+  finished: MusicFinished | null,
+) => send<MusicAlbum>('POST', '/api/music/', { url, songs, edits, finished });
+export const editMusic = (id: number, edits: MusicEdits, finished: MusicFinished | null) =>
+  send<MusicAlbumDetail>('PUT', `/api/music/${id}/edits/`, { ...edits, finished });
+export const getMusicLibraries = () => get<Schemas['MusicLibraries']>('/api/music/libraries/');
+export const getMusicGenres = (library_id: string) =>
+  get<string[]>('/api/music/genres/', { library_id });
 export const findArtists = (q: string) => get<MusicArtist[]>('/api/music/artists/', { q });
 export const getArtist = (id: string) => get<MusicArtistDetail>(`/api/music/artists/${id}/`);
 export const musicAction = (id: number, action: MusicAction) =>

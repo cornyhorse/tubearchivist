@@ -77,7 +77,7 @@ Both `TA_PASSWORD` and `TA_DB_PASSWORD` can be suffixed with `_FILE` to allow pa
 | TA_EMBY_ROOT                  | Native Emby library folder: a dot folder in the media mount, e.g. `/youtube/.emby` (media is hardlinked, which can't cross mounts) | Optional |
 | TA_MUSIC_DIR                  | Handoff folder for songs from YouTube Music, see [youtube-music.md](docs/fork/youtube-music.md) | Optional |
 | TA_UTUNES_URL                 | utunes, which files the songs in the music library | Optional |
-| TA_UTUNES_TOKEN               | utunes API token with only `music:ingest` | Optional |
+| TA_UTUNES_TOKEN               | utunes API token with only `music:ingest`, or `music:approve` to send finished metadata too | Optional |
 | TA_UTUNES_PATH                | `TA_MUSIC_DIR` as utunes sees it (Default: the same path) | Optional |
 | TA_UTUNES_WEB_URL             | utunes as a browser reaches it (Default: `TA_UTUNES_URL`) | Optional |
 | REDIS_CON                     | Connection string to Redis | Required |

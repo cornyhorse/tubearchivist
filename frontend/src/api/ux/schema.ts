@@ -693,6 +693,40 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/music/genres/': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** @description genres that utunes has in a library */
+    get: operations['music_genres_list'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/music/libraries/': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** @description whether TA may send finished metadata, and the libraries */
+    get: operations['music_libraries_retrieve'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/music/preview/': {
     parameters: {
       query?: never;
@@ -1808,6 +1842,12 @@ export interface components {
       auto_download_default?: boolean;
       extract_flat?: boolean;
     };
+    /**
+     * @description * `approved` - Approved
+     *     * `given_up` - Given Up
+     * @enum {string}
+     */
+    ApprovalEnum: 'approved' | 'given_up';
     /** @description serialize new async task */
     AsyncTaskResponse: {
       message?: string;
@@ -1832,6 +1872,8 @@ export interface components {
       duration_str: string;
       media_size: number;
     };
+    /** @enum {unknown} */
+    BlankEnum: '';
     /**
      * @description * `pending` - pending
      *     * `ignore` - ignore
@@ -2793,6 +2835,8 @@ export interface components {
       url: string;
       /** @description metadata to use instead of YouTube's */
       edits?: components['schemas']['MusicEdits'];
+      /** @description null: a person approves it in utunes */
+      finished?: components['schemas']['MusicFinished'] | null;
       /**
        * @description also the songs that you have already
        * @default false
@@ -2815,6 +2859,15 @@ export interface components {
       edits: components['schemas']['MusicAlbumTags'];
       /** @description TA has the songs: the metadata can be changed here */
       editable: boolean;
+      finished: components['schemas']['MusicFinished'] | null;
+      /** @description what became of the finished metadata in utunes
+       *
+       *     * `approved` - Approved
+       *     * `given_up` - Given Up */
+      approval: components['schemas']['ApprovalEnum'] | components['schemas']['BlankEnum'];
+      approval_note: string;
+      /** @description utunes asked for metadata: it can be sent again, finished */
+      can_answer: boolean;
       actions: components['schemas']['MusicActionEnum'][];
       track_count: number;
       downloaded_count: number;
@@ -2840,6 +2893,15 @@ export interface components {
       edits: components['schemas']['MusicAlbumTags'];
       /** @description TA has the songs: the metadata can be changed here */
       editable: boolean;
+      finished: components['schemas']['MusicFinished'] | null;
+      /** @description what became of the finished metadata in utunes
+       *
+       *     * `approved` - Approved
+       *     * `given_up` - Given Up */
+      approval: components['schemas']['ApprovalEnum'] | components['schemas']['BlankEnum'];
+      approval_note: string;
+      /** @description utunes asked for metadata: it can be sent again, finished */
+      can_answer: boolean;
       actions: components['schemas']['MusicActionEnum'][];
       track_count: number;
       downloaded_count: number;
@@ -2851,12 +2913,17 @@ export interface components {
       /** Format: date-time */
       landed_at: string | null;
       tracks: components['schemas']['MusicTrack'][];
+      /** @description what utunes asked for */
+      problems: components['schemas']['MusicProblem'][];
+      /** @description of the library, when utunes asked for one of them */
+      folders: string[];
     };
     /** @description metadata of an album or a song; empty: as YouTube has it */
     MusicAlbumTags: {
       album?: string;
       album_artist?: string;
       year?: number | null;
+      /** @description several with a semicolon */
       genre?: string;
     };
     /** @description an artist on YouTube Music */
@@ -2874,10 +2941,42 @@ export interface components {
       /** @description why the library couldn't be asked */
       library_error: string;
     };
+    /** @description PUT /api/music/<id>/edits/ */
+    MusicChange: {
+      album?: components['schemas']['MusicAlbumTags'];
+      tracks?: components['schemas']['MusicTrackEdit'][];
+      /** @description null: a person approves it in utunes; left out: no change */
+      finished?: components['schemas']['MusicFinished'] | null;
+    };
     /** @description what a person changed of an album and its songs */
     MusicEdits: {
       album?: components['schemas']['MusicAlbumTags'];
       tracks?: components['schemas']['MusicTrackEdit'][];
+    };
+    /** @description the metadata is finished: utunes approves it without its Pending page */
+    MusicFinished: {
+      /** @description where a person will land it */
+      library_id: string;
+      /**
+       * @description its name, for people
+       * @default
+       */
+      library: string;
+      /**
+       * @description only for a library with several, see folders of the album
+       * @default
+       */
+      folder: string;
+      /**
+       * @description there is none, on purpose
+       * @default false
+       */
+      no_genre: boolean;
+      /**
+       * @description names like "Track 1" are right
+       * @default false
+       */
+      placeholders_ok: boolean;
     };
     /**
      * @description * `album` - album
@@ -2886,6 +2985,18 @@ export interface components {
      * @enum {string}
      */
     MusicKindEnum: 'album' | 'playlist' | 'song';
+    /** @description GET /api/music/libraries/ response, always 200 */
+    MusicLibraries: {
+      /** @description metadata can be sent as finished */
+      available: boolean;
+      libraries: components['schemas']['MusicLibrary'][];
+      error: string;
+    };
+    /** @description a music library of utunes */
+    MusicLibrary: {
+      id: string;
+      name: string;
+    };
     /** @description an album of the music library */
     MusicLibraryAlbum: {
       title: string;
@@ -2938,6 +3049,12 @@ export interface components {
       landed_at: string | null;
       /** @description wherever it came from, as far as utunes knows */
       in_library: boolean;
+    };
+    /** @description a value that utunes doesn't approve */
+    MusicProblem: {
+      youtube_id: string;
+      field: string;
+      reason: string;
     };
     /** @description an album, an EP or a single of an artist */
     MusicRelease: {
@@ -2998,6 +3115,8 @@ export interface components {
     MusicTest: {
       ok: boolean;
       version: string | null;
+      /** @description the token may approve finished metadata */
+      can_approve: boolean;
       error: string | null;
     };
     /** @description a song in the record */
@@ -3023,10 +3142,12 @@ export interface components {
       album?: string;
       album_artist?: string;
       year?: number | null;
+      /** @description several with a semicolon */
       genre?: string;
       title?: string;
       artists?: string[];
       track?: number | null;
+      disc?: number | null;
       youtube_id: string;
     };
     /**
@@ -3044,10 +3165,12 @@ export interface components {
       album?: string;
       album_artist?: string;
       year?: number | null;
+      /** @description several with a semicolon */
       genre?: string;
       title?: string;
       artists?: string[];
       track?: number | null;
+      disc?: number | null;
     };
     /** @description a link to an album, a playlist or a song */
     MusicUrl: {
@@ -5875,9 +5998,9 @@ export interface operations {
     };
     requestBody?: {
       content: {
-        'application/json': components['schemas']['MusicEdits'];
-        'application/x-www-form-urlencoded': components['schemas']['MusicEdits'];
-        'multipart/form-data': components['schemas']['MusicEdits'];
+        'application/json': components['schemas']['MusicChange'];
+        'application/x-www-form-urlencoded': components['schemas']['MusicChange'];
+        'multipart/form-data': components['schemas']['MusicChange'];
       };
     };
     responses: {
@@ -5985,6 +6108,55 @@ export interface operations {
           [name: string]: unknown;
         };
         content?: never;
+      };
+    };
+  };
+  music_genres_list: {
+    parameters: {
+      query: {
+        library_id: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': string[];
+        };
+      };
+      /** @description bad request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  music_libraries_retrieve: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MusicLibraries'];
+        };
       };
     };
   };

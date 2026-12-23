@@ -779,7 +779,7 @@ def test_slow_batch_does_not_hold_up_the_others(album, fake_utunes, youtube):
     fake_utunes.batches[2]["status"] = "discarded"
     normal = fake_utunes.get_ingest_batch
 
-    def slow(batch_id, limit):
+    def slow(batch_id, limit, **_):
         if batch_id == 1:
             raise requests.ReadTimeout()
         return normal(batch_id, limit)
@@ -820,7 +820,7 @@ def test_slow_ones_go_last(youtube, fake_utunes, music_dir):
             batch_id=number,
         )
 
-    def slow(batch_id, limit):
+    def slow(batch_id, limit, **_):
         if batch_id < 2:
             raise requests.ReadTimeout()
         return normal(batch_id, limit)
@@ -945,7 +945,12 @@ def test_long_names_keep_the_token():
 
 
 def test_connection(fake_utunes, monkeypatch):
-    assert present.test() == {"ok": True, "version": "1.2", "error": None}
+    assert present.test() == {
+        "ok": True,
+        "version": "1.2",
+        "can_approve": True,
+        "error": None,
+    }
     fake_utunes.instead[""] = (200, {"ok": True, "operations": []})
     assert "music:ingest" in present.test()["error"]
     with pytest.raises(UtunesError):

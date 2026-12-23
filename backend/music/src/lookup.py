@@ -211,6 +211,7 @@ def add(
     again: bool = False,
     songs: list[str] | None = None,
     edits: dict | None = None,
+    finished: dict | None = None,
     created_by: str = CreatedBy.USER,
 ) -> MusicAlbum:
     """
@@ -221,6 +222,8 @@ def add(
     Without it the library is asked again, and may answer differently
     edits: metadata to use instead of YouTube's; None keeps what was changed
     the last time
+    finished: the metadata is, where utunes files it, see metadata.choice;
+    not kept from the last time
     """
     found = preview(url, ask_library=songs is None)
     wanted = choose(found, again, songs)
@@ -262,6 +265,7 @@ def add(
         if edits is not None:
             listed = [track["youtube_id"] for track in found["tracks"]]
             metadata.store_edits(album, edits, listed)
+        metadata.store_choice(album, finished)
     queue_download(album, created_by)
     return album
 
@@ -273,4 +277,5 @@ def restart(album: MusicAlbum) -> None:
     album.token = new_token()
     album.batch_id = None
     album.landed_at = None
+    album.forget_approval()
     album.save()

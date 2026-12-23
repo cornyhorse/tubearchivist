@@ -23,7 +23,7 @@ from music.src.download import (
 )
 from music.src.errors import MusicError
 from music.src.lookup import JOB, queue_download
-from music.src.metadata import EDITABLE
+from music.src.metadata import EDITABLE, can_answer
 from music.src.settings import MusicSettings, load
 from music.src.utunes import UtunesClient, UtunesError
 
@@ -52,12 +52,49 @@ def test() -> dict:
     config = load()
     if not config.ready:
         error = f"set {', '.join(config.missing)} first"
-        return {"ok": False, "version": None, "error": error}
+        return _no(error)
     try:
         answer = UtunesClient(config).test()
     except UtunesError as err:
-        return {"ok": False, "version": None, "error": str(err)}
-    return {"ok": True, "version": answer["version"], "error": None}
+        return _no(str(err))
+    return {"ok": True, **answer, "error": None}
+
+
+def _no(error: str) -> dict:
+    """the connection doesn't work"""
+    return {
+        "ok": False,
+        "version": None,
+        "can_approve": False,
+        "error": error,
+    }
+
+
+def libraries() -> dict:
+    """
+    the choice of saying that metadata is finished: whether utunes lets TA
+    do it, and the libraries to file it in
+    """
+    result = test()
+    found = {
+        "available": result["can_approve"],
+        "libraries": [],
+        "error": result["error"] or "",
+    }
+    if found["available"]:
+        try:
+            found["libraries"] = UtunesClient(load()).libraries()
+        except UtunesError as err:
+            found["error"] = str(err)
+    return found
+
+
+def genres(library_id: str) -> list[str]:
+    """genres of a library; MusicError with the reason"""
+    try:
+        return UtunesClient(load()).genres(library_id)
+    except UtunesError as err:
+        raise MusicError(str(err)) from err
 
 
 def state_of(album: MusicAlbum) -> str:
@@ -122,6 +159,10 @@ def albums_dicts(albums: list[MusicAlbum]) -> list[dict]:
                 "message": album.message,
                 "edits": album.edits,
                 "editable": album.status in EDITABLE,
+                "finished": album.finished or None,
+                "approval": album.approval,
+                "approval_note": album.approval_note,
+                "can_answer": can_answer(album),
                 "actions": _allowed(state, held),
                 "track_count": count["total"],
                 "downloaded_count": count["downloaded"],
@@ -154,6 +195,8 @@ def album_dict(album: MusicAlbum) -> dict:
     return {
         **albums_dicts([album])[0],
         "tracks": list(album.tracks.values(*fields)),
+        "problems": album.approval_details.get("problems", []),
+        "folders": album.approval_details.get("folders", []),
     }
 
 

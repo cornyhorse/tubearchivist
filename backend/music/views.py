@@ -12,7 +12,9 @@ from music.serializers import (
     MusicArtistDetailSerializer,
     MusicArtistQuerySerializer,
     MusicArtistSerializer,
-    MusicEditsSerializer,
+    MusicChangeSerializer,
+    MusicGenresQuerySerializer,
+    MusicLibrariesSerializer,
     MusicListQuerySerializer,
     MusicListSerializer,
     MusicPreviewSerializer,
@@ -24,8 +26,9 @@ from music.src import present
 from music.src.catalog import artist_releases, find_artists
 from music.src.handoff import poll
 from music.src.lookup import add, preview
-from music.src.metadata import set_edits
+from music.src.metadata import answer, can_answer, set_edits
 from music.src.settings import load
+from rest_framework import serializers
 from rest_framework.response import Response
 
 BAD_REQUEST = OpenApiResponse(
@@ -153,13 +156,14 @@ class MusicArtistView(ApiBaseView):
 
 class MusicEditsView(ApiBaseView):
     """resolves to /api/music/<album_id>/edits/
-    PUT: change the metadata of an album that utunes doesn't have yet
+    PUT: change the metadata of an album that utunes doesn't have yet, or
+    answer what utunes asked about finished metadata
     """
 
     permission_classes = [AdminOnly]
 
     @extend_schema(
-        request=MusicEditsSerializer(),
+        request=MusicChangeSerializer(),
         responses={
             200: MusicAlbumDetailSerializer(),
             400: BAD_REQUEST,
@@ -168,10 +172,14 @@ class MusicEditsView(ApiBaseView):
     )
     def put(self, request, album_id):
         """replaces all changes; what is left out is as YouTube has it"""
-        serializer = MusicEditsSerializer(data=request.data)
+        serializer = MusicChangeSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        edits = dict(serializer.validated_data)
+        finished = edits.pop("finished", False)
         try:
-            album = set_edits(album_id, serializer.validated_data)
+            album = MusicAlbum.objects.get(pk=album_id)
+            change = answer if finished and can_answer(album) else set_edits
+            album = change(album_id, edits, finished)
         except MusicAlbum.DoesNotExist:
             return _error("not in the record", 404)
         except ValueError as err:
@@ -226,6 +234,44 @@ class MusicActionView(ApiBaseView):
         except ValueError as err:
             return _error(str(err))
         return Response(present.albums_dicts([album])[0])
+
+
+class MusicLibrariesView(ApiBaseView):
+    """resolves to /api/music/libraries/
+    GET: where finished metadata can go, always 200
+    """
+
+    permission_classes = [AdminOnly]
+
+    @extend_schema(responses=MusicLibrariesSerializer())
+    def get(self, request):
+        """whether TA may send finished metadata, and the libraries"""
+        # pylint: disable=unused-argument
+        return Response(present.libraries())
+
+
+class MusicGenresView(ApiBaseView):
+    """resolves to /api/music/genres/
+    GET: names of the genres of a library
+    """
+
+    permission_classes = [AdminOnly]
+
+    @extend_schema(
+        parameters=[MusicGenresQuerySerializer()],
+        responses={
+            200: serializers.ListSerializer(child=serializers.CharField()),
+            400: BAD_REQUEST,
+        },
+    )
+    def get(self, request):
+        """genres that utunes has in a library"""
+        query = MusicGenresQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        try:
+            return Response(present.genres(query.validated_data["library_id"]))
+        except ValueError as err:
+            return _error(str(err))
 
 
 class MusicCheckView(ApiBaseView):

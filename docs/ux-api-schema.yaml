@@ -1851,13 +1851,13 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/MusicEdits'
+              $ref: '#/components/schemas/MusicChange'
           application/x-www-form-urlencoded:
             schema:
-              $ref: '#/components/schemas/MusicEdits'
+              $ref: '#/components/schemas/MusicChange'
           multipart/form-data:
             schema:
-              $ref: '#/components/schemas/MusicEdits'
+              $ref: '#/components/schemas/MusicChange'
       security:
       - cookieAuth: []
       - tokenAuth: []
@@ -1953,6 +1953,54 @@ paths:
       responses:
         '204':
           description: No response body
+  /api/music/genres/:
+    get:
+      operationId: music_genres_list
+      description: genres that utunes has in a library
+      parameters:
+      - in: query
+        name: library_id
+        schema:
+          type: string
+          pattern: ^[A-Za-z0-9-]{1,64}$
+          minLength: 1
+        required: true
+      tags:
+      - music
+      security:
+      - cookieAuth: []
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: string
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: bad request
+  /api/music/libraries/:
+    get:
+      operationId: music_libraries_retrieve
+      description: whether TA may send finished metadata, and the libraries
+      tags:
+      - music
+      security:
+      - cookieAuth: []
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MusicLibraries'
+          description: ''
   /api/music/preview/:
     post:
       operationId: music_preview_create
@@ -4656,6 +4704,14 @@ components:
             nothing that is already subscribed
         extract_flat:
           type: boolean
+    ApprovalEnum:
+      enum:
+      - approved
+      - given_up
+      type: string
+      description: |-
+        * `approved` - Approved
+        * `given_up` - Given Up
     AsyncTaskResponse:
       type: object
       description: serialize new async task
@@ -4713,6 +4769,9 @@ components:
       - id
       - media_size
       - name
+    BlankEnum:
+      enum:
+      - ''
     BulkUpdateDowloadDataStatusEnum:
       enum:
       - pending
@@ -6648,6 +6707,11 @@ components:
           allOf:
           - $ref: '#/components/schemas/MusicEdits'
           description: metadata to use instead of YouTube's
+        finished:
+          allOf:
+          - $ref: '#/components/schemas/MusicFinished'
+          nullable: true
+          description: 'null: a person approves it in utunes'
         again:
           type: boolean
           default: false
@@ -6688,6 +6752,24 @@ components:
         editable:
           type: boolean
           description: 'TA has the songs: the metadata can be changed here'
+        finished:
+          allOf:
+          - $ref: '#/components/schemas/MusicFinished'
+          nullable: true
+        approval:
+          description: |-
+            what became of the finished metadata in utunes
+
+            * `approved` - Approved
+            * `given_up` - Given Up
+          oneOf:
+          - $ref: '#/components/schemas/ApprovalEnum'
+          - $ref: '#/components/schemas/BlankEnum'
+        approval_note:
+          type: string
+        can_answer:
+          type: boolean
+          description: 'utunes asked for metadata: it can be sent again, finished'
         actions:
           type: array
           items:
@@ -6714,12 +6796,16 @@ components:
           nullable: true
       required:
       - actions
+      - approval
+      - approval_note
       - artist
+      - can_answer
       - cover_url
       - created_at
       - downloaded_count
       - editable
       - edits
+      - finished
       - id
       - job
       - kind
@@ -6760,6 +6846,24 @@ components:
         editable:
           type: boolean
           description: 'TA has the songs: the metadata can be changed here'
+        finished:
+          allOf:
+          - $ref: '#/components/schemas/MusicFinished'
+          nullable: true
+        approval:
+          description: |-
+            what became of the finished metadata in utunes
+
+            * `approved` - Approved
+            * `given_up` - Given Up
+          oneOf:
+          - $ref: '#/components/schemas/ApprovalEnum'
+          - $ref: '#/components/schemas/BlankEnum'
+        approval_note:
+          type: string
+        can_answer:
+          type: boolean
+          description: 'utunes asked for metadata: it can be sent again, finished'
         actions:
           type: array
           items:
@@ -6788,20 +6892,36 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/MusicTrack'
+        problems:
+          type: array
+          items:
+            $ref: '#/components/schemas/MusicProblem'
+          description: what utunes asked for
+        folders:
+          type: array
+          items:
+            type: string
+          description: of the library, when utunes asked for one of them
       required:
       - actions
+      - approval
+      - approval_note
       - artist
+      - can_answer
       - cover_url
       - created_at
       - downloaded_count
       - editable
       - edits
+      - finished
+      - folders
       - id
       - job
       - kind
       - landed_at
       - landed_count
       - message
+      - problems
       - source_id
       - state
       - title
@@ -6826,7 +6946,8 @@ components:
           nullable: true
         genre:
           type: string
-          maxLength: 100
+          description: several with a semicolon
+          maxLength: 1000
     MusicArtist:
       type: object
       description: an artist on YouTube Music
@@ -6864,6 +6985,21 @@ components:
       - library_error
       - name
       - releases
+    MusicChange:
+      type: object
+      description: PUT /api/music/<id>/edits/
+      properties:
+        album:
+          $ref: '#/components/schemas/MusicAlbumTags'
+        tracks:
+          type: array
+          items:
+            $ref: '#/components/schemas/MusicTrackEdit'
+        finished:
+          allOf:
+          - $ref: '#/components/schemas/MusicFinished'
+          nullable: true
+          description: 'null: a person approves it in utunes; left out: no change'
     MusicEdits:
       type: object
       description: what a person changed of an album and its songs
@@ -6874,6 +7010,35 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/MusicTrackEdit'
+    MusicFinished:
+      type: object
+      description: 'the metadata is finished: utunes approves it without its Pending
+        page'
+      properties:
+        library_id:
+          type: string
+          description: where a person will land it
+          pattern: ^[A-Za-z0-9-]{1,64}$
+        library:
+          type: string
+          default: ''
+          description: its name, for people
+          maxLength: 300
+        folder:
+          type: string
+          default: ''
+          description: only for a library with several, see folders of the album
+          maxLength: 1500
+        no_genre:
+          type: boolean
+          default: false
+          description: there is none, on purpose
+        placeholders_ok:
+          type: boolean
+          default: false
+          description: names like "Track 1" are right
+      required:
+      - library_id
     MusicKindEnum:
       enum:
       - album
@@ -6884,6 +7049,34 @@ components:
         * `album` - album
         * `playlist` - playlist
         * `song` - song
+    MusicLibraries:
+      type: object
+      description: GET /api/music/libraries/ response, always 200
+      properties:
+        available:
+          type: boolean
+          description: metadata can be sent as finished
+        libraries:
+          type: array
+          items:
+            $ref: '#/components/schemas/MusicLibrary'
+        error:
+          type: string
+      required:
+      - available
+      - error
+      - libraries
+    MusicLibrary:
+      type: object
+      description: a music library of utunes
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+      required:
+      - id
+      - name
     MusicLibraryAlbum:
       type: object
       description: an album of the music library
@@ -7020,6 +7213,20 @@ components:
       - position
       - title
       - youtube_id
+    MusicProblem:
+      type: object
+      description: a value that utunes doesn't approve
+      properties:
+        youtube_id:
+          type: string
+        field:
+          type: string
+        reason:
+          type: string
+      required:
+      - field
+      - reason
+      - youtube_id
     MusicRelease:
       type: object
       description: an album, an EP or a single of an artist
@@ -7128,10 +7335,14 @@ components:
         version:
           type: string
           nullable: true
+        can_approve:
+          type: boolean
+          description: the token may approve finished metadata
         error:
           type: string
           nullable: true
       required:
+      - can_approve
       - error
       - ok
       - version
@@ -7200,7 +7411,8 @@ components:
           nullable: true
         genre:
           type: string
-          maxLength: 100
+          description: several with a semicolon
+          maxLength: 1000
         title:
           type: string
           maxLength: 300
@@ -7213,6 +7425,11 @@ components:
         track:
           type: integer
           maximum: 999
+          minimum: 1
+          nullable: true
+        disc:
+          type: integer
+          maximum: 99
           minimum: 1
           nullable: true
         youtube_id:
@@ -7253,7 +7470,8 @@ components:
           nullable: true
         genre:
           type: string
-          maxLength: 100
+          description: several with a semicolon
+          maxLength: 1000
         title:
           type: string
           maxLength: 300
@@ -7266,6 +7484,11 @@ components:
         track:
           type: integer
           maximum: 999
+          minimum: 1
+          nullable: true
+        disc:
+          type: integer
+          maximum: 99
           minimum: 1
           nullable: true
     MusicUrl:

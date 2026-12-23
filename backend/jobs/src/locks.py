@@ -70,9 +70,9 @@ def playlist_lock(wait_seconds: float = 0):
     )
 
 
-def music_lock():
+def music_lock(wait_seconds: float = 0):
     """one handoff to utunes at a time: two could start the same batch"""
-    return _hold(MUSIC_LOCK, 0, "utunes is being asked already")
+    return _hold(MUSIC_LOCK, wait_seconds, "utunes is being asked already")
 
 
 # a command waits this long for a running sync to finish

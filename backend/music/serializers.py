@@ -3,7 +3,7 @@
 # pylint: disable=abstract-method
 
 from jobs.serializers import JobSerializer
-from music.models import TrackStatus
+from music.models import ApprovalState, TrackStatus
 from music.src.catalog import TYPES
 from music.src.present import ACTIONS, STATES
 from rest_framework import serializers
@@ -45,7 +45,10 @@ class MusicAlbumTagsSerializer(NoOtherFields):
         required=False, allow_null=True, min_value=1000, max_value=2999
     )
     genre = serializers.CharField(
-        required=False, allow_blank=True, max_length=100
+        required=False,
+        allow_blank=True,
+        max_length=1000,
+        help_text="several with a semicolon",
     )
 
 
@@ -63,6 +66,9 @@ class MusicTrackTagsSerializer(MusicAlbumTagsSerializer):
     track = serializers.IntegerField(
         required=False, allow_null=True, min_value=1, max_value=999
     )
+    disc = serializers.IntegerField(
+        required=False, allow_null=True, min_value=1, max_value=99
+    )
 
 
 class MusicTrackEditSerializer(MusicTrackTagsSerializer):
@@ -78,12 +84,61 @@ class MusicEditsSerializer(NoOtherFields):
     tracks = MusicTrackEditSerializer(many=True, required=False)
 
 
+class MusicFinishedSerializer(NoOtherFields):
+    """
+    the metadata is finished: utunes approves it without its Pending page
+    """
+
+    library_id = serializers.RegexField(
+        r"^[A-Za-z0-9-]{1,64}$", help_text="where a person will land it"
+    )
+    library = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        default="",
+        max_length=300,
+        help_text="its name, for people",
+    )
+    folder = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        default="",
+        max_length=1500,
+        help_text="only for a library with several, see folders of the album",
+    )
+    no_genre = serializers.BooleanField(
+        required=False, default=False, help_text="there is none, on purpose"
+    )
+    placeholders_ok = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text='names like "Track 1" are right',
+    )
+
+
+class MusicChangeSerializer(MusicEditsSerializer):
+    """PUT /api/music/<id>/edits/"""
+
+    finished = MusicFinishedSerializer(
+        required=False,
+        allow_null=True,
+        help_text="null: a person approves it in utunes; left out: no change",
+    )
+
+
 class MusicAddSerializer(MusicUrlSerializer):
     """POST /api/music/"""
 
     edits = MusicEditsSerializer(
         required=False,
         help_text="metadata to use instead of YouTube's",
+    )
+
+    finished = MusicFinishedSerializer(
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text="null: a person approves it in utunes",
     )
 
     again = serializers.BooleanField(
@@ -225,6 +280,16 @@ class MusicAlbumSerializer(serializers.Serializer):
     editable = serializers.BooleanField(
         help_text="TA has the songs: the metadata can be changed here"
     )
+    finished = MusicFinishedSerializer(allow_null=True)
+    approval = serializers.ChoiceField(
+        choices=ApprovalState.choices,
+        allow_blank=True,
+        help_text="what became of the finished metadata in utunes",
+    )
+    approval_note = serializers.CharField(allow_blank=True)
+    can_answer = serializers.BooleanField(
+        help_text="utunes asked for metadata: it can be sent again, finished"
+    )
     actions = serializers.ListField(
         child=serializers.ChoiceField(choices=ACTIONS)
     )
@@ -256,10 +321,25 @@ class MusicTrackSerializer(serializers.Serializer):
     edits = MusicTrackTagsSerializer()
 
 
+class MusicProblemSerializer(serializers.Serializer):
+    """a value that utunes doesn't approve"""
+
+    youtube_id = serializers.CharField(allow_blank=True)
+    field = serializers.CharField(allow_blank=True)
+    reason = serializers.CharField()
+
+
 class MusicAlbumDetailSerializer(MusicAlbumSerializer):
     """an album with its songs"""
 
     tracks = MusicTrackSerializer(many=True)
+    problems = MusicProblemSerializer(
+        many=True, help_text="what utunes asked for"
+    )
+    folders = serializers.ListField(
+        child=serializers.CharField(),
+        help_text="of the library, when utunes asked for one of them",
+    )
 
 
 class MusicPaginateSerializer(serializers.Serializer):
@@ -302,4 +382,30 @@ class MusicTestSerializer(serializers.Serializer):
 
     ok = serializers.BooleanField()
     version = serializers.CharField(allow_null=True)
+    can_approve = serializers.BooleanField(
+        help_text="the token may approve finished metadata"
+    )
     error = serializers.CharField(allow_null=True)
+
+
+class MusicLibrarySerializer(serializers.Serializer):
+    """a music library of utunes"""
+
+    id = serializers.CharField()
+    name = serializers.CharField()
+
+
+class MusicLibrariesSerializer(serializers.Serializer):
+    """GET /api/music/libraries/ response, always 200"""
+
+    available = serializers.BooleanField(
+        help_text="metadata can be sent as finished"
+    )
+    libraries = MusicLibrarySerializer(many=True)
+    error = serializers.CharField(allow_blank=True)
+
+
+class MusicGenresQuerySerializer(serializers.Serializer):
+    """GET /api/music/genres/"""
+
+    library_id = serializers.RegexField(r"^[A-Za-z0-9-]{1,64}$")

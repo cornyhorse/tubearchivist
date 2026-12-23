@@ -22,6 +22,15 @@ export const TRACK_LABEL: Record<MusicTrack['status'], string> = {
   removed: 'Not kept',
 };
 
+/** what became of finished metadata, while a person has something to do in utunes */
+export const approvalText = (album: MusicAlbum) => {
+  if (album.state !== 'review' || !album.approval) return '';
+  if (album.approval === 'approved') {
+    return ['Approved, ready to land', album.approval_note].filter(Boolean).join('. ');
+  }
+  return `On the Pending page: ${album.approval_note}`;
+};
+
 /** the title as a person changed it, or else YouTube's */
 export const titleOf = (album: MusicAlbum) => album.edits.album || album.title;
 

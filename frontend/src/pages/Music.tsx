@@ -11,7 +11,7 @@ import {
 } from '../api/ux/client';
 import AddMusic from '../components/music/AddMusic';
 import AlbumDialog from '../components/music/AlbumDialog';
-import { isMoving, songs, STATE_LABEL, titleOf } from '../components/music/musicText';
+import { approvalText, isMoving, songs, STATE_LABEL, titleOf } from '../components/music/musicText';
 import LoadError from '../components/LoadError';
 import LoadingIndicator from '../components/LoadingIndicator';
 import ScrollToTopOnNavigate from '../components/ScrollToTop';
@@ -49,6 +49,12 @@ const State = ({ album }: { album: MusicAlbum }) => {
         <>
           <br />
           <span className="ux-muted">{progress?.message || album.message}</span>
+        </>
+      )}
+      {approvalText(album) && (
+        <>
+          <br />
+          <span className={album.can_answer ? 'ux-failed' : 'ux-muted'}>{approvalText(album)}</span>
         </>
       )}
     </>
@@ -142,6 +148,17 @@ const Music = () => {
       className: 'ux-col-actions',
       render: album => (
         <div className="ux-row-actions">
+          {album.can_answer && (
+            <button
+              type="button"
+              className="ux-row-button"
+              title="Fill in what utunes asked for"
+              aria-label={`Fill in: ${titleOf(album)}`}
+              onClick={() => setShown(album)}
+            >
+              Fill in…
+            </button>
+          )}
           {album.actions.includes('retry') && (
             <button
               type="button"
