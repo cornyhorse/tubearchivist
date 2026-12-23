@@ -21,6 +21,8 @@ from music.models import (
     TrackStatus,
     new_token,
 )
+from music.src import metadata
+from music.src.errors import MusicError
 from music.src.links import MusicLink, parse_link
 
 JOB = "music_download"
@@ -28,13 +30,8 @@ CACHE_SECONDS = 600
 # utunes takes 1000 files per batch by default, and nobody reviews more
 MAX_TRACKS = 500
 TOPIC = " - Topic"
-VARIOUS = "Various Artists"
 # the channel of releases that YouTube has no artist channel for
 NO_ARTIST = "Release - Topic"
-
-
-class MusicError(ValueError):
-    """the request can't be done, the message says why"""
 
 
 def artist_name(name: str | None) -> str:
@@ -50,7 +47,7 @@ def _main_artist(tracks: list[dict]) -> str:
     if not names:
         return ""
     name, count = names.most_common(1)[0]
-    return name if count * 2 > len(tracks) else VARIOUS
+    return name if count * 2 > len(tracks) else metadata.VARIOUS
 
 
 def _track(entry: dict, position: int) -> dict:
@@ -167,6 +164,7 @@ def preview(url: str) -> dict:
     return {
         **listing,
         "tracks": tracks,
+        "edits": metadata.edits_dict(album),
         "new_count": sum(not t["downloaded_at"] for t in tracks),
         "album_id": album.pk if album else None,
         "in_progress": bool(album and album.status not in SETTLED),
@@ -186,11 +184,16 @@ def queue_download(album: MusicAlbum, created_by: str) -> Job:
 
 
 def add(
-    url: str, again: bool = False, created_by: str = CreatedBy.USER
+    url: str,
+    again: bool = False,
+    edits: dict | None = None,
+    created_by: str = CreatedBy.USER,
 ) -> MusicAlbum:
     """
     download an album, a playlist or a song
     songs that were downloaded before are left out, unless again
+    edits: metadata to use instead of YouTube's; None keeps what was changed
+    the last time
     """
     found = preview(url)
     wanted = [t for t in found["tracks"] if again or not t["downloaded_at"]]
@@ -229,6 +232,8 @@ def add(
                     "file_name": "",
                 },
             )
+        if edits is not None:
+            metadata.store_edits(album, edits)
     queue_download(album, created_by)
     return album
 

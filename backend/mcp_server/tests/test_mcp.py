@@ -27,6 +27,7 @@ from jobs.src.engine import enqueue, execute
 from mcp_server import tools
 from mcp_server.tools import BY_NAME
 from mediaserver.src import settings as ms_settings
+from music.models import MusicAlbum
 from playlist.models import Playlist
 from rest_framework.authtoken.models import Token
 from rest_framework.test import APIClient
@@ -641,3 +642,28 @@ def test_music(mcp, monkeypatch):
     found = mcp.tool("search_music", query="miles")["structuredContent"]
     assert found["total"] == 1
     assert found["albums"][0]["title"] == "So What"
+
+    MusicAlbum.objects.update(status="landed")
+    bad = mcp.tool("add_music", url=url, metadata={"album": {"year": 1}})
+    assert bad["isError"] and "metadata" in str(bad)
+    again = mcp.tool(
+        "add_music", url=url, metadata={"album": {"genre": "Jazz"}}
+    )
+    assert again["structuredContent"]["edits"] == {"genre": "Jazz"}
+
+
+def test_find_music_artist(mcp, monkeypatch):
+    """by name, then the releases of one"""
+    tools = "mcp_server.tools."
+    monkeypatch.setattr(tools + "find_artists", lambda name: [{"name": name}])
+    monkeypatch.setattr(tools + "artist_releases", lambda key: {"id": key})
+    found = mcp.tool("find_music_artist", artist="miles")["structuredContent"]
+    assert found == {"artists": [{"name": "miles"}]}
+    one = mcp.tool("find_music_artist", artist_id="UC1")["structuredContent"]
+    assert one == {"id": "UC1"}
+
+    def refuse(_key):
+        raise ValueError("not an artist")
+
+    monkeypatch.setattr(tools + "artist_releases", refuse)
+    assert "not an artist" in str(mcp.tool("find_music_artist", artist_id="x"))

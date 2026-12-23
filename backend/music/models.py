@@ -83,6 +83,8 @@ class MusicAlbum(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     landed_at = models.DateTimeField(null=True, blank=True)
+    # metadata that a person changed, see music.src.metadata
+    edits = models.JSONField(default=dict, blank=True)
 
     class Meta:
         ordering = ["-created_at", "-id"]
@@ -114,6 +116,10 @@ class MusicTrack(models.Model):
     landed_at = models.DateTimeField(null=True, blank=True)
     # path in the library, as utunes names it
     landed_as = models.TextField(blank=True, default="")
+    # what YouTube says of the song, known when it is downloaded
+    tags = models.JSONField(default=dict, blank=True)
+    # what a person changed of it
+    edits = models.JSONField(default=dict, blank=True)
 
     class Meta:
         ordering = ["position", "id"]

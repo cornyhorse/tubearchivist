@@ -50,6 +50,10 @@ export type MediaServer = Schemas['MediaServer'];
 export type MediaServerTest = Schemas['MediaServerTest'];
 export type Library = Schemas['Library'];
 export type MusicPreview = Schemas['MusicPreview'];
+export type MusicEdits = Schemas['MusicEdits'];
+export type MusicArtist = Schemas['MusicArtist'];
+export type MusicArtistDetail = Schemas['MusicArtistDetail'];
+export type MusicRelease = Schemas['MusicRelease'];
 export type MusicAlbum = Schemas['MusicAlbum'];
 export type MusicAlbumDetail = Schemas['MusicAlbumDetail'];
 export type MusicTrack = Schemas['MusicTrack'];
@@ -205,8 +209,12 @@ export const listMusic = (params: { q?: string; open?: boolean; page?: number })
 export const getMusic = (id: number) => get<MusicAlbumDetail>(`/api/music/${id}/`);
 export const previewMusic = (url: string) =>
   send<MusicPreview>('POST', '/api/music/preview/', { url });
-export const addMusic = (url: string, again: boolean) =>
-  send<MusicAlbum>('POST', '/api/music/', { url, again });
+export const addMusic = (url: string, again: boolean, edits: MusicEdits) =>
+  send<MusicAlbum>('POST', '/api/music/', { url, again, edits });
+export const editMusic = (id: number, edits: MusicEdits) =>
+  send<MusicAlbumDetail>('PUT', `/api/music/${id}/edits/`, edits);
+export const findArtists = (q: string) => get<MusicArtist[]>('/api/music/artists/', { q });
+export const getArtist = (id: string) => get<MusicArtistDetail>(`/api/music/artists/${id}/`);
 export const musicAction = (id: number, action: MusicAction) =>
   send<MusicAlbum>('POST', `/api/music/${id}/actions/`, { action });
 export const checkMusic = () => send<null>('POST', '/api/music/check/');

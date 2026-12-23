@@ -14,15 +14,19 @@ import yt_dlp
 from appsettings.src.config import AppConfig
 from common.src.env_settings import EnvironmentSettings
 from common.src.helper import rand_sleep
+from django.db import transaction
 from django.utils import timezone
 from download.src.yt_dlp_base import YtWrap
 from music.models import AlbumStatus, MusicAlbum, MusicTrack, TrackStatus
 from music.src.lookup import artist_name
+from music.src.metadata import effective
 from music.src.settings import MusicSettings
 from music.src.tags import (
     album_art,
+    change_tags,
     check_length,
     fetch_cover,
+    read_tags,
     write_tags,
 )
 from mutagen import MutagenError
@@ -192,7 +196,6 @@ class AlbumDownloader:
         # say which number they have
         single = not is_album and bool(name) and name == title
         return {
-            "youtube_id": track.youtube_id,
             "title": title,
             "artists": artists,
             "album": name,
@@ -224,10 +227,11 @@ class AlbumDownloader:
         if album.kind != "playlist":
             self._complete_album()
         tags = self._tags(track)
-        write_tags(source, tags, self._cover())
+        write_tags(source, track.youtube_id, tags, self._cover())
         # the id finds the song again in utunes, the library names it anew.
         # Without a track number the name can't begin with one: utunes would
-        # take it from there ("99 Luftballons")
+        # take it from there ("99 Luftballons"). What a person changed is
+        # written at the end, the name stays as it is
         name = safe_name(tags["title"])
         if tags["track"]:
             name = f"{tags['track']:02} {name} [{track.youtube_id}].m4a"
@@ -239,6 +243,7 @@ class AlbumDownloader:
         os.replace(partial, self.folder / name)
         track.title = tags["title"]
         track.artist = "; ".join(tags["artists"])
+        track.tags = tags
         track.file_name = name
         track.status = TrackStatus.DOWNLOADED
         track.message = ""
@@ -248,6 +253,7 @@ class AlbumDownloader:
             update_fields=[
                 "title",
                 "artist",
+                "tags",
                 "file_name",
                 "status",
                 "message",
@@ -272,14 +278,38 @@ class AlbumDownloader:
             os.chown(path, uid, gid)
 
 
+def apply_edits(album: MusicAlbum, folder: Path) -> None:
+    """write what a person changed into the songs; safe to repeat"""
+    for track in album.tracks.filter(status=TrackStatus.DOWNLOADED):
+        path = folder / track.file_name
+        if not path.is_file():
+            continue
+        try:
+            if not track.tags:
+                # downloaded before TA kept them
+                track.tags = read_tags(path)
+                track.save(update_fields=["tags"])
+            change_tags(path, effective(album, track))
+        except MutagenError as err:
+            raise OSError(f"{track.title}: {err}") from err
+
+
+@transaction.atomic
 def complete(album: MusicAlbum, config: MusicSettings) -> None:
-    """show the finished folder to utunes; safe to repeat"""
+    """
+    show the finished folder to utunes; safe to repeat. A change of the
+    metadata comes before this or is refused, never in between
+    """
+    now = MusicAlbum.objects.select_for_update().get(pk=album.pk)
+    album.edits = now.edits
     folder = work_folder(config, album)
     target = config.handoff(folder_name(album))
+    # before utunes can see it, unless this was stopped after the rename
+    apply_edits(album, folder if folder.is_dir() else target)
     if folder.is_dir():
         os.replace(folder, target)
     if not target.is_dir():
         raise FileNotFoundError("the downloaded songs are gone")
     album.status = AlbumStatus.READY
     album.message = ""
-    album.save()
+    album.save(update_fields=["status", "message", "token", "batch_id"])

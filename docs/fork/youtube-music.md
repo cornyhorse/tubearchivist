@@ -8,7 +8,9 @@ the songs.
 
 | Step | Who |
 |---|---|
+| Find an artist on YouTube Music and list their albums, EPs and singles | TA |
 | Read an album, a playlist or a song link; show what of it was downloaded before | TA |
+| Change the metadata before the songs are handed over (optional) | a person, in TA |
 | Download the audio (YouTube's own AAC, not converted), check it's whole, write tags and cover | TA |
 | Copy it into an ingest batch, scan it, prepare it (format `keep`) | utunes, asked by TA |
 | **Review the batch, pick the library, land it** | **a person, in utunes** |
@@ -36,6 +38,35 @@ stopped or cancelled.
 The beat task `music_poll` moves albums on every two minutes, and the
 download job calls it when it's done. When utunes is down nothing changes
 and the album says why.
+
+## Finding an artist
+
+`music.src.catalog` asks YouTube Music with `ytmusicapi`, without an account;
+yt-dlp finds the same but returns ids without titles. It isn't an official
+API: when YouTube changes its pages the search says so, and links go on
+working, because they are read with yt-dlp. Answers are kept for ten
+minutes. A release is marked when it's in the record: by its id, or, for a
+single that YouTube lists without its playlist, by title and artist.
+
+## Metadata
+
+What is written into a song comes from three places, the first one counts:
+
+1. what a person changed of the song (`MusicTrack.edits`);
+2. what a person changed of the album (`MusicAlbum.edits`);
+3. what YouTube says (`MusicTrack.tags`).
+
+- An empty field is no change: YouTube's value stays.
+- It can be changed before the download, while it runs, and while an album is
+  `incomplete` or `returned`. From `ready` on utunes has the songs or is about
+  to, and its own editor is the place.
+- The changes are written into the files when they are handed over
+  (`download.apply_edits`), so they can be made and undone without another
+  download. File names stay as YouTube has them.
+- A playlist that gets an album name becomes one album: its songs are
+  numbered in the order of the playlist, the album artist is "Various
+  Artists" and the year is empty unless a person says otherwise. Different
+  ones would make utunes file it in several folders.
 
 ## What must hold
 
@@ -71,9 +102,10 @@ missing, and nothing else changes.
 ## Known limits
 
 - A song from a playlist, or a lone song of an album, has no track number:
-  YouTube doesn't say it. utunes won't land it until a person enters one. An
+  YouTube doesn't say it. utunes won't land it until a person enters one,
+  there or before in TA. An
   album link has them all. When YouTube doesn't name the album either, utunes
   suggests the name of the handoff folder, with its token: change it there.
 - Songs come as AAC at about 130 kbit/s, which is what YouTube offers without
   a Premium account.
-- Links are added by hand. TA doesn't follow artists.
+- Music is added by hand. TA doesn't follow artists.

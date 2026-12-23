@@ -13,12 +13,15 @@ from jobs.src.engine import active_jobs
 from jobs.src.present import job_dict
 from music.models import AlbumStatus, MusicAlbum, TrackStatus, new_token
 from music.src.download import (
+    apply_edits,
     check_folder,
     complete,
     folder_name,
     remove_copies,
 )
-from music.src.lookup import JOB, MusicError, queue_download
+from music.src.errors import MusicError
+from music.src.lookup import JOB, queue_download
+from music.src.metadata import EDITABLE
 from music.src.settings import MusicSettings, load
 from music.src.utunes import UtunesClient, UtunesError
 
@@ -53,6 +56,11 @@ def test() -> dict:
     except UtunesError as err:
         return {"ok": False, "version": None, "error": str(err)}
     return {"ok": True, "version": answer["version"], "error": None}
+
+
+def state_of(album: MusicAlbum) -> str:
+    """where an album is"""
+    return _state(album, active_jobs(JOB, [str(album.pk)]))
 
 
 def _state(album: MusicAlbum, job) -> str:
@@ -110,6 +118,8 @@ def albums_dicts(albums: list[MusicAlbum]) -> list[dict]:
                 "cover_url": album.cover_url,
                 "state": state,
                 "message": album.message,
+                "edits": album.edits,
+                "editable": album.status in EDITABLE,
                 "actions": _allowed(state, held),
                 "track_count": count["total"],
                 "downloaded_count": count["downloaded"],
@@ -136,6 +146,8 @@ def album_dict(album: MusicAlbum) -> dict:
         "downloaded_at",
         "landed_at",
         "landed_as",
+        "tags",
+        "edits",
     )
     return {
         **albums_dicts([album])[0],
@@ -155,11 +167,15 @@ def find(query: str = "", open_only: bool = False):
             Q(title__icontains=word)
             | Q(artist__icontains=word)
             | Q(source_id=word)
+            | Q(edits__album__icontains=word)
+            | Q(edits__album_artist__icontains=word)
             | Q(
                 pk__in=MusicAlbum.objects.filter(
                     Q(tracks__title__icontains=word)
                     | Q(tracks__artist__icontains=word)
                     | Q(tracks__youtube_id=word)
+                    | Q(tracks__edits__title__icontains=word)
+                    | Q(tracks__edits__artists__icontains=word)
                 ).values("pk")
             )
         )
@@ -209,6 +225,8 @@ def _send(album: MusicAlbum, config: MusicSettings) -> None:
     """hand over what is there"""
     old = config.handoff(folder_name(album))
     if album.status == AlbumStatus.RETURNED:
+        # first what can fail: the folder has to keep a token that is known
+        apply_edits(album, old)
         _new_handoff(album)
         os.replace(old, config.handoff(folder_name(album)))
     complete(album, config)

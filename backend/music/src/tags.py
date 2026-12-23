@@ -84,26 +84,69 @@ def fetch_cover(url: str | None) -> bytes | None:
         return None
 
 
-def write_tags(path: Path, tags: dict, cover: bytes | None) -> None:
+def _atoms(tags: dict) -> dict:
+    """the tags as an MP4 file has them, an empty list for none"""
+    track = (tags.get("track"), tags.get("total") or 0)
+    return {
+        "\xa9nam": [tags["title"]],
+        "\xa9ART": tags.get("artists") or [],
+        "\xa9alb": [tags["album"]] if tags.get("album") else [],
+        "aART": [tags["album_artist"]] if tags.get("album_artist") else [],
+        "\xa9day": [str(tags["year"])] if tags.get("year") else [],
+        "\xa9gen": [tags["genre"]] if tags.get("genre") else [],
+        "trkn": [track] if track[0] else [],
+    }
+
+
+def read_tags(path: Path) -> dict:
+    """the tags of a song that TA wrote before"""
+    song = MP4(path)
+
+    def first(atom: str):
+        return (song.get(atom) or [None])[0]
+
+    track, total = first("trkn") or (0, 0)
+    return {
+        "title": first("\xa9nam"),
+        "artists": song.get("\xa9ART") or [],
+        "album": first("\xa9alb") or "",
+        "album_artist": first("aART") or "",
+        "year": int(first("\xa9day") or 0) or None,
+        "track": track,
+        "total": total,
+    }
+
+
+def change_tags(path: Path, tags: dict) -> None:
+    """write other tags into a song that has some, if they are different"""
+    song = MP4(path)
+    changed = False
+    for atom, value in _atoms(tags).items():
+        if (song.get(atom) or []) == value:
+            continue
+        changed = True
+        if value:
+            song[atom] = value
+        else:
+            del song[atom]
+    if changed:
+        song.save()
+
+
+def write_tags(
+    path: Path, youtube_id: str, tags: dict, cover: bytes | None
+) -> None:
     """
-    tags: youtube_id, title, artists, album, album_artist, year, track,
-    total; those that aren't known stay empty, utunes asks for them
+    tags: title, artists, album, album_artist, year, genre, track, total;
+    those that aren't known stay empty, utunes asks for them
     """
     song = MP4(path)
     song.delete()
     song = MP4(path)
-    song["\xa9nam"] = [tags["title"]]
-    song[SOURCE_TAG] = [tags["youtube_id"].encode()]
-    if tags["artists"]:
-        song["\xa9ART"] = tags["artists"]
-    if tags["album"]:
-        song["\xa9alb"] = [tags["album"]]
-    if tags["album_artist"]:
-        song["aART"] = [tags["album_artist"]]
-    if tags["year"]:
-        song["\xa9day"] = [str(tags["year"])]
-    if tags["track"]:
-        song["trkn"] = [(tags["track"], tags["total"])]
+    song[SOURCE_TAG] = [youtube_id.encode()]
+    for atom, value in _atoms(tags).items():
+        if value:
+            song[atom] = value
     if cover:
         song["covr"] = [MP4Cover(cover, imageformat=MP4Cover.FORMAT_JPEG)]
     song.save()

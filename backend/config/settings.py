@@ -293,6 +293,7 @@ SPECTACULAR_SETTINGS = {
         "ApiKeySourceEnum": "mediaserver.serializers.KEY_SOURCES",
         "MusicActionEnum": "music.src.present.ACTIONS",
         "MusicKindEnum": "music.serializers.KINDS",
+        "MusicReleaseTypeEnum": "music.src.catalog.TYPES",
         "MusicStateEnum": "music.src.present.STATES",
         "NumberingSourceEnum": "download.serializers_found.NUMBERING_SOURCES",
         "RuleActionEnum": "download.serializers.RULE_ACTIONS",

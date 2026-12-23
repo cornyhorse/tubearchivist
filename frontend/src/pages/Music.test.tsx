@@ -28,6 +28,8 @@ const album = (changes = {}) => ({
   cover_url: 'https://i.ytimg.com/x',
   state: 'review',
   message: '',
+  edits: {},
+  editable: false,
   actions: [],
   track_count: 2,
   downloaded_count: 2,
@@ -46,6 +48,8 @@ const track = (position: number, changes = {}) => ({
   duration_seconds: 65,
   downloaded_at: null,
   landed_at: null,
+  tags: {},
+  edits: {},
   ...changes,
 });
 const preview = (changes = {}) => ({
@@ -55,6 +59,7 @@ const preview = (changes = {}) => ({
   artist: 'Miles Davis',
   cover_url: '',
   tracks: [track(1, { downloaded_at: '2026-01-02T00:00:00Z' }), track(2)],
+  edits: { album: {}, tracks: [] },
   new_count: 1,
   album_id: null,
   in_progress: false,
@@ -94,10 +99,10 @@ afterEach(() => {
 
 const open = (page = <Music />) => render(<MemoryRouter>{page}</MemoryRouter>);
 const lookUp = async () => {
-  fireEvent.change(await screen.findByRole('textbox', { name: /Paste a link/ }), {
+  fireEvent.change(await screen.findByRole('textbox', { name: /paste a link/ }), {
     target: { value: ` ${URL_TEXT} ` },
   });
-  fireEvent.click(screen.getByRole('button', { name: 'Look it up' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Search' }));
 };
 const posts = () => sent.filter(item => item.call.startsWith('POST'));
 
@@ -114,7 +119,10 @@ describe('adding music', () => {
     expect(await screen.findByText('Downloading Kind Of Blue.')).toBeTruthy();
     expect(posts()).toEqual([
       { call: 'POST /api/music/preview/', body: { url: URL_TEXT } },
-      { call: 'POST /api/music/', body: { url: URL_TEXT, again: true } },
+      {
+        call: 'POST /api/music/',
+        body: { url: URL_TEXT, again: true, edits: { album: {}, tracks: [] } },
+      },
     ]);
     // ready for the next one
     expect(screen.queryByRole('article')).toBeNull();
@@ -153,13 +161,13 @@ describe('adding music', () => {
     open();
     await lookUp();
     await waitFor(() => expect(posts()).toHaveLength(1));
-    fireEvent.change(screen.getByRole('textbox', { name: /Paste a link/ }), {
+    fireEvent.change(screen.getByRole('textbox', { name: /paste a link/ }), {
       target: { value: 'https://music.youtube.com/watch?v=other' },
     });
     answer([200, preview()]);
     await new Promise(resolve => setTimeout(resolve, 20));
     expect(screen.queryByRole('article')).toBeNull();
-    const button = screen.getByRole('button', { name: 'Look it up' });
+    const button = screen.getByRole('button', { name: 'Search' });
     expect((button as HTMLButtonElement).disabled).toBe(false);
   });
 
@@ -168,8 +176,242 @@ describe('adding music', () => {
     open();
     const link = await screen.findByRole('link', { name: 'See what’s missing' });
     expect(link.getAttribute('href')).toBe('/settings/media-server/#music');
-    expect(screen.queryByRole('textbox', { name: /Paste a link/ })).toBeNull();
+    expect(screen.queryByRole('textbox', { name: /paste a link/ })).toBeNull();
     expect(await screen.findByRole('button', { name: 'Kind Of Blue' })).toBeTruthy();
+  });
+});
+
+const ARTISTS = 'GET /api/music/artists/';
+const release = (number: number, changes = {}) => ({
+  source_id: `OLAK5uy_${number}`,
+  title: `Record ${number}`,
+  type: 'album',
+  year: 1950 + number,
+  cover_url: '',
+  album_id: null,
+  state: null,
+  ...changes,
+});
+const search = async (text: string) => {
+  fireEvent.change(await screen.findByRole('textbox', { name: /Search for an artist/ }), {
+    target: { value: text },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+};
+const type = (label: string, value: string) =>
+  fireEvent.change(screen.getByLabelText(label), { target: { value } });
+
+describe('searching for an artist', () => {
+  beforeEach(() => {
+    answers[ARTISTS] = [200, [{ id: 'UC1', name: 'Miles Davis', image_url: 'https://yt3/m' }]];
+    answers['GET /api/music/artists/UC1/'] = [
+      200,
+      {
+        id: 'UC1',
+        name: 'Miles Davis',
+        image_url: '',
+        releases: [
+          ...Array.from({ length: 50 }, (_, index) => release(index + 1)),
+          release(60, { type: 'ep', title: 'Short', state: 'landed', cover_url: 'https://yt3/s' }),
+          release(61, { type: 'single', title: 'One song', year: null }),
+        ],
+      },
+    ];
+  });
+
+  it('lists the releases, and downloads the one that is chosen', async () => {
+    answers['POST /api/music/preview/'] = [200, preview({ title: 'Record 9' })];
+    answers['POST /api/music/'] = [201, album()];
+    open();
+    await search('miles');
+    fireEvent.click(await screen.findByRole('button', { name: 'Miles Davis' }));
+    expect(await screen.findByRole('button', { name: /^Record 48/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Record 49/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    expect(screen.getByRole('button', { name: /^Record 49/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /^Record 9/ }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(await within(dialog).findByRole('button', { name: 'Download 1 song' }));
+    expect(await screen.findByText('Downloading Record 9.')).toBeTruthy();
+    expect(posts().map(item => (item.body as { url: string }).url)).toEqual([
+      'OLAK5uy_9',
+      'OLAK5uy_9',
+    ]);
+    // there may be more to choose
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Miles Davis' })).toBeTruthy();
+  });
+
+  it('shows singles and EPs apart, and filters by title and year', async () => {
+    open();
+    await search('miles');
+    fireEvent.click(await screen.findByRole('button', { name: 'Miles Davis' }));
+    fireEvent.click(await screen.findByRole('tab', { name: /Singles/ }));
+    expect(screen.getByRole('button', { name: /Short.*EP · 2010.*In your library/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /One song.*Single/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: /Albums/ }));
+    const filter = screen.getByRole('searchbox', { name: /Filter the releases/ });
+    fireEvent.change(filter, { target: { value: '1977' } });
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^Record 1 / })).toBeNull());
+    expect(screen.getByRole('button', { name: /^Record 27/ })).toBeTruthy();
+    fireEvent.change(filter, { target: { value: 'zzz' } });
+    expect(await screen.findByText('Nothing matches.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Other artists/ }));
+    expect(await screen.findByRole('button', { name: 'Miles Davis' })).toBeTruthy();
+  });
+
+  it('begins with the singles when there are no albums, and closes a release', async () => {
+    answers['GET /api/music/artists/UC1/'] = [
+      200,
+      { id: 'UC1', name: 'New', image_url: '', releases: [release(1, { type: 'single' })] },
+    ];
+    open();
+    await search('new');
+    fireEvent.click(await screen.findByRole('button', { name: 'Miles Davis' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Record 1/ }));
+    const dialog = await screen.findByRole('dialog');
+    expect((await within(dialog).findByRole('alert')).textContent).toContain('boom');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('says when nobody has that name, or nothing was released', async () => {
+    answers[ARTISTS] = [200, []];
+    open();
+    await search('qqqq');
+    expect(await screen.findByText('YouTube Music has no artist with that name.')).toBeTruthy();
+    answers[ARTISTS] = [200, [{ id: 'UC1', name: 'Quiet', image_url: '' }]];
+    answers['GET /api/music/artists/UC1/'] = [
+      200,
+      { id: 'UC1', name: 'Quiet', image_url: '', releases: [] },
+    ];
+    await search('quiet');
+    fireEvent.click(await screen.findByRole('button', { name: 'Quiet' }));
+    expect(await screen.findByText('There is nothing here.')).toBeTruthy();
+  });
+
+  it('knows a link or an id from a name', async () => {
+    answers['POST /api/music/preview/'] = [200, preview()];
+    open();
+    for (const text of [
+      'music.youtube.com/watch?v=x',
+      'OLAK5uy_1234567890',
+      'https://youtu.be/x',
+    ]) {
+      await search(text);
+      await screen.findByRole('article');
+    }
+    expect(posts().map(item => (item.body as { url: string }).url)).toEqual([
+      'https://music.youtube.com/watch?v=x',
+      'OLAK5uy_1234567890',
+      'https://youtu.be/x',
+    ]);
+    expect(sent.some(item => item.call.startsWith(ARTISTS))).toBe(false);
+  });
+});
+
+describe('metadata', () => {
+  it('sends only what was changed', async () => {
+    answers['POST /api/music/preview/'] = [
+      200,
+      preview({
+        edits: {
+          album: { genre: 'Jazz' },
+          tracks: [
+            { youtube_id: 'song2', artists: ['A', 'B'], genre: 'Blues' },
+            { youtube_id: 'gone', title: 'x' },
+          ],
+        },
+      }),
+    ];
+    answers['POST /api/music/'] = [201, album()];
+    open();
+    await lookUp();
+    expect(await screen.findByText('With your changes')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit metadata' }));
+    expect((screen.getByLabelText('Artists of song 2') as HTMLInputElement).value).toBe('A; B');
+    expect((screen.getByLabelText('Album') as HTMLInputElement).value).toBe('Kind Of Blue');
+    type('Year', '1997');
+    type('Album artist', ' Miles Davis ');
+    type('Album', '');
+    type('Title of song 1', 'So What (Take 2)');
+    type('Track number of song 1', '7');
+    type('Artists of song 1', 'Miles Davis; Bill Evans;');
+    // Enter ends the typing, it doesn't start the download
+    expect(fireEvent.keyDown(screen.getByLabelText('Year'), { key: 'Enter' })).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Back to the songs' }));
+    expect(screen.getByText('So What (Take 2)')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Download 1 song' }));
+    await screen.findByText('Downloading Kind Of Blue.');
+    expect(posts()[1].body).toEqual({
+      url: URL_TEXT,
+      again: false,
+      edits: {
+        album: { year: 1997, genre: 'Jazz' },
+        tracks: [
+          {
+            youtube_id: 'song1',
+            title: 'So What (Take 2)',
+            artists: ['Miles Davis', 'Bill Evans'],
+            track: 7,
+          },
+          { youtube_id: 'song2', artists: ['A', 'B'], genre: 'Blues' },
+        ],
+      },
+    });
+  });
+
+  it('makes an album of a playlist, and has one set of fields for a song', async () => {
+    answers['POST /api/music/preview/'] = [200, preview({ kind: 'playlist', artist: '' })];
+    open();
+    await lookUp();
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit metadata' }));
+    expect(screen.getByText(/file the whole playlist as one album/)).toBeTruthy();
+    expect(screen.getByLabelText('Album of song 2')).toBeTruthy();
+    answers['POST /api/music/preview/'] = [200, preview({ kind: 'song', tracks: [track(1)] })];
+    await lookUp();
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit metadata' }));
+    expect(screen.getByLabelText('Track number')).toBeTruthy();
+    expect(screen.queryByLabelText('Album of song 1')).toBeNull();
+  });
+
+  it('can be changed until utunes has the songs', async () => {
+    const row = {
+      state: 'returned',
+      editable: true,
+      edits: { album: 'Blue', album_artist: 'Miles', year: 1960 },
+    };
+    const songs = [
+      track(1, {
+        status: 'downloaded',
+        message: '',
+        landed_as: '',
+        tags: { title: 'So What', artists: ['Miles', 'Bill'], album: 'Kind Of Blue', track: 1 },
+        edits: { title: 'So What!' },
+      }),
+      track(2, { status: 'failed', message: '', landed_as: '' }),
+    ];
+    answers['GET /api/music/'] = list([album(row)]);
+    answers['GET /api/music/1/'] = [200, album({ ...row, tracks: songs })];
+    open();
+    expect(await screen.findByText('Miles · 1960')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Blue' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByText('So What!')).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Edit metadata' }));
+    type('Title of song 1', '');
+    type('Genre', 'Jazz');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect((await within(dialog).findByRole('alert')).textContent).toContain('boom');
+    answers['PUT /api/music/1/edits/'] = [200, album({ tracks: songs })];
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    fireEvent.click(await within(dialog).findByRole('button', { name: 'Edit metadata' }));
+    expect(sent.filter(item => item.call.startsWith('PUT'))[1].body).toEqual({
+      album: { album: 'Blue', album_artist: 'Miles', year: 1960, genre: 'Jazz' },
+      tracks: [],
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(within(dialog).queryByRole('button', { name: 'Save' })).toBeNull();
   });
 });
 

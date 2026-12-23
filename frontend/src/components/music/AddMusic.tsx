@@ -1,85 +1,87 @@
 import { FormEvent, useId, useRef, useState } from 'react';
-import { addMusic, MusicPreview, previewMusic } from '../../api/ux/client';
+import { findArtists, MusicArtist, MusicPreview, previewMusic } from '../../api/ux/client';
 import errorText from '../../functions/errorText';
-import { ago, duration } from '../../functions/timeText';
-import { songs } from './musicText';
-
-const KIND_LABEL = { album: 'Album', playlist: 'Playlist', song: 'Song' };
+import ArtistReleases from './ArtistReleases';
+import FoundMusic from './FoundMusic';
 
 type AddMusicProps = { onAdded: (message: string) => void };
+type Found =
+  | { kind: 'link'; url: string; preview: MusicPreview }
+  | { kind: 'artists'; artists: MusicArtist[] };
 
-/** paste a link, see what of it was downloaded before, then download the rest */
+const LINK = /^(https?:\/\/|(www\.|m\.|music\.)?youtube\.com\/|youtu\.be\/)/i;
+/** ids of albums and playlists; that of a song could be a name */
+const ID = /^(OLAK5uy_|RDCLAK5uy_|MPREb_|PL)[\w-]{10,}$/;
+
+/** the link in what was typed, null when it is a name */
+const linkOf = (text: string) => {
+  if (ID.test(text)) return text;
+  if (!LINK.test(text)) return null;
+  return /^https?:/i.test(text) ? text : `https://${text}`;
+};
+
+/** find an artist or paste a link, and choose what to download */
 const AddMusic = ({ onAdded }: AddMusicProps) => {
   const id = useId();
-  const [url, setUrl] = useState('');
-  const [found, setFound] = useState<{ url: string; preview: MusicPreview } | null>(null);
-  const [again, setAgain] = useState(false);
-  const [busy, setBusy] = useState<'reading' | 'adding' | null>(null);
+  const [text, setText] = useState('');
+  const [found, setFound] = useState<Found | null>(null);
+  const [artist, setArtist] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   /** counts the questions: only the answer to the last one counts */
   const asked = useRef(0);
 
-  const change = (text: string) => {
+  const change = (value: string) => {
     asked.current += 1;
-    setUrl(text);
+    setText(value);
     setFound(null);
-    setAgain(false);
+    setArtist(null);
     setError('');
-    setBusy(null);
+    setBusy(false);
+  };
+
+  const ask = async (question: string): Promise<Found> => {
+    const url = linkOf(question);
+    if (!url) return { kind: 'artists', artists: (await findArtists(question)).data ?? [] };
+    return { kind: 'link', url, preview: (await previewMusic(url)).data as MusicPreview };
   };
 
   const look = async (event: FormEvent) => {
     event.preventDefault();
-    const link = url.trim();
-    if (!link) return;
     const question = ++asked.current;
-    setBusy('reading');
+    setBusy(true);
+    setFound(null);
+    setArtist(null);
     setError('');
     try {
-      const { data } = await previewMusic(link);
+      const answer = await ask(text.trim());
       if (question !== asked.current) return;
-      if (data) setFound({ url: link, preview: data });
+      setFound(answer);
     } catch (failure) {
       if (question !== asked.current) return;
       setError(errorText(failure));
     }
-    setBusy(null);
+    setBusy(false);
   };
-
-  const add = async (link: string, title: string) => {
-    setBusy('adding');
-    setError('');
-    try {
-      await addMusic(link, again);
-      change('');
-      onAdded(`Downloading ${title}.`);
-    } catch (failure) {
-      setError(errorText(failure));
-      setBusy(null);
-    }
-  };
-
-  const preview = found?.preview;
-  const had = preview ? preview.tracks.length - preview.new_count : 0;
-  const count = preview ? (again ? preview.tracks.length : preview.new_count) : 0;
 
   return (
     <section className="ux-music-add" aria-label="Add music">
       <form onSubmit={look}>
-        <label htmlFor={`${id}-url`}>
-          Paste a link to an album, a playlist or a song on YouTube Music.
+        <label htmlFor={`${id}-text`}>
+          Search for an artist, or paste a link to an album, a playlist or a song on YouTube Music.
         </label>
         <div className="ux-inline-form">
           <input
-            id={`${id}-url`}
+            id={`${id}-text`}
             type="text"
             className="ux-wide-input"
-            placeholder="https://music.youtube.com/playlist?list=…"
-            value={url}
+            placeholder="Artist or link"
+            maxLength={200}
+            value={text}
             onChange={event => change(event.target.value)}
           />
-          <button type="submit" disabled={!url.trim() || busy !== null}>
-            {busy === 'reading' ? 'Looking…' : 'Look it up'}
+          <button type="submit" disabled={!text.trim() || busy}>
+            {busy ? 'Looking…' : 'Search'}
           </button>
         </div>
       </form>
@@ -88,55 +90,38 @@ const AddMusic = ({ onAdded }: AddMusicProps) => {
           {error}
         </p>
       )}
-      {found && preview && (
-        <article className="ux-music-found" aria-live="polite">
-          {preview.cover_url && <img src={preview.cover_url} alt="" width={120} height={120} />}
-          <div>
-            <h2>
-              {preview.title} <span className="ux-badge numbering">{KIND_LABEL[preview.kind]}</span>
-            </h2>
-            <p className="ux-muted">
-              {[preview.artist, songs(preview.tracks.length)].filter(Boolean).join(' · ')}
-            </p>
-            <ol>
-              {preview.tracks.map(track => (
-                <li key={track.youtube_id} value={track.position}>
-                  {track.title}{' '}
-                  <span className="ux-muted">
-                    {duration(track.duration_seconds)}
-                    {track.downloaded_at &&
-                      ` · downloaded ${ago(track.downloaded_at)}${track.landed_at ? ', in your library' : ''}`}
-                  </span>
-                </li>
-              ))}
-            </ol>
-            {preview.in_progress ? (
-              <p>This one is on its way already. It’s in the list below.</p>
-            ) : (
-              <>
-                {had > 0 && (
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={again}
-                      onChange={event => setAgain(event.target.checked)}
-                    />{' '}
-                    Also download the {songs(had)} you downloaded before
-                  </label>
-                )}
-                <div className="button-box">
-                  <button
-                    type="button"
-                    disabled={busy !== null || count === 0}
-                    onClick={() => add(found.url, preview.title)}
-                  >
-                    {count === 0 ? 'Nothing new to download' : `Download ${songs(count)}`}
-                  </button>
-                </div>
-              </>
-            )}
-          </div>
-        </article>
+      {found?.kind === 'link' && (
+        <FoundMusic
+          url={found.url}
+          preview={found.preview}
+          onAdded={title => {
+            change('');
+            onAdded(`Downloading ${title}.`);
+          }}
+        />
+      )}
+      {found?.kind === 'artists' && !artist && (
+        <>
+          {found.artists.length === 0 && <p>YouTube Music has no artist with that name.</p>}
+          <ul className="ux-music-artists" aria-label="Artists">
+            {found.artists.map(({ id: key, name, image_url }) => (
+              <li key={key}>
+                <button type="button" onClick={() => setArtist(key)}>
+                  {image_url && <img referrerPolicy="no-referrer" src={image_url} alt="" />}
+                  {name}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {artist && (
+        // stays open: there may be more to choose
+        <ArtistReleases
+          id={artist}
+          onBack={() => setArtist(null)}
+          onAdded={title => onAdded(`Downloading ${title}.`)}
+        />
       )}
     </section>
   );

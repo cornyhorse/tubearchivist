@@ -22,6 +22,9 @@ export const TRACK_LABEL: Record<MusicTrack['status'], string> = {
   removed: 'Not kept',
 };
 
+/** the title as a person changed it, or else YouTube's */
+export const titleOf = (album: MusicAlbum) => album.edits.album || album.title;
+
 /** TA or utunes is busy with it: look again soon */
 export const isMoving = (album: MusicAlbum) =>
   ['downloading', 'ready', 'processing'].includes(album.state);

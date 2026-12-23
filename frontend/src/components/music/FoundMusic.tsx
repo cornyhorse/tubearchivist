@@ -1,0 +1,121 @@
+import { FormEvent, useMemo, useState } from 'react';
+import { addMusic, MusicPreview } from '../../api/ux/client';
+import errorText from '../../functions/errorText';
+import { ago, duration } from '../../functions/timeText';
+import { editsOf, formOf, originalOfPreview } from './metadata';
+import MetadataFields from './MetadataFields';
+import { songs } from './musicText';
+
+const KIND_LABEL = { album: 'Album', playlist: 'Playlist', song: 'Song' };
+
+type FoundMusicProps = {
+  /** a link, or the id of a release */
+  url: string;
+  preview: MusicPreview;
+  /** what an artist's list says and the link doesn't */
+  release?: { label: string; year: number | null };
+  onAdded: (title: string) => void;
+};
+
+/** what a link is: what of it was downloaded before, its metadata, and downloading it */
+const FoundMusic = ({ url, preview, release, onAdded }: FoundMusicProps) => {
+  const year = release?.year;
+  const original = useMemo(() => originalOfPreview(preview, year), [preview, year]);
+  const [form, setForm] = useState(() => formOf(original, preview.edits));
+  const [editing, setEditing] = useState(false);
+  const [again, setAgain] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const had = preview.tracks.length - preview.new_count;
+  const count = again ? preview.tracks.length : preview.new_count;
+  const edits = editsOf(form, original, preview.edits);
+  const isChanged = Object.keys(edits.album ?? {}).length > 0 || !!edits.tracks?.length;
+
+  const add = async (event: FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      await addMusic(url, again, edits);
+    } catch (failure) {
+      setError(errorText(failure));
+      setBusy(false);
+      return;
+    }
+    onAdded(preview.title);
+  };
+
+  return (
+    <article className="ux-music-found" aria-live="polite">
+      {preview.cover_url && (
+        <img referrerPolicy="no-referrer" src={preview.cover_url} alt="" width={120} height={120} />
+      )}
+      <form
+        onSubmit={add}
+        onKeyDown={event => {
+          // Enter in a field ends the typing, it doesn't start the download
+          if (event.key === 'Enter' && event.target instanceof HTMLInputElement) {
+            event.preventDefault();
+          }
+        }}
+      >
+        <h2>
+          {preview.title}{' '}
+          <span className="ux-badge numbering">{release?.label ?? KIND_LABEL[preview.kind]}</span>
+        </h2>
+        <p className="ux-muted">
+          {[preview.artist, year, songs(preview.tracks.length)].filter(Boolean).join(' · ')}
+        </p>
+        {editing ? (
+          <MetadataFields original={original} form={form} onChange={setForm} />
+        ) : (
+          <ol>
+            {preview.tracks.map(track => (
+              <li key={track.youtube_id} value={track.position}>
+                {form.tracks[track.youtube_id].title || track.title}{' '}
+                <span className="ux-muted">
+                  {duration(track.duration_seconds)}
+                  {track.downloaded_at &&
+                    ` · downloaded ${ago(track.downloaded_at)}${track.landed_at ? ', in your library' : ''}`}
+                </span>
+              </li>
+            ))}
+          </ol>
+        )}
+        {error && (
+          <p className="ux-error-text" role="alert">
+            {error}
+          </p>
+        )}
+        {preview.in_progress ? (
+          <p>This one is on its way already. It’s in the list of your music.</p>
+        ) : (
+          <>
+            {had > 0 && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={again}
+                  onChange={event => setAgain(event.target.checked)}
+                />{' '}
+                Also download the {songs(had)} you downloaded before
+              </label>
+            )}
+            <div className="button-box">
+              <button type="submit" disabled={busy || count === 0}>
+                {count === 0 ? 'Nothing new to download' : `Download ${songs(count)}`}
+              </button>
+              <button type="button" onClick={() => setEditing(!editing)}>
+                {editing ? 'Back to the songs' : 'Edit metadata'}
+              </button>
+              {isChanged && !editing && <span className="ux-muted">With your changes</span>}
+            </div>
+          </>
+        )}
+      </form>
+    </article>
+  );
+};
+
+export default FoundMusic;
