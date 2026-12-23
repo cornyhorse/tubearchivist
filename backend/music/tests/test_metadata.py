@@ -343,7 +343,7 @@ def test_not_metadata(youtube, music_dir, admin_client):
         {"tracks": [{"title": "no id"}]},
         {"tracks": [{"youtube_id": SONGS[0], "track": 0}]},
         {"tracks": [{"youtube_id": "no-such-song", "title": "x"}]},
-        {"album": {"titel": "x"}},
+        {"album": {"nickname": "x"}},
         {"songs": []},
         ["album"],
     ):
