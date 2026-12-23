@@ -644,6 +644,16 @@ def test_refused_prepare(album, fake_utunes):
     assert step(album).message == ""
 
 
+def test_own_trouble_is_shown(album, fake_utunes, music_dir):
+    """not hidden by what utunes said before"""
+    MusicAlbum.objects.update(
+        status=AlbumStatus.REVIEW, message=f"{handoff.NOT_PREPARED}no tracks"
+    )
+    fake_utunes.land()
+    music_dir.rename(music_dir.parent / "away")
+    assert "is not there" in step(album).message
+
+
 def test_prepare_fails_later(album, fake_utunes):
     batch = fake_utunes.batches[1]
     batch["status"] = "scanned"
@@ -794,7 +804,33 @@ def test_hung_utunes(youtube, fake_utunes, music_dir, error, asked):
     fake_utunes.instead["get_ingest_batch"] = error()
     assert handoff.poll() == 3
     assert fake_utunes.names().count("get_ingest_batch") == asked
-    assert not MusicAlbum.objects.filter(message="").exists()
+    assert MusicAlbum.objects.exclude(message="").count() == asked
+
+
+def test_slow_ones_go_last(youtube, fake_utunes, music_dir):
+    """two batches that never answer don't keep the third one waiting"""
+    normal = fake_utunes.get_ingest_batch
+    for number in range(3):
+        MusicAlbum.objects.create(
+            source_id=f"PL{number}",
+            title="Album",
+            status=AlbumStatus.REVIEW,
+            batch_id=number,
+        )
+
+    def slow(batch_id, limit):
+        if batch_id < 2:
+            raise requests.ReadTimeout()
+        return normal(batch_id, limit)
+
+    fake_utunes.get_ingest_batch = slow
+    fake_utunes.batches[2] = {"id": 2, "status": "discarded", "note": "x"}
+    handoff.poll()
+    last = MusicAlbum.objects.get(batch_id=2)
+    assert last.status == AlbumStatus.REVIEW
+    handoff.poll()
+    last.refresh_from_db()
+    assert last.status == AlbumStatus.RETURNED
 
 
 @pytest.mark.parametrize("unset", [True, False])

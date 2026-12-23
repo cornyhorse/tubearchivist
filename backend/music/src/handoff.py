@@ -212,23 +212,29 @@ def poll() -> int:
 def _poll(
     albums: list[MusicAlbum], config: MusicSettings, client: UtunesClient
 ) -> int:
+    # those that were slow the last time can't keep the others waiting
+    albums = sorted(albums, key=lambda a: a.message == UtunesSlow.MESSAGE)
     slow = 0
     for position, album in enumerate(albums):
         try:
             Handoff(album, config, client).advance()
             slow = 0
+        except UtunesDown as err:
+            # the others would wait for the same answer
+            _tell(albums[position:], err)
+            break
         except (UtunesError, OSError) as err:
+            _tell([album], err)
             slow = slow + 1 if isinstance(err, UtunesSlow) else 0
-            if isinstance(err, UtunesDown) or slow == SLOW_LIMIT:
-                # the others would wait for the same answer
-                _tell(albums[position:], str(err))
+            if slow == SLOW_LIMIT:
                 break
-            _tell([album], str(err))
     return len(albums)
 
 
-def _tell(albums: list[MusicAlbum], message: str) -> None:
-    """what is in the way now; why it isn't prepared matters for longer"""
-    MusicAlbum.objects.filter(pk__in=[a.pk for a in albums]).exclude(
-        message__startswith=NOT_PREPARED
-    ).update(message=message)
+def _tell(albums: list[MusicAlbum], err: Exception) -> None:
+    """what is in the way now"""
+    rows = MusicAlbum.objects.filter(pk__in=[album.pk for album in albums])
+    if isinstance(err, UtunesError):
+        # why utunes couldn't prepare it matters for longer
+        rows = rows.exclude(message__startswith=NOT_PREPARED)
+    rows.update(message=str(err))

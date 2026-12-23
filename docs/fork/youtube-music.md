@@ -72,7 +72,8 @@ missing, and nothing else changes.
 
 - A song from a playlist, or a lone song of an album, has no track number:
   YouTube doesn't say it. utunes won't land it until a person enters one. An
-  album link has them all.
+  album link has them all. When YouTube doesn't name the album either, utunes
+  suggests the name of the handoff folder, with its token: change it there.
 - Songs come as AAC at about 130 kbit/s, which is what YouTube offers without
   a Premium account.
 - Links are added by hand. TA doesn't follow artists.

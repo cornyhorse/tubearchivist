@@ -31,6 +31,8 @@ class UtunesDown(UtunesError):
 class UtunesSlow(UtunesError):
     """no answer in time, maybe only for this batch"""
 
+    MESSAGE = "utunes didn't answer in time"
+
 
 class UtunesRefused(UtunesError):
     """utunes says no to this request, asking again doesn't help"""
@@ -64,7 +66,7 @@ class UtunesClient:
             reason = err.__class__.__name__
             raise UtunesDown(f"can't reach utunes: {reason}") from err
         except requests.Timeout as err:
-            raise UtunesSlow("utunes didn't answer in time") from err
+            raise UtunesSlow(UtunesSlow.MESSAGE) from err
         except requests.RequestException as err:
             reason = err.__class__.__name__
             raise UtunesError(f"no answer from utunes: {reason}") from err
