@@ -6651,7 +6651,13 @@ components:
         again:
           type: boolean
           default: false
-          description: also the songs that were downloaded before
+          description: also the songs that you have already
+        songs:
+          type: array
+          items:
+            type: string
+          description: exactly these youtube ids of the preview, instead of again
+          maxItems: 1000
       required:
       - url
     MusicAlbum:
@@ -6849,9 +6855,13 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/MusicRelease'
+        library_error:
+          type: string
+          description: why the library couldn't be asked
       required:
       - id
       - image_url
+      - library_error
       - name
       - releases
     MusicEdits:
@@ -6874,6 +6884,24 @@ components:
         * `album` - album
         * `playlist` - playlist
         * `song` - song
+    MusicLibraryAlbum:
+      type: object
+      description: an album of the music library
+      properties:
+        title:
+          type: string
+        artist:
+          type: string
+        year:
+          type: integer
+          nullable: true
+        library:
+          type: string
+      required:
+      - artist
+      - library
+      - title
+      - year
     MusicList:
       type: object
       description: GET /api/music/ response
@@ -6927,9 +6955,17 @@ components:
           allOf:
           - $ref: '#/components/schemas/MusicEdits'
           description: changed the last time
+        library_albums:
+          type: array
+          items:
+            $ref: '#/components/schemas/MusicLibraryAlbum'
+          description: where the library has it, or songs of it
+        library_error:
+          type: string
+          description: why the library couldn't be asked
         new_count:
           type: integer
-          description: songs that were never downloaded
+          description: songs that were never downloaded and aren't in the library
         album_id:
           type: integer
           nullable: true
@@ -6942,6 +6978,8 @@ components:
       - edits
       - in_progress
       - kind
+      - library_albums
+      - library_error
       - new_count
       - source_id
       - title
@@ -6970,10 +7008,14 @@ components:
           type: string
           format: date-time
           nullable: true
+        in_library:
+          type: boolean
+          description: wherever it came from, as far as utunes knows
       required:
       - artist
       - downloaded_at
       - duration_seconds
+      - in_library
       - landed_at
       - position
       - title
@@ -7003,9 +7045,17 @@ components:
           oneOf:
           - $ref: '#/components/schemas/MusicStateEnum'
           - $ref: '#/components/schemas/NullEnum'
+        in_library:
+          type: boolean
+          description: wherever it came from, as far as utunes knows
+        library_songs:
+          type: integer
+          description: songs that the library has of it
       required:
       - album_id
       - cover_url
+      - in_library
+      - library_songs
       - source_id
       - state
       - title

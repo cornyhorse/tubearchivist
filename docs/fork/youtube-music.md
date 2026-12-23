@@ -10,6 +10,7 @@ the songs.
 |---|---|
 | Find an artist on YouTube Music and list their albums, EPs and singles | TA |
 | Read an album, a playlist or a song link; show what of it was downloaded before | TA |
+| Say what the music library has already | utunes, asked by TA |
 | Change the metadata before the songs are handed over (optional) | a person, in TA |
 | Download the audio (YouTube's own AAC, not converted), check it's whole, write tags and cover | TA |
 | Copy it into an ingest batch, scan it, prepare it (format `keep`) | utunes, asked by TA |
@@ -47,6 +48,34 @@ API: when YouTube changes its pages the search says so, and links go on
 working, because they are read with yt-dlp. Answers are kept for ten
 minutes. A release is marked when it's in the record: by its id, or, for a
 single that YouTube lists without its playlist, by title, artist and size.
+
+## What you have already
+
+TA asks utunes (`query_metadata`, which the scope `music:ingest` includes)
+whether the music library has an album, wherever it came from
+(`music.src.library`). Releases of an artist get a badge, and a link shows
+which albums of the library it is and which of its songs are there. Those
+songs are left out of a download, like the ones that TA downloaded before;
+`again` downloads them anyway.
+
+- Names are compared without case, accents, signs, guests ("feat.") and
+  editions ("Deluxe", "Remastered 2009"), and without the year: YouTube often
+  has the year of another edition. Whatever else is in a name counts: a demo,
+  a live or an acoustic version is another song. When in doubt a song is new,
+  because one that is there twice is easier to notice than a missing one.
+- "Miles Davis" is also "Miles Davis Quintet" and "Miles Davis & John
+  Coltrane"; "Queen" isn't "Queen Latifah".
+- A lone song, and those of a release with up to three, are looked for on all
+  albums of the artist, except live ones. A live song isn't: the library
+  can't tell which concert it is from. Playlists aren't looked up.
+- The badge of a release has the number of songs of the library's largest
+  album with that name, so an album is told from a single with its name.
+- The page downloads exactly the songs that it showed (`songs`), even if
+  utunes answers differently by then. The agent tool `add_music` says what it
+  left out.
+- utunes answers from its own copy of the library, and TA keeps the answer
+  for ten minutes, so a new album can take a while to be seen. When utunes
+  can't answer, TA says so and goes by its own record.
 
 ## Metadata
 

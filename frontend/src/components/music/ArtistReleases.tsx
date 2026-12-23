@@ -6,7 +6,7 @@ import LoadingIndicator from '../LoadingIndicator';
 import { SearchBox, Tabs } from '../ux/Controls';
 import Modal from '../ux/Modal';
 import FoundMusic from './FoundMusic';
-import { STATE_LABEL } from './musicText';
+import { songs, STATE_LABEL } from './musicText';
 
 type Show = 'album' | 'single';
 
@@ -17,6 +17,14 @@ const TYPE_LABEL: Record<MusicRelease['type'], string> = {
 };
 /** some artists have hundreds, and each has a picture */
 const PAGE = 48;
+
+/** what TA is doing with it counts first, then what the library has */
+const badgeOf = ({ state, in_library, library_songs }: MusicRelease) => {
+  // the number tells an album from its single, and a whole one from a part
+  if (in_library && (!state || state === 'removed'))
+    return library_songs ? `${STATE_LABEL.landed}: ${songs(library_songs)}` : STATE_LABEL.landed;
+  return state && STATE_LABEL[state];
+};
 
 type ReleaseDialogProps = {
   release: MusicRelease;
@@ -105,6 +113,11 @@ const ArtistReleases = ({ id, onAdded, onBack }: ArtistReleasesProps) => {
               }}
             />
           </div>
+          {artist.library_error && (
+            <p className="ux-help">
+              TA couldn’t check your music library, only its own record: {artist.library_error}
+            </p>
+          )}
           {matching.length === 0 && <p>{word ? 'Nothing matches.' : 'There is nothing here.'}</p>}
           <ul className="ux-music-releases">
             {matching.slice(0, limit).map(release => (
@@ -126,8 +139,8 @@ const ArtistReleases = ({ id, onAdded, onBack }: ArtistReleasesProps) => {
                       .filter(Boolean)
                       .join(' · ')}
                   </span>
-                  {release.state && (
-                    <span className="ux-badge numbering">{STATE_LABEL[release.state]}</span>
+                  {badgeOf(release) && (
+                    <span className="ux-badge numbering">{badgeOf(release)}</span>
                   )}
                 </button>
               </li>

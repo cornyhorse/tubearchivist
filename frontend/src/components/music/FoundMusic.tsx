@@ -28,6 +28,8 @@ const FoundMusic = ({ url, preview, release, onAdded }: FoundMusicProps) => {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
+  const owned = preview.library_albums;
+  const inLibrary = preview.tracks.filter(track => track.in_library).length;
   const had = preview.tracks.length - preview.new_count;
   const count = again ? preview.tracks.length : preview.new_count;
   const edits = editsOf(form, preview.edits);
@@ -43,7 +45,15 @@ const FoundMusic = ({ url, preview, release, onAdded }: FoundMusicProps) => {
     setBusy(true);
     setError('');
     try {
-      await addMusic(url, again, edits);
+      // exactly what the button says, whatever the library has by now
+      const wanted = preview.tracks.filter(
+        track => again || !(track.downloaded_at || track.in_library),
+      );
+      await addMusic(
+        url,
+        wanted.map(track => track.youtube_id),
+        edits,
+      );
     } catch (failure) {
       setError(errorText(failure));
       setBusy(false);
@@ -73,6 +83,26 @@ const FoundMusic = ({ url, preview, release, onAdded }: FoundMusicProps) => {
         <p className="ux-muted">
           {[preview.artist, year, songs(preview.tracks.length)].filter(Boolean).join(' · ')}
         </p>
+        {owned.length > 0 && (
+          <div className="ux-music-owned">
+            In your library already:
+            <ul>
+              {owned.map(album => (
+                <li key={`${album.library} ${album.artist} ${album.title} ${album.year}`}>
+                  <strong>{album.title}</strong>{' '}
+                  {[album.artist, album.year, album.library].filter(Boolean).join(' · ')}
+                </li>
+              ))}
+            </ul>
+            {inLibrary < preview.tracks.length &&
+              `${songs(inLibrary)} of ${preview.tracks.length} found there by name.`}
+          </div>
+        )}
+        {preview.library_error && (
+          <p className="ux-help">
+            TA couldn’t check your music library, only its own record: {preview.library_error}
+          </p>
+        )}
         {editing ? (
           <MetadataFields original={original} form={form} onChange={setForm} />
         ) : (
@@ -82,8 +112,8 @@ const FoundMusic = ({ url, preview, release, onAdded }: FoundMusicProps) => {
                 {form.tracks[track.youtube_id]?.title || track.title}{' '}
                 <span className="ux-muted">
                   {duration(track.duration_seconds)}
-                  {track.downloaded_at &&
-                    ` · downloaded ${ago(track.downloaded_at)}${track.landed_at ? ', in your library' : ''}`}
+                  {track.downloaded_at && ` · downloaded ${ago(track.downloaded_at)}`}
+                  {(track.landed_at || track.in_library) && ' · in your library'}
                 </span>
               </li>
             ))}
@@ -105,7 +135,7 @@ const FoundMusic = ({ url, preview, release, onAdded }: FoundMusicProps) => {
                   checked={again}
                   onChange={event => setAgain(event.target.checked)}
                 />{' '}
-                Also download the {songs(had)} you downloaded before
+                Also download the {songs(had)} you have already
               </label>
             )}
             <div className="button-box">

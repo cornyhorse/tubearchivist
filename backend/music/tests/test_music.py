@@ -167,7 +167,7 @@ def test_album_to_library(youtube, fake_utunes, music_dir, cache_dir):
     assert found["new_count"] == 0
     assert found["album_id"] == album.pk
     assert not found["in_progress"]
-    with pytest.raises(MusicError, match="downloaded before"):
+    with pytest.raises(MusicError, match="all of it already"):
         add(URL)
 
     # one more song on the album: only that one

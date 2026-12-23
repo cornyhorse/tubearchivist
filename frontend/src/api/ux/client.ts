@@ -209,8 +209,8 @@ export const listMusic = (params: { q?: string; open?: boolean; page?: number })
 export const getMusic = (id: number) => get<MusicAlbumDetail>(`/api/music/${id}/`);
 export const previewMusic = (url: string) =>
   send<MusicPreview>('POST', '/api/music/preview/', { url });
-export const addMusic = (url: string, again: boolean, edits: MusicEdits) =>
-  send<MusicAlbum>('POST', '/api/music/', { url, again, edits });
+export const addMusic = (url: string, songs: string[], edits: MusicEdits) =>
+  send<MusicAlbum>('POST', '/api/music/', { url, songs, edits });
 export const editMusic = (id: number, edits: MusicEdits) =>
   send<MusicAlbumDetail>('PUT', `/api/music/${id}/edits/`, edits);
 export const findArtists = (q: string) => get<MusicArtist[]>('/api/music/artists/', { q });

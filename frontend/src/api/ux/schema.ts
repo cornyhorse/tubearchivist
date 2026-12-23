@@ -2794,10 +2794,12 @@ export interface components {
       /** @description metadata to use instead of YouTube's */
       edits?: components['schemas']['MusicEdits'];
       /**
-       * @description also the songs that were downloaded before
+       * @description also the songs that you have already
        * @default false
        */
       again: boolean;
+      /** @description exactly these youtube ids of the preview, instead of again */
+      songs?: string[];
     };
     /** @description an album, a playlist or a song, and how far it is */
     MusicAlbum: {
@@ -2869,6 +2871,8 @@ export interface components {
       name: string;
       image_url: string;
       releases: components['schemas']['MusicRelease'][];
+      /** @description why the library couldn't be asked */
+      library_error: string;
     };
     /** @description what a person changed of an album and its songs */
     MusicEdits: {
@@ -2882,6 +2886,13 @@ export interface components {
      * @enum {string}
      */
     MusicKindEnum: 'album' | 'playlist' | 'song';
+    /** @description an album of the music library */
+    MusicLibraryAlbum: {
+      title: string;
+      artist: string;
+      year: number | null;
+      library: string;
+    };
     /** @description GET /api/music/ response */
     MusicList: {
       data: components['schemas']['MusicAlbum'][];
@@ -2905,7 +2916,11 @@ export interface components {
       year: number | null;
       /** @description changed the last time */
       edits: components['schemas']['MusicEdits'];
-      /** @description songs that were never downloaded */
+      /** @description where the library has it, or songs of it */
+      library_albums: components['schemas']['MusicLibraryAlbum'][];
+      /** @description why the library couldn't be asked */
+      library_error: string;
+      /** @description songs that were never downloaded and aren't in the library */
       new_count: number;
       album_id: number | null;
       in_progress: boolean;
@@ -2921,6 +2936,8 @@ export interface components {
       downloaded_at: string | null;
       /** Format: date-time */
       landed_at: string | null;
+      /** @description wherever it came from, as far as utunes knows */
+      in_library: boolean;
     };
     /** @description an album, an EP or a single of an artist */
     MusicRelease: {
@@ -2933,6 +2950,10 @@ export interface components {
       /** @description in the record */
       album_id: number | null;
       state: (components['schemas']['MusicStateEnum'] | components['schemas']['NullEnum']) | null;
+      /** @description wherever it came from, as far as utunes knows */
+      in_library: boolean;
+      /** @description songs that the library has of it */
+      library_songs: number;
     };
     /**
      * @description * `album` - album

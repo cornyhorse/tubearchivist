@@ -48,6 +48,7 @@ const track = (position: number, changes = {}) => ({
   duration_seconds: 65,
   downloaded_at: null,
   landed_at: null,
+  in_library: false,
   tags: {},
   edits: {},
   ...changes,
@@ -61,6 +62,8 @@ const preview = (changes = {}) => ({
   tracks: [track(1, { downloaded_at: '2026-01-02T00:00:00Z' }), track(2)],
   year: null,
   edits: { album: {}, tracks: [] },
+  library_albums: [],
+  library_error: '',
   new_count: 1,
   album_id: null,
   in_progress: false,
@@ -115,14 +118,14 @@ describe('adding music', () => {
     await lookUp();
     expect(await screen.findByRole('button', { name: 'Download 1 song' })).toBeTruthy();
     expect(screen.getByText(/downloaded 1\/2\/2026|downloaded .*2026/)).toBeTruthy();
-    fireEvent.click(screen.getByRole('checkbox', { name: /1 song you downloaded before/ }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /1 song you have already/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Download 2 songs' }));
     expect(await screen.findByText('Downloading Kind Of Blue.')).toBeTruthy();
     expect(posts()).toEqual([
       { call: 'POST /api/music/preview/', body: { url: URL_TEXT } },
       {
         call: 'POST /api/music/',
-        body: { url: URL_TEXT, again: true, edits: { album: {}, tracks: [] } },
+        body: { url: URL_TEXT, songs: ['song1', 'song2'], edits: { album: {}, tracks: [] } },
       },
     ]);
     // ready for the next one
@@ -191,6 +194,8 @@ const release = (number: number, changes = {}) => ({
   cover_url: '',
   album_id: null,
   state: null,
+  in_library: false,
+  library_songs: 0,
   ...changes,
 });
 const search = async (text: string) => {
@@ -211,6 +216,7 @@ describe('searching for an artist', () => {
         id: 'UC1',
         name: 'Miles Davis',
         image_url: '',
+        library_error: '',
         releases: [
           ...Array.from({ length: 50 }, (_, index) => release(index + 1)),
           release(60, { type: 'ep', title: 'Short', state: 'landed', cover_url: 'https://yt3/s' }),
@@ -316,6 +322,77 @@ describe('searching for an artist', () => {
   });
 });
 
+describe('what the library has already', () => {
+  it('names the album and leaves its songs out', async () => {
+    answers['POST /api/music/preview/'] = [
+      200,
+      preview({
+        tracks: [track(1, { in_library: true }), track(2)],
+        library_albums: [
+          { title: 'Kind of Blue', artist: 'Miles Davis', year: 2009, library: 'Jazz' },
+        ],
+      }),
+    ];
+    answers['POST /api/music/'] = [201, album()];
+    open();
+    await lookUp();
+    expect(await screen.findByText(/In your library already/)).toBeTruthy();
+    expect(screen.getByText(/Miles Davis · 2009 · Jazz/)).toBeTruthy();
+    expect(screen.getByText(/1 song of 2 found there by name/)).toBeTruthy();
+    expect(screen.getAllByText(/· in your library/)).toHaveLength(1);
+    fireEvent.click(screen.getByRole('checkbox', { name: /1 song you have already/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Download 2 songs' }));
+    await screen.findByText('Downloading Kind Of Blue.');
+    expect((posts()[1].body as { songs: string[] }).songs).toEqual(['song1', 'song2']);
+  });
+
+  it('marks releases, unless TA is working on them', async () => {
+    answers[ARTISTS] = [200, [{ id: 'UC1', name: 'Miles Davis', image_url: '' }]];
+    answers['GET /api/music/artists/UC1/'] = [
+      200,
+      {
+        id: 'UC1',
+        name: 'Miles Davis',
+        image_url: '',
+        library_error: '',
+        releases: [
+          release(1, { in_library: true, library_songs: 9 }),
+          release(2, { in_library: true, state: 'removed' }),
+          release(3, { in_library: true, state: 'review' }),
+          release(4, { state: 'removed' }),
+          release(5),
+        ],
+      },
+    ];
+    open();
+    await search('miles');
+    fireEvent.click(await screen.findByRole('button', { name: 'Miles Davis' }));
+    await screen.findByText('Record 1');
+    const badges = [...document.querySelectorAll('.ux-music-releases .ux-badge')];
+    expect(badges.map(badge => badge.textContent)).toEqual([
+      'In your library: 9 songs',
+      'In your library',
+      'Waiting for you in utunes',
+      'Not kept',
+    ]);
+  });
+
+  it('says when it could not be checked', async () => {
+    answers['POST /api/music/preview/'] = [200, preview({ library_error: 'can’t reach utunes' })];
+    answers[ARTISTS] = [200, [{ id: 'UC1', name: 'Miles Davis', image_url: '' }]];
+    answers['GET /api/music/artists/UC1/'] = [
+      200,
+      { id: 'UC1', name: 'M', image_url: '', library_error: 'can’t reach utunes', releases: [] },
+    ];
+    open();
+    await lookUp();
+    expect(await screen.findByText(/check your music library.*can’t reach utunes/)).toBeTruthy();
+    await search('miles');
+    fireEvent.click(await screen.findByRole('button', { name: 'Miles Davis' }));
+    expect(await screen.findByText(/check your music library.*can’t reach utunes/)).toBeTruthy();
+  });
+});
+
 describe('metadata', () => {
   it('sends only what was changed', async () => {
     answers['POST /api/music/preview/'] = [
@@ -348,7 +425,7 @@ describe('metadata', () => {
     await screen.findByText('Downloading Kind Of Blue.');
     expect(posts()[1].body).toEqual({
       url: URL_TEXT,
-      again: false,
+      songs: ['song2'],
       edits: {
         // what is typed counts, also when the listing says the same
         album: { year: 1997, genre: 'Jazz', album_artist: 'Miles Davis' },

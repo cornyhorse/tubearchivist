@@ -8,6 +8,7 @@ from common.tests.docs import (
     playlist_doc,
     video_doc,
 )
+from django.utils import timezone
 from download.models import Download, DownloadRule, VideoOverride
 from download.tests.conftest import (  # noqa: F401
     fixture_app_config,
@@ -27,7 +28,7 @@ from jobs.src.engine import enqueue, execute
 from mcp_server import tools
 from mcp_server.tools import BY_NAME
 from mediaserver.src import settings as ms_settings
-from music.models import MusicAlbum
+from music.models import MusicAlbum, MusicTrack
 from playlist.models import Playlist
 from rest_framework.authtoken.models import Token
 from rest_framework.test import APIClient
@@ -607,7 +608,7 @@ def test_key_error_in_a_tool_is_not_an_unknown_tool(mcp, monkeypatch):
         mcp.tool("activity")
 
 
-def test_music(mcp, monkeypatch):
+def test_music(mcp, redis_ns, monkeypatch):
     """add an album, and ask whether it was had before"""
     url = "https://www.youtube.com/watch?v=song0000001"
     names = ("TA_MUSIC_DIR", "TA_UTUNES_URL", "TA_UTUNES_TOKEN")
@@ -637,6 +638,9 @@ def test_music(mcp, monkeypatch):
     added = mcp.tool("add_music", url=url)
     assert not added.get("isError")
     assert added["structuredContent"]["state"] == "downloading"
+    assert added["structuredContent"]["left_out"] == []
+    # the address of utunes is none
+    assert "utunes" in added["structuredContent"]["library_error"]
     twice = mcp.tool("add_music", url=url, again=True)
     assert twice["isError"] and "on its way" in str(twice)
     found = mcp.tool("search_music", query="miles")["structuredContent"]
@@ -650,6 +654,14 @@ def test_music(mcp, monkeypatch):
         "add_music", url=url, metadata={"album": {"genre": "Jazz"}}
     )
     assert again["structuredContent"]["edits"] == {"genre": "Jazz"}
+
+    MusicAlbum.objects.update(status="landed")
+    song["tracks"].append(
+        {**song["tracks"][0], "youtube_id": "song0000002", "title": "Two"}
+    )
+    MusicTrack.objects.update(downloaded_at=timezone.now())
+    rest = mcp.tool("add_music", url=url)["structuredContent"]
+    assert [track["title"] for track in rest["left_out"]] == ["So What"]
 
 
 def test_find_music_artist(mcp, monkeypatch):

@@ -1,8 +1,11 @@
 """
 Functionality:
-- talk to the utunes JSON API: test, find, start, prepare and read batches
+- talk to the utunes JSON API: test, find, start, prepare and read batches,
+  and ask what the library has
 - never lands anything: that is for a person, in utunes
 """
+
+import time
 
 import requests
 from music.src.settings import MusicSettings
@@ -51,14 +54,20 @@ class UtunesClient:
     def __init__(self, config: MusicSettings):
         self.config = config
 
-    def _request(self, method: str, path: str, body: dict | None = None):
+    def _request(
+        self,
+        method: str,
+        path: str,
+        body: dict | None = None,
+        timeout: float = TIMEOUT,
+    ):
         try:
             response = requests.request(
                 method,
                 f"{self.config.url}/api/v1/{path}",
                 headers={"Authorization": f"Bearer {self.config.token}"},
                 json=body,
-                timeout=TIMEOUT,
+                timeout=timeout,
                 # a redirect would take the token along to another address
                 allow_redirects=False,
             )
@@ -95,6 +104,28 @@ class UtunesClient:
                 "music:ingest from an administrator, and Ingest has to be on"
             )
         return {"version": answer.get("version")}
+
+    def library(self, filters: dict, end: float) -> list[dict] | None:
+        """
+        items of the music library, from utunes' copy of it; None if it has
+        no copy yet. end: the time.monotonic() to give up at
+        """
+        items: list[dict] = []
+        while (left := end - time.monotonic()) > 0:
+            question = {
+                "filter": {"kind": "music", **filters},
+                "start": len(items),
+                "limit": PAGE,
+            }
+            page = self._request("POST", "query_metadata/", question, left)[
+                "result"
+            ]
+            if not page["store"]["last_full_at"]:
+                return None
+            items += page["items"]
+            if not page["items"] or len(items) >= page["total"]:
+                return items
+        raise UtunesSlow(UtunesSlow.MESSAGE)
 
     def find_batch(self, token: str) -> dict | None:
         """the batch of a handoff, if utunes has it"""

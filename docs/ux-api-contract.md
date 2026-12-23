@@ -384,10 +384,10 @@ Job type `music_download` (lane `download`, target kind `music`).
 | Method | Path | Body or query | Response |
 |---|---|---|---|
 | GET | `/api/music/` | `q` (words of album, artist or song, or an id), `open` (not finished), `page` | `{data: [album], paginate: {page, page_size, total}}` |
-| POST | `/api/music/preview/` | `{url}` | the album with each song's `downloaded_at` and `landed_at`, `new_count`, `in_progress`, and of the last time `year` and `edits`; 400 `{error}` |
-| POST | `/api/music/` | `{url, again?, edits?}` | 201 album; downloads the songs that were never downloaded, all of them with `again`; without `edits` earlier changes stay |
+| POST | `/api/music/preview/` | `{url}` | the album with each song's `downloaded_at`, `landed_at` and `in_library`, `library_albums` `[{title, artist, year, library}]`, `library_error` (why utunes couldn't say), `new_count`, `in_progress`, and of the last time `year` and `edits`; 400 `{error}` |
+| POST | `/api/music/` | `{url, again?, songs?, edits?}` | 201 album; downloads the songs that were never downloaded and aren't in the library, all of them with `again`, or exactly the ids of `songs`; without `edits` earlier changes stay |
 | GET | `/api/music/artists/` | `q` | `[{id, name, image_url}]`; 400 `{error}` |
-| GET | `/api/music/artists/<id>/` | | the artist with `releases`: `[{source_id, title, type: album/ep/single, year, cover_url, album_id, state}]`; `source_id` goes where a link does, the last two are null when it isn't in the record; 400 `{error}` |
+| GET | `/api/music/artists/<id>/` | | the artist with `releases`: `[{source_id, title, type: album/ep/single, year, cover_url, album_id, state, in_library, library_songs}]` and `library_error`; `source_id` goes where a link does, `album_id` and `state` are null when it isn't in the record; 400 `{error}` |
 | PUT | `/api/music/<id>/edits/` | `{album?: {album, album_artist, year, genre}, tracks?: [{youtube_id, title, artists, track, …}]}`, replaces all changes | album with `tracks`; 400 `{error}` once utunes has the songs (`editable` is false) |
 | GET | `/api/music/<id>/` | | album with `tracks` |
 | POST | `/api/music/<id>/actions/` | `{action}`: `retry`, `send`, `remove`; the ones allowed now are in `actions` | album |

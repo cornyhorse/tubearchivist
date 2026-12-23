@@ -13,6 +13,7 @@ import requests
 from common.src.ta_redis import RedisArchivist
 from music.models import MusicAlbum
 from music.src.errors import MusicError
+from music.src.library import mark_releases
 from music.src.links import parse_link
 from music.src.lookup import CACHE_SECONDS
 from music.src.present import state_of
@@ -123,7 +124,7 @@ def _read_artist(client: YTMusic, artist_id: str) -> dict:
 
 
 def artist_releases(artist_id: str) -> dict:
-    """an artist with all releases, and what the record has of them"""
+    """an artist with all releases, and what the record and the library have"""
     if not ARTIST_ID.fullmatch(artist_id):
         raise MusicError("not an artist on YouTube Music")
     artist = _ask(
@@ -154,4 +155,5 @@ def artist_releases(artist_id: str) -> dict:
             )
         release["album_id"] = album.pk if album else None
         release["state"] = state_of(album) if album else None
+    mark_releases(artist)
     return artist

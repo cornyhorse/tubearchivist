@@ -92,7 +92,7 @@ class MusicListView(ApiBaseView):
 
 class MusicPreviewView(ApiBaseView):
     """resolves to /api/music/preview/
-    POST: what a link is and what of it was downloaded before
+    POST: what a link is and what of it you have already
     """
 
     permission_classes = [AdminOnly]

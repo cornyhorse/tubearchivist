@@ -89,7 +89,15 @@ class MusicAddSerializer(MusicUrlSerializer):
     again = serializers.BooleanField(
         required=False,
         default=False,
-        help_text="also the songs that were downloaded before",
+        help_text="also the songs that you have already",
+    )
+
+    songs = serializers.ListField(
+        child=serializers.CharField(),
+        required=False,
+        allow_empty=False,
+        max_length=1000,
+        help_text="exactly these youtube ids of the preview, instead of again",
     )
 
 
@@ -134,12 +142,21 @@ class MusicReleaseSerializer(serializers.Serializer):
         allow_null=True, help_text="in the record"
     )
     state = serializers.ChoiceField(choices=STATES, allow_null=True)
+    in_library = serializers.BooleanField(
+        help_text="wherever it came from, as far as utunes knows"
+    )
+    library_songs = serializers.IntegerField(
+        help_text="songs that the library has of it"
+    )
 
 
 class MusicArtistDetailSerializer(MusicArtistSerializer):
     """an artist with all releases"""
 
     releases = MusicReleaseSerializer(many=True)
+    library_error = serializers.CharField(
+        allow_blank=True, help_text="why the library couldn't be asked"
+    )
 
 
 class MusicPreviewTrackSerializer(serializers.Serializer):
@@ -152,6 +169,18 @@ class MusicPreviewTrackSerializer(serializers.Serializer):
     duration_seconds = serializers.IntegerField(allow_null=True)
     downloaded_at = serializers.DateTimeField(allow_null=True)
     landed_at = serializers.DateTimeField(allow_null=True)
+    in_library = serializers.BooleanField(
+        help_text="wherever it came from, as far as utunes knows"
+    )
+
+
+class MusicLibraryAlbumSerializer(serializers.Serializer):
+    """an album of the music library"""
+
+    title = serializers.CharField()
+    artist = serializers.CharField(allow_blank=True)
+    year = serializers.IntegerField(allow_null=True)
+    library = serializers.CharField(allow_blank=True)
 
 
 class MusicPreviewSerializer(serializers.Serializer):
@@ -167,8 +196,14 @@ class MusicPreviewSerializer(serializers.Serializer):
         allow_null=True, help_text="known when it was downloaded before"
     )
     edits = MusicEditsSerializer(help_text="changed the last time")
+    library_albums = MusicLibraryAlbumSerializer(
+        many=True, help_text="where the library has it, or songs of it"
+    )
+    library_error = serializers.CharField(
+        allow_blank=True, help_text="why the library couldn't be asked"
+    )
     new_count = serializers.IntegerField(
-        help_text="songs that were never downloaded"
+        help_text="songs that were never downloaded and aren't in the library"
     )
     album_id = serializers.IntegerField(allow_null=True)
     in_progress = serializers.BooleanField()

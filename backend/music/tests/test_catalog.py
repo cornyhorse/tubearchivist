@@ -128,6 +128,8 @@ def test_releases(music, admin_client):
             "album_id": one.pk,
             # no job works on it
             "state": "stopped",
+            "in_library": False,
+            "library_songs": 0,
         },
         {
             "source_id": OTHER,
@@ -137,6 +139,8 @@ def test_releases(music, admin_client):
             "cover_url": "",
             "album_id": None,
             "state": None,
+            "in_library": False,
+            "library_songs": 0,
         },
         {
             "source_id": "MPREb_9UAPsnjJDUi",
@@ -146,6 +150,8 @@ def test_releases(music, admin_client):
             "cover_url": "",
             "album_id": two.pk,
             "state": "landed",
+            "in_library": False,
+            "library_songs": 0,
         },
     ]
     # the record is asked each time, YouTube isn't

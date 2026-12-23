@@ -141,6 +141,11 @@ class FakeUtunes:
         self.batches: dict[int, dict] = {}
         self.calls: list[tuple[str, dict]] = []
         self.token = "ut_secret"
+        # what the library has, as query_metadata gives it
+        self.items: list[dict] = []
+        self.synced: str | None = "2026-01-01T00:00:00+00:00"
+        # questions about the library, apart from the hand-over
+        self.asked: list[tuple[str, dict]] = []
         # operation -> (status, body) or an exception, instead of the answer
         self.instead: dict = {}
 
@@ -150,7 +155,8 @@ class FakeUtunes:
         # pylint: disable=too-many-positional-arguments
         assert timeout and not allow_redirects
         operation = url.removeprefix("http://utunes:8000/api/v1/").strip("/")
-        self.calls.append((operation, json))
+        asks = operation == "query_metadata"
+        (self.asked if asks else self.calls).append((operation, json))
         instead = self.instead.get(operation)
         if isinstance(instead, Exception):
             raise instead
@@ -164,6 +170,41 @@ class FakeUtunes:
                 200, {"ok": True, "version": "1.2", "operations": names}
             )
         return answer(200, getattr(self, operation)(**json))
+
+    def own(self, album: str, artist: str, *songs: str, year: int = 2000):
+        """an album in the library that didn't come from TA"""
+        fields = {"album": album, "album_artist": artist, "artist": [artist]}
+        rows = [("MusicAlbum", album), *(("Audio", song) for song in songs)]
+        self.items += [
+            {
+                "type": kind,
+                "name": name,
+                "year": year,
+                "library_name": "Jazz",
+                "fields": fields,
+            }
+            for kind, name in rows
+        ]
+
+    def query_metadata(self, filter, start, limit):
+        """items of the library, two on a page"""
+        # pylint: disable=redefined-builtin
+        assert filter["kind"] == "music" and limit
+        (kind,) = filter["item_types"]
+        found = [
+            item
+            for item in self.items
+            if item["type"] == kind
+            and filter.get("search", "").lower() in item["name"].lower()
+            and filter.get("fields", {}).items() <= item["fields"].items()
+        ]
+        return ok(
+            {
+                "total": len(found),
+                "store": {"last_full_at": self.synced},
+                "items": found[start : start + 2],
+            }
+        )
 
     def list_ingest_batches(self, limit, include_discarded):
         """newest first"""
