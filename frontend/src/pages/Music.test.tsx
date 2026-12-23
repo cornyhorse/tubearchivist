@@ -34,6 +34,12 @@ const album = (changes = {}) => ({
   track_count: 2,
   downloaded_count: 2,
   landed_count: 0,
+  finished: null,
+  approval: '',
+  approval_note: '',
+  can_answer: false,
+  problems: [],
+  folders: [],
   utunes_url: 'https://utunes.example/ingest/4/',
   job: null,
   created_at: new Date().toISOString(),
@@ -125,7 +131,12 @@ describe('adding music', () => {
       { call: 'POST /api/music/preview/', body: { url: URL_TEXT } },
       {
         call: 'POST /api/music/',
-        body: { url: URL_TEXT, songs: ['song1', 'song2'], edits: { album: {}, tracks: [] } },
+        body: {
+          url: URL_TEXT,
+          songs: ['song1', 'song2'],
+          edits: { album: {}, tracks: [] },
+          finished: null,
+        },
       },
     ]);
     // ready for the next one
@@ -426,6 +437,7 @@ describe('metadata', () => {
     expect(posts()[1].body).toEqual({
       url: URL_TEXT,
       songs: ['song2'],
+      finished: null,
       edits: {
         // what is typed counts, also when the listing says the same
         album: { year: 1997, genre: 'Jazz', album_artist: 'Miles Davis' },
@@ -522,6 +534,7 @@ describe('metadata', () => {
     expect(sent.filter(item => item.call.startsWith('PUT'))[1].body).toEqual({
       album: { album: 'Blue', album_artist: 'Miles', year: 1960, genre: 'Jazz' },
       tracks: [],
+      finished: null,
     });
     // the form begins with what was saved, not with what was loaded before
     expect((screen.getByLabelText('Genre') as HTMLInputElement).value).toBe('Jazz');
@@ -678,5 +691,183 @@ describe('settings', () => {
     expect(await screen.findByText('TA_UTUNES_URL, TA_UTUNES_TOKEN')).toBeTruthy();
     expect(screen.getByText('TA can’t write to it.')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Test connection' })).toBeNull();
+  });
+});
+
+describe('finished metadata', () => {
+  const LIBRARIES = 'GET /api/music/libraries/';
+  const CHOICE = 'Metadata is finished: skip Pending in utunes';
+  const finished = {
+    library_id: 'j1',
+    library: 'Jazz',
+    folder: '',
+    no_genre: false,
+    placeholders_ok: false,
+  };
+  const refused = (changes = {}) =>
+    album({
+      finished,
+      approval: 'given_up',
+      approval_note: 'genre is missing',
+      can_answer: true,
+      tracks: [track(1, { status: 'downloaded', message: '', tags: { title: 'One', track: 1 } })],
+      problems: [{ youtube_id: 'song1', field: 'genre', reason: 'missing' }],
+      ...changes,
+    });
+  beforeEach(() => {
+    answers[LIBRARIES] = [
+      200,
+      {
+        available: true,
+        error: '',
+        libraries: [
+          { id: 'j1', name: 'Jazz' },
+          { id: 'r2', name: 'Rock' },
+        ],
+      },
+    ];
+    answers['GET /api/music/genres/'] = [200, ['Jazz', 'Jazz - Trombone']];
+    answers['POST /api/music/preview/'] = [200, preview()];
+    answers['POST /api/music/'] = [201, album()];
+  });
+  const edit = async () => {
+    open();
+    await lookUp();
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit metadata' }));
+  };
+
+  it('is offered only when utunes lets TA do it', async () => {
+    answers[LIBRARIES] = [200, { available: false, error: 'utunes is away', libraries: [] }];
+    await edit();
+    expect(await screen.findByText('utunes is away')).toBeTruthy();
+    expect(screen.queryByRole('checkbox', { name: CHOICE })).toBeNull();
+  });
+
+  it('is off, and sends the library and the genres of utunes when it is on', async () => {
+    await edit();
+    const choice = await screen.findByRole('checkbox', { name: CHOICE });
+    expect((choice as HTMLInputElement).checked).toBe(false);
+    fireEvent.click(choice);
+    expect(screen.getByText(/Still empty: genre/)).toBeTruthy();
+    // a library has to be chosen
+    const library = screen.getByLabelText('Library') as HTMLSelectElement;
+    expect(library.checkValidity()).toBe(false);
+    fireEvent.change(library, { target: { value: 'j1' } });
+    await screen.findByRole('option', { name: 'Jazz - Trombone' });
+    fireEvent.change(screen.getByLabelText('Genre'), { target: { value: 'Jazz - Trombone' } });
+    // a new one may be typed, one that exists is written as the library has it
+    type('A new genre', 'jazz');
+    fireEvent.keyDown(screen.getByLabelText('A new genre'), { key: 'Enter' });
+    type('A new genre', 'Bebop');
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Jazz - Trombone' }));
+    expect(screen.queryByText(/Still empty/)).toBeNull();
+    // only for an album with several
+    expect(screen.queryByLabelText('Disc of song 2')).toBeNull();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'More than one disc' }));
+    type('Disc of song 2', '2');
+    fireEvent.click(screen.getByRole('button', { name: 'Back to the songs' }));
+    expect(screen.getByText('Finished metadata, for Jazz')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Download 1 song' }));
+    await screen.findByText('Downloading Kind Of Blue.');
+    expect(posts()[1].body).toEqual({
+      url: URL_TEXT,
+      songs: ['song2'],
+      edits: { album: { genre: 'Jazz; Bebop' }, tracks: [{ youtube_id: 'song2', disc: 2 }] },
+      finished,
+    });
+  });
+
+  it('can be without a genre, on purpose, and without discs again', async () => {
+    await edit();
+    fireEvent.click(await screen.findByRole('checkbox', { name: CHOICE }));
+    fireEvent.change(screen.getByLabelText('Library'), { target: { value: 'j1' } });
+    type('A new genre', 'Bebop');
+    fireEvent.blur(screen.getByLabelText('A new genre'));
+    expect(screen.getByRole('list', { name: 'Genres' }).textContent).toContain('Bebop');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'No genre, on purpose' }));
+    expect(screen.queryByRole('list', { name: 'Genres' })).toBeNull();
+    const discs = screen.getByRole('checkbox', { name: 'More than one disc' });
+    fireEvent.click(discs);
+    type('Disc of song 1', '1');
+    fireEvent.click(discs);
+    fireEvent.click(screen.getByRole('button', { name: 'Download 1 song' }));
+    await screen.findByText('Downloading Kind Of Blue.');
+    expect(posts()[1].body).toMatchObject({
+      edits: { album: {}, tracks: [] },
+      finished: { ...finished, no_genre: true },
+    });
+  });
+
+  it('says that the songs of a playlist need numbers', async () => {
+    answers['POST /api/music/preview/'] = [200, preview({ kind: 'playlist' })];
+    await edit();
+    fireEvent.click(await screen.findByRole('checkbox', { name: CHOICE }));
+    expect(screen.getByText(/track number of 2 songs/)).toBeTruthy();
+    type('Album', 'Mix');
+    expect(screen.queryByText(/track number of/)).toBeNull();
+  });
+
+  it('shows why utunes refused, and sends the answer', async () => {
+    answers['GET /api/music/'] = list([refused()]);
+    answers['GET /api/music/1/'] = [200, refused({ folders: ['/a', '/b'] })];
+    answers['PUT /api/music/1/edits/'] = [200, refused()];
+    answers['POST /api/music/check/'] = [204, null];
+    open();
+    expect(await screen.findByText('On the Pending page: genre is missing')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Fill in: Kind Of Blue' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(await within(dialog).findByRole('button', { name: 'Fill it in here' }));
+    const genre = await within(dialog).findByLabelText('Genre');
+    expect(genre.getAttribute('aria-invalid')).toBe('true');
+    // it was chosen, there is nothing to switch off
+    expect(within(dialog).queryByRole('checkbox', { name: CHOICE })).toBeNull();
+    await within(dialog).findByRole('option', { name: 'Jazz - Trombone' });
+    fireEvent.change(genre, { target: { value: 'Jazz' } });
+    // the folders are those of the library that was refused
+    const library = within(dialog).getByLabelText('Library');
+    fireEvent.change(library, { target: { value: 'r2' } });
+    expect(within(dialog).queryByLabelText('Folder')).toBeNull();
+    fireEvent.change(library, { target: { value: 'j1' } });
+    const folder = within(dialog).getByLabelText('Folder') as HTMLSelectElement;
+    expect(folder.checkValidity()).toBe(false);
+    fireEvent.change(folder, { target: { value: '/b' } });
+    answers['GET /api/music/1/'] = [
+      200,
+      refused({ approval: 'approved', approval_note: '', can_answer: false }),
+    ];
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Send to utunes again' }));
+    expect(await within(dialog).findByText('Approved, ready to land')).toBeTruthy();
+    expect(sent.find(item => item.call.startsWith('PUT'))?.body).toEqual({
+      album: { genre: 'Jazz' },
+      tracks: [],
+      finished: { ...finished, folder: '/b' },
+    });
+    expect(posts().map(item => item.call)).toEqual(['POST /api/music/check/']);
+  });
+
+  it('asks whether names like "Audio Track" are right', async () => {
+    const problems = [
+      { youtube_id: 'song1', field: 'title', reason: 'placeholder' },
+      { youtube_id: 'song1', field: 'disc', reason: 'guessed' },
+    ];
+    // the library is gone and the token was changed: what was chosen is still shown
+    answers[LIBRARIES] = [200, { available: false, error: '', libraries: [] }];
+    answers['GET /api/music/'] = list([refused()]);
+    answers['GET /api/music/1/'] = [200, refused({ problems })];
+    answers['PUT /api/music/1/edits/'] = [400, { error: 'try again in a minute' }];
+    open();
+    fireEvent.click(await screen.findByRole('button', { name: 'Fill in: Kind Of Blue' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Fill it in here' }));
+    expect(await screen.findByText(/isn’t allowed to approve/)).toBeTruthy();
+    expect((screen.getByLabelText('Library') as HTMLSelectElement).value).toBe('j1');
+    expect(screen.getByLabelText('Title').getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByLabelText('Disc').getAttribute('aria-invalid')).toBe('true');
+    fireEvent.click(screen.getByRole('checkbox', { name: /Audio Track/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send to utunes again' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('in a minute');
+    expect(sent.find(item => item.call.startsWith('PUT'))?.body).toMatchObject({
+      finished: { placeholders_ok: true },
+    });
   });
 });

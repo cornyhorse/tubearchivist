@@ -98,6 +98,7 @@ def _atoms(tags: dict) -> dict:
         "\xa9day": [str(tags["year"])] if tags.get("year") else [],
         "\xa9gen": [tags["genre"]] if tags.get("genre") else [],
         "trkn": [track] if track[0] else [],
+        "disk": [(tags["disc"], 0)] if tags.get("disc") else [],
     }
 
 
@@ -155,7 +156,7 @@ def write_tags(
     path: Path, youtube_id: str, tags: dict, cover: bytes | None
 ) -> None:
     """
-    tags: title, artists, album, album_artist, year, genre, track, total;
+    tags: title, artists, album, album_artist, year, genre, track, total, disc;
     those that aren't known stay empty, utunes asks for them
     """
     song = MP4(path)

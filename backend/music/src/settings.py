@@ -7,7 +7,8 @@ TA_MUSIC_DIR       the handoff folder as TA sees it; empty: feature off
 TA_UTUNES_PATH     the same folder as utunes sees it, default the same path
 TA_UTUNES_URL      utunes as TA reaches it
 TA_UTUNES_WEB_URL  utunes as your browser reaches it, default TA_UTUNES_URL
-TA_UTUNES_TOKEN    API token with the scope music:ingest
+TA_UTUNES_TOKEN    API token with the scope music:ingest, or music:approve to
+                   send finished metadata as well
 """
 
 import os

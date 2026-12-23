@@ -21,6 +21,12 @@ urlpatterns = [
         views.MusicEditsView.as_view(),
         name="api-music-edits",
     ),
+    path(
+        "libraries/",
+        views.MusicLibrariesView.as_view(),
+        name="api-music-libraries",
+    ),
+    path("genres/", views.MusicGenresView.as_view(), name="api-music-genres"),
     path("check/", views.MusicCheckView.as_view(), name="api-music-check"),
     path("setup/", views.MusicSetupView.as_view(), name="api-music-setup"),
     path(
