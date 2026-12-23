@@ -97,11 +97,8 @@ const Music = () => {
     {
       key: 'cover',
       header: '',
-      className: 'ux-col-avatar',
-      render: album =>
-        album.cover_url && (
-          <img className="ux-music-cover" src={album.cover_url} alt="" loading="lazy" />
-        ),
+      className: 'ux-col-cover',
+      render: album => album.cover_url && <img src={album.cover_url} alt="" loading="lazy" />,
     },
     {
       key: 'title',
