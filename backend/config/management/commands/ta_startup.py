@@ -18,7 +18,7 @@ from django.utils import dateformat
 from django_celery_beat.models import CrontabSchedule, PeriodicTasks
 from emby.src.sync import paths_from_env
 from jobs.src.engine import prune_jobs, recover_after_restart
-from jobs.src.locks import EMBY_LOCK, PLAYLIST_LOCK
+from jobs.src.locks import EMBY_LOCK, MUSIC_LOCK, PLAYLIST_LOCK
 from task.models import CustomPeriodicTask
 from task.src.config_schedule import SCHEDULE_KWARGS, ScheduleBuilder
 from task.src.task_manager import TaskManager
@@ -87,6 +87,7 @@ class Command(BaseCommand):
             "reindex:ta_playlist",
             EMBY_LOCK,
             PLAYLIST_LOCK,
+            MUSIC_LOCK,
         ]
 
         redis_con = RedisArchivist()

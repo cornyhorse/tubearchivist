@@ -21,6 +21,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django_celery_beat.models import CrontabSchedule
 from download.models import Download, DownloadRule, VideoOverride
+from music.models import MusicAlbum, MusicTrack
 from playlist.models import Playlist, PlaylistEntry
 from storage.importer import ImportReport
 from task.models import CustomPeriodicTask
@@ -528,3 +529,44 @@ def test_restore_of_a_backup_without_overrides_removes_them(backup_dir):
     handler.restore(filename)
 
     assert not VideoOverride.objects.exists()
+
+
+def test_record_of_music_survives(backup_dir):
+    """a restore brings it back, and never deletes or changes what's there"""
+    old = datetime(2026, 1, 2, tzinfo=timezone.utc)
+    album = MusicAlbum.objects.create(
+        source_id="OLAK1", kind="album", title="Kind Of Blue", landed_at=old
+    )
+    MusicAlbum.objects.update(created_at=old)
+    MusicTrack.objects.create(
+        album=album,
+        youtube_id="song1",
+        position=1,
+        title="So What",
+        downloaded_at=old,
+        landed_as="/music/1.m4a",
+    )
+
+    def state():
+        return [
+            {k: v for k, v in row.items() if k not in ignored}
+            for model in (MusicAlbum, MusicTrack)
+            for row in model.objects.order_by("pk").values()
+        ]
+
+    ignored = ("id", "album_id", "updated_at")
+    before = state()
+    handler = DatabaseBackup(reason="manual")
+    handler.backup_all_indexes()
+    filename = handler.get_all_backup_files()[0]["filename"]
+    MusicAlbum.objects.all().delete()
+    MusicAlbum.objects.create(source_id="OLAK2", kind="album", title="New")
+
+    handler.restore(filename)
+    MusicAlbum.objects.get(source_id="OLAK2").delete()
+    assert state() == before
+
+    MusicAlbum.objects.update(title="Renamed since")
+    handler.restore(filename)
+    assert MusicAlbum.objects.get().title == "Renamed since"
+    assert MusicTrack.objects.count() == 1

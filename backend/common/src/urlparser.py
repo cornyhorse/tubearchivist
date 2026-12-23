@@ -18,6 +18,8 @@ YOUTUBE_HOSTS = {
     "music.youtube.com",
 }
 SHORT_HOSTS = {"youtu.be", "www.youtu.be"}
+# albums aren't videos to archive, see the music app
+MUSIC_PREFIXES = ("OLAK5uy_", "MPREb_")
 
 
 class ParsedURLType(TypedDict):
@@ -96,6 +98,9 @@ class Parser:
         if first == "channel":
             return self._validate_expected(item_id, "channel")
 
+        if first == "browse" and item_id.startswith(MUSIC_PREFIXES):
+            return self._find_valid_id(item_id)
+
         if first == "live":
             return self._validate_expected(item_id, "video")
 
@@ -115,6 +120,11 @@ class Parser:
 
     def _find_valid_id(self, id_str):
         """detect valid id from length of string"""
+        if id_str.startswith(MUSIC_PREFIXES):
+            raise ValueError(
+                "this is an album on YouTube Music, add it on the Music page"
+            )
+
         if id_str in ("LL", "WL"):
             return {"type": "playlist", "url": id_str}
 

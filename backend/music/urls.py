@@ -1,0 +1,23 @@
+"""music API urls, /api/music/"""
+
+from django.urls import path
+from music import views
+
+urlpatterns = [
+    path("", views.MusicListView.as_view(), name="api-music"),
+    path(
+        "preview/", views.MusicPreviewView.as_view(), name="api-music-preview"
+    ),
+    path("check/", views.MusicCheckView.as_view(), name="api-music-check"),
+    path("setup/", views.MusicSetupView.as_view(), name="api-music-setup"),
+    path(
+        "<int:album_id>/",
+        views.MusicAlbumView.as_view(),
+        name="api-music-album",
+    ),
+    path(
+        "<int:album_id>/actions/",
+        views.MusicActionView.as_view(),
+        name="api-music-action",
+    ),
+]

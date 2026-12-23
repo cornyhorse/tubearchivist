@@ -93,6 +93,8 @@ def test_initialize_and_list(mcp):
         "search_library",
         "get_video",
         "notify_media_server",
+        "add_music",
+        "search_music",
     ]:
         assert name in names
     preview = next(t for t in tools if t["name"] == "preview_url")
@@ -602,3 +604,40 @@ def test_key_error_in_a_tool_is_not_an_unknown_tool(mcp, monkeypatch):
     monkeypatch.setitem(BY_NAME["activity"], "handler", broken)
     with pytest.raises(KeyError, match="inside"):
         mcp.tool("activity")
+
+
+def test_music(mcp, monkeypatch):
+    """add an album, and ask whether it was had before"""
+    url = "https://www.youtube.com/watch?v=song0000001"
+    names = ("TA_MUSIC_DIR", "TA_UTUNES_URL", "TA_UTUNES_TOKEN")
+    for name in names:
+        monkeypatch.delenv(name, raising=False)
+    assert "give url" in str(mcp.tool("add_music"))
+    assert "TA_MUSIC_DIR" in str(mcp.tool("add_music", url=url))
+    for name in names:
+        monkeypatch.setenv(name, "/x")
+    song = {
+        "source_id": "song0000001",
+        "kind": "song",
+        "title": "So What",
+        "artist": "Miles Davis",
+        "cover_url": "",
+        "tracks": [
+            {
+                "youtube_id": "song0000001",
+                "position": 1,
+                "title": "So What",
+                "artist": "Miles Davis",
+                "duration_seconds": 5,
+            }
+        ],
+    }
+    monkeypatch.setattr("music.src.lookup.read_link", lambda link: song)
+    added = mcp.tool("add_music", url=url)
+    assert not added.get("isError")
+    assert added["structuredContent"]["state"] == "downloading"
+    twice = mcp.tool("add_music", url=url, again=True)
+    assert twice["isError"] and "on its way" in str(twice)
+    found = mcp.tool("search_music", query="miles")["structuredContent"]
+    assert found["total"] == 1
+    assert found["albums"][0]["title"] == "So What"

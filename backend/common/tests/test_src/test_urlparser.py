@@ -174,6 +174,20 @@ INVALID_IDS_ERRORS = [
 ]
 
 
+@pytest.mark.parametrize(
+    "album",
+    [
+        "OLAK5uy_kQdrECE-ozwNQzDlLQT2vsgVQp8DfHElE",
+        "https://music.youtube.com/playlist?list=OLAK5uy_kQdrECE",
+        "https://music.youtube.com/browse/MPREb_4pL8gzRtw1p",
+    ],
+)
+def test_music_albums(album):
+    """not videos to archive, say where they belong"""
+    with pytest.raises(ValueError, match="add it on the Music page"):
+        Parser(album, use_cache=False).parse()
+
+
 @pytest.mark.parametrize("invalid_value", INVALID_IDS_ERRORS)
 def test_invalid_ids(invalid_value):
     """test for invalid IDs"""

@@ -16,13 +16,14 @@ from redis.exceptions import LockNotOwnedError
 
 EMBY_LOCK = "lock:emby_sync"
 PLAYLIST_LOCK = "lock:emby_playlists"
+MUSIC_LOCK = "lock:music_handoff"
 # a crashed holder frees the lock after this long
 LOCK_TIMEOUT = 10 * 60
 RENEW_INTERVAL = 60
 
 
 class LockBusy(RuntimeError):
-    """another Emby writer holds the lock"""
+    """someone else holds the lock"""
 
 
 @contextmanager
@@ -67,6 +68,11 @@ def playlist_lock(wait_seconds: float = 0):
     return _hold(
         PLAYLIST_LOCK, wait_seconds, "another Emby playlist sync is running"
     )
+
+
+def music_lock():
+    """one handoff to utunes at a time: two could start the same batch"""
+    return _hold(MUSIC_LOCK, 0, "utunes is being asked already")
 
 
 # a command waits this long for a running sync to finish

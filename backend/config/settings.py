@@ -75,6 +75,7 @@ INSTALLED_APPS = [
     "emby",
     "jobs",
     "mediaserver",
+    "music",
 ]
 
 MIDDLEWARE = [
@@ -290,6 +291,9 @@ SPECTACULAR_SETTINGS = {
         "UrlKindEnum": "download.serializers_found.URL_KINDS",
         "MediaServerTypeEnum": "mediaserver.serializers.SERVER_TYPES",
         "ApiKeySourceEnum": "mediaserver.serializers.KEY_SOURCES",
+        "MusicActionEnum": "music.src.present.ACTIONS",
+        "MusicKindEnum": "music.serializers.KINDS",
+        "MusicStateEnum": "music.src.present.STATES",
         "NumberingSourceEnum": "download.serializers_found.NUMBERING_SOURCES",
         "RuleActionEnum": "download.serializers.RULE_ACTIONS",
         "RuleScopeEnum": "download.serializers_rules.RULE_SCOPES",

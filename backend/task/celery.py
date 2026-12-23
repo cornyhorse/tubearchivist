@@ -26,7 +26,9 @@ app.config_from_object(
 )
 app.autodiscover_tasks()
 app.conf.timezone = EnvironmentSettings.TZ
-# safety net for the work queue: start due jobs even if no event did
 app.conf.beat_schedule = {
+    # safety net for the work queue: start due jobs even if no event did
     "jobs-pump": {"task": "jobs_pump", "schedule": 60.0},
+    # does nothing while no music is on its way to utunes
+    "music-poll": {"task": "music_poll", "schedule": 120.0},
 }

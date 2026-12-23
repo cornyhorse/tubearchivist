@@ -482,7 +482,7 @@ def download_video(ctx: JobContext) -> dict:
     except yt_dlp.utils.DownloadCancelled:
         return {"stopped": youtube_id}
     except ConnectionError as err:
-        raise _outage(err) from err
+        raise outage(err) from err
     if not downloaded:
         item.refresh_from_db()
         raise JobError(item.message or "download failed")
@@ -496,7 +496,7 @@ def download_video(ctx: JobContext) -> dict:
     return {"downloaded": youtube_id}
 
 
-def _outage(err: ConnectionError) -> Defer:
+def outage(err: ConnectionError) -> Defer:
     """hold the download lane, for longer if YouTube blocks us"""
     if str(err) == YtWrap.BOT_ERROR_LOG:
         seconds, reason = BOT_HOLD, "YouTube asks for proof of not being a bot"

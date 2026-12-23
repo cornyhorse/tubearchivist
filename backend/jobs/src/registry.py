@@ -118,5 +118,6 @@ def get_spec(job_type: str) -> JobSpec:
     # pylint: disable=import-outside-toplevel,unused-import
     import jobs.src.handlers  # noqa: F401
     import mediaserver.src.jobs  # noqa: F401
+    import music.src.jobs  # noqa: F401
 
     return SPECS[job_type]

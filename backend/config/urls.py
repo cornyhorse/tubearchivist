@@ -36,6 +36,7 @@ urlpatterns = [
     path("api/numbering/", include("emby.urls")),
     path("api/emby/", include("emby.urls_tags")),
     path("api/mediaserver/", include("mediaserver.urls")),
+    path("api/music/", include("music.urls")),
     path("api/mcp", McpView.as_view(), name="api-mcp"),
     path("api/mcp/", McpView.as_view()),
     path("api/schema/", SpectacularAPIView.as_view(), name="schema"),

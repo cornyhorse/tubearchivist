@@ -27,6 +27,12 @@ const UserMenu = () => {
             <span>Your preferences</span>
           </Link>
           {isAdmin && (
+            <Link to={Routes.Music} className="ux-menu-item phone-only" onClick={close}>
+              <Icon name="music" size={18} />
+              <span>Music</span>
+            </Link>
+          )}
+          {isAdmin && (
             <Link to={Routes.Rules} className="ux-menu-item phone-only" onClick={close}>
               <Icon name="rules" size={18} />
               <span>Rules</span>

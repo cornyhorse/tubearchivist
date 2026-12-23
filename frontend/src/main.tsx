@@ -24,6 +24,7 @@ const Playlists = lazyPage('Playlists', () => import('./pages/Playlists'));
 const Playlist = lazyPage('Playlist', () => import('./pages/Playlist'));
 const FoundVideos = lazyPage('FoundVideos', () => import('./pages/FoundVideos'));
 const Queue = lazyPage('Queue', () => import('./pages/Queue'));
+const Music = lazyPage('Music', () => import('./pages/Music'));
 const Rules = lazyPage('Rules', () => import('./pages/Rules'));
 const SettingsDownload = lazyPage('SettingsDownload', () => import('./pages/SettingsDownload'));
 const SettingsWhen = lazyPage('SettingsWhen', () => import('./pages/SettingsWhen'));
@@ -111,6 +112,10 @@ const router = createBrowserRouter(
             {
               path: Routes.Queue,
               element: <Queue />,
+            },
+            {
+              path: Routes.Music,
+              element: <Music />,
             },
             {
               path: Routes.Rules,

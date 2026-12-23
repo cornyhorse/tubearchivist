@@ -1,0 +1,208 @@
+"""
+Functionality:
+- take complete albums to utunes, and follow them until they landed
+- a person reviews and lands them in utunes, TA never does
+- delete TA's copies once every song is accounted for; the record stays
+
+Each step can be repeated: a handoff is found again by its token, so an
+answer that got lost doesn't lead to a second batch.
+"""
+
+from datetime import datetime
+
+from django.utils import timezone
+from jobs.src.locks import LockBusy, music_lock
+from music.models import WITH_UTUNES, AlbumStatus, MusicAlbum, TrackStatus
+from music.src.download import folder_name, remove_copies
+from music.src.settings import MusicSettings, load
+from music.src.utunes import (
+    UtunesClient,
+    UtunesDown,
+    UtunesError,
+    UtunesNotFound,
+    UtunesRefused,
+)
+
+NOTE_LENGTH = 200
+GONE = "utunes doesn't have it any more"
+
+
+def note(album: MusicAlbum) -> str:
+    """what the batch is called in utunes, with the token"""
+    end = f" [{album.token}]"
+    text = f"TubeArchivist: {album}"
+    return text[: NOTE_LENGTH - len(end)] + end
+
+
+class Handoff:
+    """one album on its way to the music library"""
+
+    def __init__(
+        self, album: MusicAlbum, config: MusicSettings, client: UtunesClient
+    ):
+        self.album = album
+        self.config = config
+        self.client = client
+
+    def advance(self) -> None:
+        """
+        one step further, if there is one; UtunesError or OSError if it
+        didn't work, the next time tries again
+        """
+        if self.album.status == AlbumStatus.READY:
+            self._send()
+        else:
+            self._follow()
+
+    def _set(self, status: str, message: str = "") -> None:
+        self.album.status = status
+        self.album.message = message
+        self.album.save()
+
+    def _send(self) -> None:
+        album = self.album
+        batch = self.client.find_batch(album.token)
+        if not batch:
+            path = self.config.as_utunes_sees(folder_name(album))
+            batch = self.client.start_batch(path, note(album))
+        album.batch_id = batch["id"]
+        self._set(AlbumStatus.PROCESSING)
+
+    def _follow(self) -> None:
+        album = self.album
+        try:
+            batch = self.client.batch(album.batch_id)
+        except UtunesNotFound:
+            self._set(AlbumStatus.RETURNED, GONE)
+            return
+        if album.token not in (batch.get("note") or ""):
+            # utunes started over and gave the number to something else
+            self._set(AlbumStatus.RETURNED, GONE)
+            return
+
+        status = batch["status"]
+        seen = self._record(batch)
+        if status == "landed":
+            self._landed(seen)
+        elif status == "discarded":
+            self._discarded(batch)
+        elif status == "scanned" and album.status == AlbumStatus.PROCESSING:
+            self._prepare()
+        elif status in ("scanned", "ready"):
+            self._set(AlbumStatus.REVIEW)
+        else:
+            self._set(album.status, self._job_error(batch))
+
+    def _prepare(self) -> None:
+        """
+        once: when the batch is changed in utunes later on, that is for the
+        person who does it
+        """
+        message = ""
+        try:
+            self.client.prepare(self.album.batch_id)
+        except UtunesRefused as err:
+            message = str(err)
+        self._set(AlbumStatus.REVIEW, message)
+
+    @staticmethod
+    def _job_error(batch: dict) -> str:
+        """why the work of utunes on the batch stopped, if it did"""
+        job = batch.get("job") or {}
+        if job.get("status") != "failed":
+            return ""
+        reason = job.get("error") or job.get("message") or "see utunes"
+        return f"utunes could not read it: {reason}"
+
+    def _record(self, batch: dict) -> dict[int, dict]:
+        """
+        store which songs landed and where; returns what utunes has, by the
+        id of TA's track
+        """
+        rows = {
+            row["name"].rpartition("/")[2]: row
+            for row in batch.get("track_list") or []
+        }
+        seen = {}
+        for track in self.album.tracks.exclude(file_name=""):
+            row = rows.get(track.file_name)
+            if not row:
+                continue
+            seen[track.pk] = row
+            if row["status"] == "landed" and (
+                track.status != TrackStatus.LANDED
+            ):
+                track.status = TrackStatus.LANDED
+                track.message = ""
+                track.landed_at = timezone.now()
+                track.landed_as = row.get("landed_as") or ""
+                track.save()
+        return seen
+
+    def _landed(self, seen: dict[int, dict]) -> None:
+        """
+        utunes is done with it. A song that isn't in the library was left
+        out there, by a person or because the library has it. One that
+        utunes never got would be lost, then nothing is deleted.
+        """
+        rest = self.album.tracks.filter(status=TrackStatus.DOWNLOADED)
+        missing = [track.title for track in rest if track.pk not in seen]
+        if missing:
+            self._set(
+                AlbumStatus.RETURNED,
+                f"utunes did not take: {', '.join(missing)}",
+            )
+            return
+        for track in rest:
+            left_out = seen[track.pk].get("left_out")
+            track.status = TrackStatus.NOT_LANDED
+            track.message = (
+                "left out in utunes" if left_out else "in the library already"
+            )
+            track.save()
+        self._finish(timezone.now())
+
+    def _finish(self, landed_at: datetime) -> None:
+        # if this fails the album stays as it is and the next poll repeats it
+        remove_copies(self.config, self.album)
+        self.album.landed_at = landed_at
+        self._set(AlbumStatus.LANDED)
+
+    def _discarded(self, batch: dict) -> None:
+        message = "discarded in utunes"
+        if batch.get("change_id"):
+            message += ", after some of it landed; look there first"
+        self._set(AlbumStatus.RETURNED, message)
+
+
+def poll() -> int:
+    """
+    move every album that is with utunes one step on; returns how many
+    there were. What goes wrong is written on the album
+    """
+    albums = MusicAlbum.objects.filter(status__in=WITH_UTUNES).order_by("id")
+    config = load()
+    if not config.ready or not albums.exists():
+        return 0
+    client = UtunesClient(config)
+    try:
+        with music_lock():
+            return _poll(list(albums), config, client)
+    except LockBusy:
+        return 0
+
+
+def _poll(
+    albums: list[MusicAlbum], config: MusicSettings, client: UtunesClient
+) -> int:
+    for position, album in enumerate(albums):
+        try:
+            Handoff(album, config, client).advance()
+        except UtunesDown as err:
+            # the others would wait for the same answer
+            waiting = [a.pk for a in albums[position:]]
+            MusicAlbum.objects.filter(pk__in=waiting).update(message=str(err))
+            break
+        except (UtunesError, OSError) as err:
+            MusicAlbum.objects.filter(pk=album.pk).update(message=str(err))
+    return len(albums)
