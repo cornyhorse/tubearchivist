@@ -1853,6 +1853,14 @@ input[list='video-heights'] {
   background-color: var(--line);
 }
 
+/* the last line of every card, however long the title is, and never wider than the card */
+.ux-music-releases .ux-badge {
+  box-sizing: border-box;
+  max-width: 100%;
+  margin-top: auto;
+  white-space: normal;
+}
+
 .ux-music-artist h2 {
   margin: 8px 0;
 }
