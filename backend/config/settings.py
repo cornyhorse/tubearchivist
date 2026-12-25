@@ -122,8 +122,10 @@ DATABASES = {
         "NAME": EnvironmentSettings.TA_DB_NAME,
         "USER": EnvironmentSettings.TA_DB_USER,
         "PASSWORD": EnvironmentSettings.TA_DB_PASSWORD,
-        "CONN_MAX_AGE": 60,
-        "CONN_HEALTH_CHECKS": True,
+        # close after each request: under ASGI every request has a thread of
+        # its own, a connection kept open there is never used again and stays
+        # open until the garbage collector finds it
+        "CONN_MAX_AGE": 0,
     }
 }
 
